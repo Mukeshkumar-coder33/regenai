@@ -272,8 +272,8 @@ class _VoiceRecorderSheetState extends State<VoiceRecorderSheet> {
           partialResults: true,
           cancelOnError: false,
           listenMode: stt.ListenMode.dictation,
-          listenFor: const Duration(seconds: 60),
-          pauseFor: const Duration(seconds: 4),
+          listenFor: const Duration(minutes: 5),
+          pauseFor: const Duration(seconds: 30),
         ),
       );
     } catch (e) {

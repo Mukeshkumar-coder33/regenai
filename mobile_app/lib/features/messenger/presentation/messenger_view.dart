@@ -1317,19 +1317,110 @@ class _MessengerViewState extends State<MessengerView> {
       backgroundColor: Colors.transparent,
       builder: (ctx) {
         bool isListening = false;
+        bool userWantsListening = false;
+        bool speechInitialized = false;
+        bool isRestarting = false;
+        bool sheetClosed = false;
+        int consecutiveErrors = 0;
+        String committedText = '';
+        String currentSessionText = '';
         String recognizedText = '';
         String statusText = 'Tap mic to dictate message';
         final speech = stt.SpeechToText();
 
+        String combineDictatedText(String committed, String current) {
+          final a = committed.trim();
+          final b = current.trim();
+          if (a.isEmpty) return b;
+          if (b.isEmpty) return a;
+          return '$a $b';
+        }
+
+        void commitCurrentSegment() {
+          final seg = currentSessionText.trim();
+          if (seg.isNotEmpty) {
+            committedText = combineDictatedText(committedText, seg);
+            currentSessionText = '';
+            recognizedText = committedText;
+          }
+        }
+
         return StatefulBuilder(
           builder: (context, setVoiceState) {
+            Future<void> beginListeningPass() async {
+              if (sheetClosed || !userWantsListening || isRestarting) return;
+              isRestarting = true;
+              try {
+                if (speech.isListening) {
+                  await speech.stop();
+                }
+                if (sheetClosed || !userWantsListening) return;
+                if (context.mounted) {
+                  setVoiceState(() {
+                    isListening = true;
+                    statusText = 'Listening... Speak clearly (pauses are preserved)';
+                  });
+                }
+                await speech.listen(
+                  onResult: (result) {
+                    consecutiveErrors = 0;
+                    final words = result.recognizedWords.trim();
+                    if (!context.mounted) return;
+                    setVoiceState(() {
+                      if (result.finalResult) {
+                        if (words.isNotEmpty) {
+                          committedText = combineDictatedText(committedText, words);
+                        }
+                        currentSessionText = '';
+                      } else {
+                        currentSessionText = words;
+                      }
+                      recognizedText = combineDictatedText(committedText, currentSessionText);
+                    });
+                  },
+                  listenOptions: stt.SpeechListenOptions(
+                    partialResults: true,
+                    cancelOnError: false,
+                    listenMode: stt.ListenMode.dictation,
+                    listenFor: const Duration(minutes: 5),
+                    pauseFor: const Duration(seconds: 30),
+                  ),
+                );
+              } catch (e) {
+                if (context.mounted) {
+                  setVoiceState(() {
+                    isListening = false;
+                    userWantsListening = false;
+                    statusText = 'Microphone error: $e';
+                  });
+                }
+              } finally {
+                isRestarting = false;
+              }
+            }
+
+            void scheduleRestartIfActive() {
+              if (sheetClosed || !userWantsListening || isRestarting) return;
+              commitCurrentSegment();
+              Future.delayed(const Duration(milliseconds: 250), () {
+                if (!sheetClosed && userWantsListening && context.mounted) {
+                  beginListeningPass();
+                }
+              });
+            }
+
             Future<void> toggleListening() async {
-              if (isListening) {
+              if (userWantsListening || isListening) {
+                userWantsListening = false;
+                commitCurrentSegment();
                 await speech.stop();
-                setVoiceState(() {
-                  isListening = false;
-                  statusText = 'Speech recorded. Tap mic to speak more.';
-                });
+                if (context.mounted) {
+                  setVoiceState(() {
+                    isListening = false;
+                    recognizedText = committedText;
+                    statusText = 'Speech recorded. Tap mic to speak more.';
+                  });
+                }
                 return;
               }
 
@@ -1346,45 +1437,59 @@ class _MessengerViewState extends State<MessengerView> {
               }
 
               try {
-                final available = await speech.initialize(
-                  onStatus: (status) {
-                    if (status == 'done' || status == 'notListening') {
+                if (!speechInitialized) {
+                  speechInitialized = await speech.initialize(
+                    onStatus: (status) {
+                      if (sheetClosed) return;
+                      if (status == 'done' || status == 'notListening') {
+                        if (userWantsListening) {
+                          scheduleRestartIfActive();
+                        } else if (context.mounted) {
+                          commitCurrentSegment();
+                          setVoiceState(() {
+                            isListening = false;
+                            recognizedText = committedText;
+                            statusText = 'Finished listening. Tap mic to add more.';
+                          });
+                        }
+                      }
+                    },
+                    onError: (err) {
+                      if (sheetClosed) return;
+                      final msg = err.errorMsg.toLowerCase();
+                      final isSilenceTimeout = msg.contains('no_match') ||
+                          msg.contains('speech_timeout') ||
+                          msg.contains('no-speech') ||
+                          msg.contains('timeout');
+                      if (userWantsListening && isSilenceTimeout && consecutiveErrors < 10) {
+                        consecutiveErrors++;
+                        scheduleRestartIfActive();
+                        return;
+                      }
+                      userWantsListening = false;
+                      commitCurrentSegment();
                       if (context.mounted) {
                         setVoiceState(() {
                           isListening = false;
-                          statusText = 'Finished listening. Tap mic to add more.';
+                          recognizedText = committedText;
+                          statusText = 'Speech: ${err.errorMsg}';
                         });
                       }
-                    }
-                  },
-                  onError: (err) {
-                    if (context.mounted) {
-                      setVoiceState(() {
-                        isListening = false;
-                        statusText = 'Speech: ${err.errorMsg}';
-                      });
-                    }
-                  },
-                );
-
-                if (available) {
-                  setVoiceState(() {
-                    isListening = true;
-                    statusText = 'Listening... Speak clearly into microphone';
-                  });
-                  await speech.listen(
-                    onResult: (result) {
-                      setVoiceState(() {
-                        recognizedText = result.recognizedWords;
-                      });
                     },
                   );
+                }
+
+                if (speechInitialized) {
+                  consecutiveErrors = 0;
+                  userWantsListening = true;
+                  await beginListeningPass();
                 } else {
                   setVoiceState(() {
                     statusText = 'Speech recognition not available on this device.';
                   });
                 }
               } catch (e) {
+                userWantsListening = false;
                 setVoiceState(() {
                   isListening = false;
                   statusText = 'Microphone error: $e';
@@ -1488,6 +1593,8 @@ class _MessengerViewState extends State<MessengerView> {
                         Expanded(
                           child: ElevatedButton(
                             onPressed: () {
+                              sheetClosed = true;
+                              userWantsListening = false;
                               speech.stop();
                               if (_messageController.text.isNotEmpty) {
                                 _messageController.text = '${_messageController.text.trim()} $recognizedText';

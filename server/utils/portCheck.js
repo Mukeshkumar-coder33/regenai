@@ -1,6 +1,6 @@
 import net from 'net';
 
-let _port3004Status = { reachable: true, lastCheck: 0, failCount: 0 };
+let _authPortStatus = { reachable: false, lastCheck: 0, failCount: 0 };
 
 function checkTcpPort(port, host = '127.0.0.1', timeout = 1200) {
   return new Promise((resolve) => {
@@ -29,14 +29,14 @@ function checkTcpPort(port, host = '127.0.0.1', timeout = 1200) {
 }
 
 /**
- * Checks whether port 3004 (or AUTH_PORT / AUTH_SERV_URL) is reachable.
- * Uses concurrent dual-stack TCP probes + HTTP probe with debounced failure smoothing.
+ * Checks whether the local authentication server on port 3004
+ * (or AUTH_PORT / AUTH_SERV_URL) is reachable.
  */
-export async function isPort3004Reachable(force = false) {
+export async function isLocalAuthPortReachable(force = false) {
   const now = Date.now();
-  const cacheTtl = _port3004Status.reachable ? 2500 : 800;
-  if (!force && _port3004Status.lastCheck > 0 && (now - _port3004Status.lastCheck < cacheTtl)) {
-    return _port3004Status.reachable;
+  const cacheTtl = _authPortStatus.reachable ? 2500 : 800;
+  if (!force && _authPortStatus.lastCheck > 0 && (now - _authPortStatus.lastCheck < cacheTtl)) {
+    return _authPortStatus.reachable;
   }
 
   let targetPort = 3004;
@@ -51,7 +51,6 @@ export async function isPort3004Reachable(force = false) {
     } catch {}
   }
 
-  // Concurrent TCP checks across 127.0.0.1, ::1, and localhost
   const probeHosts = (targetHost === '127.0.0.1' || targetHost === 'localhost')
     ? ['127.0.0.1', '::1', 'localhost']
     : [targetHost];
@@ -64,7 +63,6 @@ export async function isPort3004Reachable(force = false) {
     reachable = false;
   }
 
-  // If TCP check didn't connect, test HTTP probe (any response means port is alive)
   if (!reachable) {
     for (const h of probeHosts) {
       try {
@@ -73,7 +71,6 @@ export async function isPort3004Reachable(force = false) {
         reachable = true;
         break;
       } catch (err) {
-        // If server responded with ANY HTTP status code, fetch resolves or throws only on network down
         if (err && err.name !== 'TypeError' && err.name !== 'TimeoutError') {
           reachable = true;
           break;
@@ -82,21 +79,16 @@ export async function isPort3004Reachable(force = false) {
     }
   }
 
-  if (reachable) {
-    _port3004Status = { reachable: true, lastCheck: now, failCount: 0 };
-    return true;
-  }
-
-  // Debounced failure smoothing: require 2 consecutive failed probes before flagging unreachable
-  const nextFails = (_port3004Status.failCount || 0) + 1;
-  const isReallyDown = nextFails >= 2;
-
-  _port3004Status = {
-    reachable: !isReallyDown,
+  _authPortStatus = {
+    reachable,
     lastCheck: now,
-    failCount: nextFails
+    failCount: reachable ? 0 : (_authPortStatus.failCount || 0) + 1,
   };
 
-  return _port3004Status.reachable;
+  return _authPortStatus.reachable;
+}
+
+export async function isPort3004Reachable(force = false) {
+  return isLocalAuthPortReachable(force);
 }
 

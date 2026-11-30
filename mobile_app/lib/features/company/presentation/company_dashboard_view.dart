@@ -1623,12 +1623,12 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
   // ---------------------------------------------------------
   Widget _buildCompanyDrawer() {
     final companyName =
-        _company?.name ?? widget.user.companyName ?? 'krish Tech Computer';
+        _company?.name ?? widget.user.companyName ?? 'Company Workspace';
     final displayName = widget.user.name.isNotEmpty
         ? widget.user.name
         : (widget.user.username.isNotEmpty
               ? widget.user.username
-              : 'Rithika K P');
+              : 'Owner');
     final activeStaff = _attendance.length;
     final totalStaff = _allNonAdminEmployees.length;
     final pendingLeavesCount = _leaves.where((l) => l.isPending).length;
@@ -2150,7 +2150,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
     }
 
     final companyName =
-        _company?.name ?? widget.user.companyName ?? 'krish Tech Computer';
+        _company?.name ?? widget.user.companyName ?? 'Company Workspace';
     final displayName = widget.user.name.isNotEmpty
         ? widget.user.name
         : (widget.user.username.isNotEmpty ? widget.user.username : 'Owner');
@@ -9863,12 +9863,12 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
   // Sub-Tab 0: Company Info (Image 2 Screen 1)
   Widget _buildCompanyInfoView() {
     final name =
-        _company?.name ?? widget.user.companyName ?? 'krish Tech Computer';
+        _company?.name ?? widget.user.companyName ?? 'Company Workspace';
     final location = _company?.city != null && _company!.city!.isNotEmpty
         ? (_company?.state != null && _company!.state!.isNotEmpty
               ? '${_company!.city}, ${_company!.state}'
               : '${_company!.city}, India')
-        : 'Coimbatore, Tamil Nadu';
+        : 'Not specified';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -10191,8 +10191,8 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
         ? widget.user.name
         : widget.user.username;
     final role = widget.user.roleDisplayName;
-    final email = widget.user.email ?? 'rithika@example.com';
-    final location = _company?.city ?? 'Coimbatore, Tamil Nadu';
+    final email = widget.user.email ?? '';
+    final location = _company?.city ?? 'Not specified';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.center,

@@ -22,7 +22,7 @@ abstract final class AppConfig {
   /// Port where the local Node.js/Express backend runs.
   static const int backendPort = 5006;
 
-  /// Legacy PostgreSQL Auth Service port reference.
+  /// Local PostgreSQL Auth Service port.
   static const int authServicePort = 3004;
 
   /// Production Company Server domain (never appends `:5006`).
@@ -40,7 +40,6 @@ abstract final class AppConfig {
   static const String _prefLegacyCustomUrlKey = 'regen_custom_backend_url';
 
   static const Duration _healthProbeTimeout = Duration(milliseconds: 800);
-  static const Duration _probeCooldown = Duration(seconds: 15);
 
   /// Default base URL resolved at startup before async preferences / health probe finish.
   static String get defaultBaseUrl {
@@ -68,7 +67,7 @@ abstract final class AppConfig {
           ? ServerEnvironment.company
           : ServerEnvironment.local;
     }
-    return ServerEnvironment.auto;
+    return ServerEnvironment.company;
   }
 
   static String _initialLocalUrl() {
@@ -88,14 +87,8 @@ abstract final class AppConfig {
   static String get socketBaseUrl => activeBaseUrl;
 
   static String get serverDisplayName {
-    switch (_serverEnvironment) {
-      case ServerEnvironment.auto:
-        return isCurrentlyUsingLocal ? 'Auto (Local Wi-Fi)' : 'Auto (Public Server)';
-      case ServerEnvironment.company:
-        return 'Company Server';
-      case ServerEnvironment.local:
-        return 'Local Server';
-    }
+    if (isCurrentlyUsingLocal) return 'LOCAL';
+    return 'PRODUCTION';
   }
 
   /// Returns only the host/IP segment of the saved local server URL for editing.
@@ -197,23 +190,6 @@ abstract final class AppConfig {
         RegExp(r'^172\.(1[6-9]|2\d|3[0-1])\.').hasMatch(host);
   }
 
-  static List<String> _localProbeCandidates() {
-    final list = <String>[];
-    final normalizedLocal = normalizeLocalUrl(_localServerUrl);
-    if (!isCompanyHostUrl(normalizedLocal) && !_isLoopbackUrl(normalizedLocal)) {
-      list.add(normalizedLocal);
-    }
-    if (!list.contains(defaultLocalServerUrl)) {
-      list.add(defaultLocalServerUrl);
-    }
-    return list;
-  }
-
-  static bool _isLoopbackUrl(String url) {
-    final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
-    return host == 'localhost' || host == '127.0.0.1' || host == '::1';
-  }
-
   /// Checks `<baseUrl>/api/health` with a short timeout to confirm live backend reachability.
   static Future<bool> isBackendHealthy(
     String baseUrl, {
@@ -240,64 +216,24 @@ abstract final class AppConfig {
     }
   }
 
-  /// In [ServerEnvironment.auto] mode, probes local LAN backend health and
-  /// selects local when reachable or falls back automatically to `https://regen.krishub.in`.
+  /// Strictly resolves the selected environment without cross-environment fallback.
+  /// Local mode never falls back to `https://regen.krishub.in`, and Production mode
+  /// never falls back to local LAN URLs.
   static Future<String> resolveBestBackend({
     bool forceProbe = false,
     http.Client? client,
   }) async {
-    if (_serverEnvironment == ServerEnvironment.company) {
-      _applyState(mode: ServerEnvironment.company);
-      return activeBaseUrl;
-    }
     if (_serverEnvironment == ServerEnvironment.local) {
       _applyState(mode: ServerEnvironment.local, localUrl: _localServerUrl);
       return activeBaseUrl;
     }
-
-    if (_inFlightProbe != null) return _inFlightProbe!;
-    final now = DateTime.now();
-    if (!forceProbe &&
-        _lastProbeAt != null &&
-        now.difference(_lastProbeAt!) < _probeCooldown) {
-      return activeBaseUrl;
-    }
-
-    _inFlightProbe = () async {
-      try {
-        final candidates = _localProbeCandidates();
-        if (candidates.isNotEmpty) {
-          final results = await Future.wait(
-            candidates.map((candidate) async {
-              final ok = await isBackendHealthy(candidate, client: client);
-              return ok ? candidate : null;
-            }),
-          );
-          final reachable = results.whereType<String>().firstOrNull;
-          if (reachable != null) {
-            _lastProbeAt = DateTime.now();
-            _setResolvedUrl(reachable);
-            return activeBaseUrl;
-          }
-        }
-        _lastProbeAt = DateTime.now();
-        _setResolvedUrl(companyServerUrl);
-        return activeBaseUrl;
-      } finally {
-        _inFlightProbe = null;
-      }
-    }();
-
-    return _inFlightProbe!;
+    _applyState(mode: ServerEnvironment.company);
+    return activeBaseUrl;
   }
 
-  /// Called when an active API/Socket request encounters connectivity failure while
-  /// in [ServerEnvironment.auto] mode; gracefully fails over to public server.
+  /// Cross-environment silent failover is disabled for strict Local vs Production isolation.
   static Future<bool> handleConnectionErrorFailover({http.Client? client}) async {
-    if (_serverEnvironment != ServerEnvironment.auto) return false;
-    final previous = activeBaseUrl;
-    await resolveBestBackend(forceProbe: true, client: client);
-    return activeBaseUrl != previous;
+    return false;
   }
 
   static void _setResolvedUrl(String url) {

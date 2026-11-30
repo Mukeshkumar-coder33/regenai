@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ReGen Android Data Extraction Rules (Android 12+ / API 31+)
+  ============================================================
+  Prevents cloud backup AND device-to-device transfer of authentication tokens.
+
+  On Android 12+ this file replaces backup_rules.xml for controlling what
+  data is included in cloud backups and device-to-device (D2D) transfers.
+
+  We exclude the SharedPreferences file that holds JWT tokens, session data,
+  and server configuration from BOTH cloud backup and D2D transfer to prevent
+  token restoration after reinstall or migration to a new device.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- Exclude authentication SharedPreferences from cloud backup -->
+        <exclude domain="sharedpref" path="FlutterSharedPreferences.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <!-- Exclude authentication SharedPreferences from device-to-device transfer -->
+        <exclude domain="sharedpref" path="FlutterSharedPreferences.xml" />
+    </device-transfer>
+</data-extraction-rules>

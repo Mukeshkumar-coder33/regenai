@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ReGen Android Auto Backup Rules
+  ================================
+  Excludes authentication-sensitive SharedPreferences keys from Android Auto Backup
+  and device-to-device restore so that JWT tokens, session data, and server config
+  are NEVER automatically restored after reinstall or onto another device.
+
+  This prevents the security issue where Android backup restores a valid (or stale)
+  JWT token, allowing a reinstalled app to bypass the login screen on first launch.
+
+  Retained in backup: app preferences unrelated to authentication (e.g., theme, language).
+  Excluded from backup: all ReGen authentication tokens, session data, and server config.
+-->
+<full-backup-content>
+    <!-- Exclude the entire SharedPreferences file that holds auth tokens -->
+    <exclude domain="sharedpref" path="FlutterSharedPreferences.xml" />
+</full-backup-content>

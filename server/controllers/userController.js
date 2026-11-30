@@ -173,15 +173,17 @@ export const createUser = async (req, res) => {
     await user.save();
 
     // Synchronize to PostgreSQL Auth Service safely and immediately
-    try {
-      const syncResult = await syncMongoUserToPg(user, pwd);
-      if (syncResult && syncResult.pgUserId) {
-        user.pgUserId = syncResult.pgUserId;
-        user.syncedWithPg = true;
-      }
-    } catch (syncErr) {
-      console.warn('[AUTH-INTEGRATION] PG sync for user failed:', syncErr.message);
+    const syncResult = await syncMongoUserToPg(user, pwd);
+    if (!syncResult || !syncResult.success || !syncResult.pgUserId) {
+      // Roll back MongoDB creation so we never leave a partially-provisioned user
+      await User.deleteOne({ _id: user._id }).catch(() => {});
+      return res.status(502).json({
+        message: 'Failed to provision user in PostgreSQL Auth Service. User creation was rolled back.',
+        error: syncResult?.error || 'PostgreSQL synchronization failed'
+      });
     }
+    user.pgUserId = syncResult.pgUserId;
+    user.syncedWithPg = true;
 
     res.status(201).json(sanitizeUser(user));
   } catch (error) {

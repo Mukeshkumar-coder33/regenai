@@ -17,32 +17,22 @@ void main() {
       await AppConfig.resetForTest();
     });
 
-    test('Auto mode picks Local LAN backend when /api/health responds 200 ok', () async {
-      final mockClient = MockClient((req) async {
-        if (req.url.toString() == 'http://192.168.1.38:5006/api/health') {
-          return http.Response(
-            jsonEncode({'status': 'ok', 'service': 'regen-backend', 'mongoConnected': true}),
-            200,
-          );
-        }
-        return http.Response('Not Found', 404);
-      });
-
-      await AppConfig.initCustomUrl(probeClient: mockClient);
-      expect(AppConfig.serverEnvironment, ServerEnvironment.auto);
-      expect(AppConfig.isAutoMode, isTrue);
+    test('Local mode stays strictly pinned to Local LAN URL and never falls back to Production', () async {
+      await AppConfig.useLocalServer(localUrlOrIp: '192.168.1.38');
+      expect(AppConfig.serverEnvironment, ServerEnvironment.local);
       expect(AppConfig.isCurrentlyUsingLocal, isTrue);
       expect(AppConfig.activeBaseUrl, 'http://192.168.1.38:5006');
       expect(AppConfig.socketBaseUrl, 'http://192.168.1.38:5006');
+      expect(AppConfig.authServicePort, 3004);
+
+      final switched = await AppConfig.handleConnectionErrorFailover();
+      expect(switched, isFalse);
+      expect(AppConfig.activeBaseUrl, 'http://192.168.1.38:5006');
     });
 
-    test('Auto mode falls back to https://regen.krishub.in without :5006 when local unreachable', () async {
-      final mockClient = MockClient((req) async {
-        throw Exception('Connection refused');
-      });
-
-      await AppConfig.initCustomUrl(probeClient: mockClient);
-      expect(AppConfig.serverEnvironment, ServerEnvironment.auto);
+    test('Production mode stays strictly pinned to https://regen.krishub.in without :5006', () async {
+      await AppConfig.useCompanyServer();
+      expect(AppConfig.serverEnvironment, ServerEnvironment.company);
       expect(AppConfig.isCurrentlyUsingLocal, isFalse);
       expect(AppConfig.activeBaseUrl, 'https://regen.krishub.in');
       expect(AppConfig.socketBaseUrl, 'https://regen.krishub.in');
@@ -50,22 +40,13 @@ void main() {
       expect(AppConfig.loginUrl, 'https://regen.krishub.in/api/auth/login');
     });
 
-    test('Runtime failover switches from local backend to public server when local drops', () async {
-      var localUp = true;
-      final mockClient = MockClient((req) async {
-        if (localUp && req.url.host == '192.168.1.38') {
-          return http.Response(jsonEncode({'status': 'ok'}), 200);
-        }
-        throw Exception('Local server down');
-      });
-
-      await AppConfig.resetForTest(probeClient: mockClient);
-      await AppConfig.initCustomUrl(probeClient: mockClient);
+    test('resolveBestBackend never cross-switches between Local and Production', () async {
+      await AppConfig.useLocalServer(localUrlOrIp: '192.168.1.38');
+      await AppConfig.resolveBestBackend(forceProbe: true);
       expect(AppConfig.activeBaseUrl, 'http://192.168.1.38:5006');
 
-      localUp = false;
-      final switched = await AppConfig.handleConnectionErrorFailover(client: mockClient);
-      expect(switched, isTrue);
+      await AppConfig.useCompanyServer();
+      await AppConfig.resolveBestBackend(forceProbe: true);
       expect(AppConfig.activeBaseUrl, 'https://regen.krishub.in');
     });
 
@@ -112,7 +93,7 @@ void main() {
       );
     });
 
-    testWidgets('SettingsView displays Auto, Company Server, and Local Server options', (tester) async {
+    testWidgets('SettingsView displays PRODUCTION and LOCAL options', (tester) async {
       SharedPreferences.setMockInitialValues({});
       await AppConfig.initCustomUrl(autoProbe: false);
 
@@ -133,13 +114,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Server Connection'), findsOneWidget);
-      expect(find.text('Auto (Recommended)'), findsOneWidget);
-      expect(find.text('Company Server'), findsOneWidget);
-      expect(find.text('Local Server'), findsOneWidget);
+      expect(find.text('PRODUCTION'), findsOneWidget);
       expect(find.text('https://regen.krishub.in'), findsOneWidget);
     });
 
-    test('Startup init(autoProbe: false) is non-blocking and cooldown avoids duplicate probes', () async {
+    test('Startup init(autoProbe: false) is non-blocking and uses isolated Production default', () async {
       var probeCalls = 0;
       final mockClient = MockClient((req) async {
         if (req.url.path == '/api/health') {
@@ -152,14 +131,6 @@ void main() {
       await AppConfig.initCustomUrl(autoProbe: false, probeClient: mockClient);
       expect(probeCalls, 0);
       expect(AppConfig.activeBaseUrl, 'https://regen.krishub.in');
-
-      await AppConfig.resolveBestBackend(client: mockClient);
-      expect(probeCalls, 1);
-
-      // Repeated Splash/Login init calls within cooldown reuse result instead of re-stalling
-      await AppConfig.initCustomUrl(probeClient: mockClient);
-      await AppConfig.resolveBestBackend(client: mockClient);
-      expect(probeCalls, 1);
     });
 
     test('SessionStorage detects cross-server token mismatch when switching Local <-> Company', () async {

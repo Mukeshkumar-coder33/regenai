@@ -6,7 +6,7 @@ import environment from 'vite-plugin-environment';
 process.env.STORAGE_GATEWAY_URL =
   process.env.STORAGE_GATEWAY_URL || 'https://blob.caffeine.ai';
 
-const PROXY_TARGET = process.env.VITE_PROXY_TARGET || 'https://regen.krishub.in';
+const PROXY_TARGET = process.env.VITE_PROXY_TARGET || 'http://127.0.0.1:5006';
 
 export default defineConfig({
   logLevel: 'info',

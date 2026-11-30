@@ -22,9 +22,10 @@ class ServerHealthCheckResult {
   });
 }
 
-/// Verifies `/api/health` reachability on the candidate backend URL.
+/// Verifies `/api/health` reachability (and local port 3000 auth server for Local mode).
 Future<ServerHealthCheckResult> checkReGenServerHealth(String baseUrl) async {
   final normalized = AppConfig.normalizeServerUrl(baseUrl);
+  final isLocal = !AppConfig.isCompanyHostUrl(normalized);
   try {
     final response = await http
         .get(
@@ -38,17 +39,29 @@ Future<ServerHealthCheckResult> checkReGenServerHealth(String baseUrl) async {
         final decoded = jsonDecode(response.body);
         if (decoded is Map<String, dynamic>) {
           final mongoConnected = decoded['mongoConnected'] == true;
+          final authReachable = decoded['authServerReachable'] != false;
+          if (isLocal && !authReachable) {
+            return const ServerHealthCheckResult(
+              isReachable: false,
+              message:
+                  'Local Authentication Server is not running or reachable. Start the local authentication server on port 3004.',
+            );
+          }
           return ServerHealthCheckResult(
             isReachable: true,
-            message: mongoConnected
-                ? 'Connected (API & Database online)'
-                : 'Server reachable (Database connecting)',
+            message: isLocal
+                ? (mongoConnected
+                    ? 'LOCAL OK: Backend :5006, Auth :3004 & MongoDB online'
+                    : 'LOCAL OK: Backend :5006 & Auth :3004 online (MongoDB connecting)')
+                : (mongoConnected
+                    ? 'PRODUCTION OK: Company API & Database online'
+                    : 'PRODUCTION OK: Server reachable'),
           );
         }
       } catch (_) {}
-      return const ServerHealthCheckResult(
+      return ServerHealthCheckResult(
         isReachable: true,
-        message: 'Connected (Server online)',
+        message: isLocal ? 'LOCAL OK: Backend reachable' : 'PRODUCTION OK: Server online',
       );
     }
 
@@ -95,7 +108,9 @@ Future<bool> showServerConnectionDialog(
   bool isAuthenticatedSession = false,
   VoidCallback? onSessionResetRequired,
 }) async {
-  var selectedMode = AppConfig.serverEnvironment;
+  var selectedMode = AppConfig.isCurrentlyUsingLocal
+      ? ServerEnvironment.local
+      : ServerEnvironment.company;
   final localCtrl = TextEditingController(text: AppConfig.localHostOrIp);
   var isTesting = false;
   ServerHealthCheckResult? healthResult;
@@ -103,9 +118,6 @@ Future<bool> showServerConnectionDialog(
   String candidateUrl() {
     if (selectedMode == ServerEnvironment.company) {
       return AppConfig.companyServerUrl;
-    }
-    if (selectedMode == ServerEnvironment.local) {
-      return AppConfig.normalizeLocalUrl(localCtrl.text);
     }
     return AppConfig.normalizeLocalUrl(localCtrl.text);
   }
@@ -146,26 +158,14 @@ Future<bool> showServerConnectionDialog(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const Text(
-                  'Select how ReGen connects to your backend server:',
+                  'Select an isolated environment (no automatic fallback):',
                   style: TextStyle(color: CeladonColors.textMuted, fontSize: 12),
                 ),
                 const SizedBox(height: 12),
                 _ServerOptionTile(
-                  selected: selectedMode == ServerEnvironment.auto,
-                  icon: Icons.auto_awesome_rounded,
-                  title: 'Auto (Recommended)',
-                  subtitle: 'Local Wi-Fi when reachable → Public Server fallback',
-                  badge: 'AUTO',
-                  onTap: () => setDialogState(() {
-                    selectedMode = ServerEnvironment.auto;
-                    healthResult = null;
-                  }),
-                ),
-                const SizedBox(height: 8),
-                _ServerOptionTile(
                   selected: selectedMode == ServerEnvironment.company,
                   icon: Icons.cloud_done_outlined,
-                  title: 'Company Server',
+                  title: 'PRODUCTION',
                   subtitle: AppConfig.companyServerUrl,
                   badge: 'HTTPS',
                   onTap: () => setDialogState(() {
@@ -177,16 +177,15 @@ Future<bool> showServerConnectionDialog(
                 _ServerOptionTile(
                   selected: selectedMode == ServerEnvironment.local,
                   icon: Icons.lan_outlined,
-                  title: 'Local Server',
-                  subtitle: AppConfig.normalizeLocalUrl(localCtrl.text),
+                  title: 'LOCAL',
+                  subtitle: '${AppConfig.normalizeLocalUrl(localCtrl.text)} (Auth :${AppConfig.authServicePort})',
                   badge: 'LAN :${AppConfig.backendPort}',
                   onTap: () => setDialogState(() {
                     selectedMode = ServerEnvironment.local;
                     healthResult = null;
                   }),
                 ),
-                if (selectedMode == ServerEnvironment.local ||
-                    selectedMode == ServerEnvironment.auto) ...[
+                if (selectedMode == ServerEnvironment.local) ...[
                   const SizedBox(height: 12),
                   TextField(
                     controller: localCtrl,
@@ -360,14 +359,15 @@ Future<bool> showServerConnectionDialog(
             ElevatedButton(
               onPressed: () async {
                 final previousUrl = AppConfig.activeBaseUrl;
-                if (selectedMode == ServerEnvironment.auto) {
-                  await AppConfig.useAutoMode(localUrlOrIp: localCtrl.text);
-                } else if (selectedMode == ServerEnvironment.company) {
+                if (selectedMode == ServerEnvironment.company) {
                   await AppConfig.useCompanyServer();
                 } else {
                   await AppConfig.useLocalServer(localUrlOrIp: localCtrl.text);
                 }
                 final switchedUrl = AppConfig.activeBaseUrl != previousUrl;
+                if (switchedUrl) {
+                  await SessionStorage.clearSession();
+                }
                 if (ctx.mounted) Navigator.pop(ctx, true);
 
                 if (switchedUrl && isAuthenticatedSession && context.mounted) {

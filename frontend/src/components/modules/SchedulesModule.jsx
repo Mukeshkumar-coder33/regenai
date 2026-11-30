@@ -658,19 +658,6 @@ export default function SchedulesModule({ userProfile }) {
     }
   };
 
-  // Mock Data for Task Details
-  const mockAttachments = [
-    { name: 'Project_Requirements.pdf', size: '2.4 MB', type: 'pdf' },
-    { name: 'Design_Assets.zip', size: '15 MB', type: 'zip' },
-    { name: 'Screenshot_01.png', size: '1.2 MB', type: 'image' },
-  ];
-
-  const mockComments = [
-    { id: 1, user: 'Jane Cooper', text: 'I have started working on the initial wireframes.', time: '2 hours ago', avatar: 'https://i.pravatar.cc/150?u=3' },
-    { id: 2, user: 'Robert Fox', text: 'Great! Please make sure to include the new brand colors.', time: '1 hour ago', avatar: 'https://i.pravatar.cc/150?u=4' },
-    { id: 3, user: 'You', text: 'Will do. I will update the status once done.', time: 'Just now', avatar: userProfile.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${userProfile.name}` },
-  ];
-
   const handleOpenDialog = (task) => {
     if (task) {
       setEditingTask(task);

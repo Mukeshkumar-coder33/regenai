@@ -167,31 +167,23 @@ class _SettingsViewState extends State<SettingsView> {
               ]),
               const SizedBox(height: 20),
 
-              // 3. Server Connection Group (Auto / Company Server / Local Server)
+              // 3. Server Connection Group (Isolated PRODUCTION / LOCAL)
               _buildSectionTitle('Server Connection'),
               _buildSettingsCard([
                 _buildActionTile(
-                  icon: Icons.auto_awesome_rounded,
-                  title: 'Auto (Recommended)',
-                  subtitle: 'Local Wi-Fi when reachable → ${AppConfig.companyServerUrl}',
-                  onTap: () => _handleServerQuickSelect(ServerEnvironment.auto),
-                  trailing: _buildSelectionIndicator(AppConfig.isAutoMode),
-                ),
-                const Divider(color: CeladonColors.divider),
-                _buildActionTile(
                   icon: Icons.cloud_done_outlined,
-                  title: 'Company Server',
+                  title: 'PRODUCTION',
                   subtitle: AppConfig.companyServerUrl,
                   onTap: () => _handleServerQuickSelect(ServerEnvironment.company),
-                  trailing: _buildSelectionIndicator(AppConfig.isCompanyServer),
+                  trailing: _buildSelectionIndicator(!AppConfig.isCurrentlyUsingLocal),
                 ),
                 const Divider(color: CeladonColors.divider),
                 _buildActionTile(
                   icon: Icons.lan_outlined,
-                  title: 'Local Server',
-                  subtitle: AppConfig.localServerUrl,
+                  title: 'LOCAL',
+                  subtitle: '${AppConfig.localServerUrl} (Auth :${AppConfig.authServicePort})',
                   onTap: () => _handleServerQuickSelect(ServerEnvironment.local),
-                  trailing: _buildSelectionIndicator(AppConfig.isLocalServer),
+                  trailing: _buildSelectionIndicator(AppConfig.isCurrentlyUsingLocal),
                 ),
                 const Divider(color: CeladonColors.divider),
                 _buildActionTile(
@@ -418,11 +410,7 @@ class _SettingsViewState extends State<SettingsView> {
     }
 
     final previousUrl = AppConfig.activeBaseUrl;
-    if (target == ServerEnvironment.auto) {
-      await AppConfig.useAutoMode();
-    } else {
-      await AppConfig.useCompanyServer();
-    }
+    await AppConfig.useCompanyServer();
     final urlChanged = AppConfig.activeBaseUrl != previousUrl;
     if (!mounted) return;
 

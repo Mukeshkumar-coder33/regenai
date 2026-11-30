@@ -54,8 +54,9 @@ export async function syncMongoUserToPg(mongoUser, rawPassword = null) {
     } else if (mongoUser.password && mongoUser.password.startsWith('$2')) {
       passwordHash = mongoUser.password;
     } else {
-      // Default fallback hash (admin123) if no password found
-      passwordHash = await bcrypt.hash('admin123', 12);
+      // No usable password available — generate a random unusable placeholder hash.
+      // This prevents any login via PG until the user sets a real password through the app.
+      passwordHash = await bcrypt.hash(crypto.randomUUID(), 12);
     }
 
     const extraData = {

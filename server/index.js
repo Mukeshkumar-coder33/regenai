@@ -462,9 +462,15 @@ setInterval(async () => {
 // Maintenance status check endpoint (bypasses auth and maintenance check)
 app.get('/api/system/maintenance', async (req, res) => {
   try {
-    const is3004Up = await isPort3004Reachable(false);
-    if (!is3004Up) {
-      return res.status(503).json({ maintenance: true, portDown: true, message: 'Server Under Maintenance' });
+    const isAuthUp = await isPort3004Reachable(false);
+    if (!isAuthUp) {
+      return res.status(503).json({
+        maintenance: true,
+        portDown: true,
+        authServerDown: true,
+        authPort: Number(process.env.AUTH_PORT || 3004),
+        message: 'Local Authentication Server is not running or reachable. Start the local authentication server on port 3004.',
+      });
     }
     const status = await isMaintenanceMode(false);
     if (status) {
@@ -744,13 +750,18 @@ app.post('/api/auth/reset-password', authLimiter, async (req, res) => {
 });
 
 // Lightweight health check: BEFORE auth so clients & monitors can probe reachability safely
-app.get('/api/health', (req, res) => {
+app.get('/api/health', async (req, res) => {
   try {
     const state = mongoose.connection.readyState; // 1=connected
+    const authServerReachable = await isPort3004Reachable(false).catch(() => false);
     res.json({
       status: 'ok',
       service: 'regen-backend',
+      environment: process.env.NODE_ENV === 'production' ? 'production' : 'local',
       mongoConnected: state === 1,
+      mongoDbName: mongoose.connection?.name || null,
+      authPort: Number(process.env.AUTH_PORT || 3004),
+      authServerReachable,
       timestamp: new Date().toISOString(),
     });
   } catch (_) {

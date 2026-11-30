@@ -1,7 +1,7 @@
 import jwt from 'jsonwebtoken';
 import SystemSetting from '../models/SystemSetting.js';
 import User from '../models/User.js';
-import { isPort3004Reachable } from '../utils/portCheck.js';
+import { isLocalAuthPortReachable } from '../utils/portCheck.js';
 
 export const maintenanceCheck = async (req, res, next) => {
   try {
@@ -16,8 +16,8 @@ export const maintenanceCheck = async (req, res, next) => {
       } catch {}
     }
 
-    const is3004Up = await isPort3004Reachable();
-    if (!is3004Up) {
+    const isAuthUp = await isLocalAuthPortReachable();
+    if (!isAuthUp) {
       // Super Admin bypass so system control / emergency dashboard still functions
       if (req.user && req.user.role === 'param') {
         return next();
@@ -27,9 +27,11 @@ export const maintenanceCheck = async (req, res, next) => {
         return next();
       }
       return res.status(503).json({ 
-        message: 'Server Under Maintenance',
+        message: 'Local Authentication Server is not running or reachable. Start the local authentication server on port 3004.',
         maintenance: true,
-        portDown: true
+        portDown: true,
+        authServerDown: true,
+        authPort: Number(process.env.AUTH_PORT || 3004),
       });
     }
 

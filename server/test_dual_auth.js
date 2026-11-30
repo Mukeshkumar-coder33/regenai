@@ -9,17 +9,79 @@ const __dirname = path.dirname(__filename);
 
 dotenv.config({ path: path.join(__dirname, '.env') });
 
-import { query, isPgConnected } from './auth-integration/pgClient.js';
-import { syncMongoUserToPg, REGEN_APP_ID, REGEN_ROLE_IDS } from './auth-integration/pgSyncService.js';
-import { authenticateUser } from './auth-integration/dualAuthService.js';
-import User from './models/User.js';
+// ─────────────────────────────────────────────────────────────────────────────
+// FAIL-CLOSED SAFETY GUARD: Never run destructive integration tests against
+// production MongoDB (regen_db) or production PostgreSQL (auth_service).
+// ─────────────────────────────────────────────────────────────────────────────
+function assertIsolatedTestEnvironment() {
+  if (
+    process.env.NODE_ENV !== 'test' ||
+    process.env.ALLOW_DESTRUCTIVE_TESTS !== 'true' ||
+    process.env.ALLOW_PG_TEST_WRITES !== 'true'
+  ) {
+    console.error(
+      'ABORTED: Destructive dual-DB test requires NODE_ENV=test, ALLOW_DESTRUCTIVE_TESTS=true, and ALLOW_PG_TEST_WRITES=true.'
+    );
+    process.exit(1);
+  }
+
+  const testMongoUri = (process.env.TEST_MONGODB_URI || '').trim();
+  const testPgUrl = (process.env.TEST_AUTH_DATABASE_URL || '').trim();
+  if (!testMongoUri || !testPgUrl) {
+    console.error(
+      'ABORTED: Explicit TEST_MONGODB_URI and TEST_AUTH_DATABASE_URL are required. Production MONGODB_URI / AUTH_DATABASE_URL are never used.'
+    );
+    process.exit(1);
+  }
+
+  let mongoDbName = '';
+  let pgDbName = '';
+  let mongoHost = '';
+  let pgHost = '';
+  try {
+    const mUrl = new URL(testMongoUri);
+    mongoHost = mUrl.hostname.toLowerCase();
+    mongoDbName = mUrl.pathname.replace(/^\/+/, '').toLowerCase();
+    const pUrl = new URL(testPgUrl);
+    pgHost = pUrl.hostname.toLowerCase();
+    pgDbName = pUrl.pathname.replace(/^\/+/, '').toLowerCase();
+  } catch {
+    console.error('ABORTED: Invalid TEST_MONGODB_URI or TEST_AUTH_DATABASE_URL.');
+    process.exit(1);
+  }
+
+  const isLocalHost = (h) => h === 'localhost' || h === '127.0.0.1';
+  if (!isLocalHost(mongoHost) || !isLocalHost(pgHost)) {
+    console.error('ABORTED: Destructive integration tests may only run against localhost / 127.0.0.1.');
+    process.exit(1);
+  }
+  if (!mongoDbName || mongoDbName === 'regen_db' || !mongoDbName.includes('test')) {
+    console.error(`ABORTED: Refusing MongoDB target "${mongoDbName}". Database name must explicitly contain "test" and must not be regen_db.`);
+    process.exit(1);
+  }
+  if (!pgDbName || pgDbName === 'auth_service' || !pgDbName.includes('test')) {
+    console.error(`ABORTED: Refusing PostgreSQL target "${pgDbName}". Database name must explicitly contain "test" and must not be auth_service.`);
+    process.exit(1);
+  }
+
+  // Bind isolated test URLs before pgClient.js evaluates process.env.AUTH_DATABASE_URL
+  process.env.MONGODB_URI = testMongoUri;
+  process.env.AUTH_DATABASE_URL = testPgUrl;
+}
+
+assertIsolatedTestEnvironment();
+
+const { query, isPgConnected } = await import('./auth-integration/pgClient.js');
+const { syncMongoUserToPg, REGEN_APP_ID, REGEN_ROLE_IDS } = await import('./auth-integration/pgSyncService.js');
+const { authenticateUser } = await import('./auth-integration/dualAuthService.js');
+const { default: User } = await import('./models/User.js');
 
 async function runTests() {
   console.log('=== STARTING DUAL AUTH INTEGRATION TESTS ===\n');
 
-  // 1. Connect MongoDB
-  await mongoose.connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/');
-  console.log('✓ MongoDB Connected');
+  // 1. Connect isolated test MongoDB
+  await mongoose.connect(process.env.TEST_MONGODB_URI);
+  console.log('✓ Test MongoDB Connected');
 
   // 2. Check PostgreSQL connection
   const pgOk = await isPgConnected();

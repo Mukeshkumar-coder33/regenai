@@ -14,6 +14,7 @@ import User from './models/User.js';
 import SuperAdmin from './models/SuperAdmin.js';
 import Conversation from './models/Conversation.js';
 import DirectMessage from './models/DirectMessage.js';
+import Message from './models/Message.js';
 import Notification from './models/Notification.js';
 import CallSession, { TERMINAL_CALL_STATES, isValidCallTransition } from './models/CallSession.js';
 import {
@@ -195,6 +196,200 @@ async function resolveDirectConversationId(userA, userB) {
   }
 }
 
+function formatCallDurationLabel(seconds) {
+  const secs = Math.max(0, Math.round(Number(seconds) || 0));
+  const mins = Math.floor(secs / 60);
+  const rem = secs % 60;
+  return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+function computeCallDurationSeconds(call) {
+  if (!call?.acceptedAt) return 0;
+  const start = new Date(call.acceptedAt).getTime();
+  const end = call.endedAt ? new Date(call.endedAt).getTime() : Date.now();
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 0;
+  return Math.round((end - start) / 1000);
+}
+
+/**
+ * Persist an idempotent WhatsApp-style call history message in DirectMessage
+ * and broadcast `dm:change` to participants.
+ */
+async function recordDirectCallHistoryMessage(call, status, roomsSet = null) {
+  try {
+    if (!call?.callId || !call?.callerId || !call?.recipientId) return null;
+    let conversationId = await resolveDirectConversationId(call.callerId, call.recipientId);
+    if (!conversationId) {
+      const a = normalizeId(call.callerId);
+      const b = normalizeId(call.recipientId);
+      if (!a || !b || a === b) return null;
+      const createdConvo = await Conversation.create({
+        isGroup: false,
+        participants: [a, b],
+        companyId: call.companyId || null,
+      });
+      conversationId = createdConvo._id.toString();
+    }
+
+    const mediaType = call.mediaType === 'video' ? 'video' : 'voice';
+    const icon = mediaType === 'video' ? '📹' : '📞';
+    const labelBase = mediaType === 'video' ? 'Video call' : 'Voice call';
+    const durationSeconds = status === 'ended' ? computeCallDurationSeconds(call) : 0;
+
+    let content = `${icon} ${labelBase}`;
+    if (status === 'ended') {
+      content = `${icon} ${labelBase} • ${formatCallDurationLabel(durationSeconds)}`;
+    } else if (status === 'missed') {
+      content = `${icon} Missed ${mediaType} call`;
+    } else if (status === 'rejected') {
+      content = `${icon} ${labelBase} declined`;
+    } else if (status === 'cancelled') {
+      content = `${icon} ${labelBase} cancelled`;
+    }
+
+    const clientMessageId = `call-event-${call.callId}`;
+    const existing = await DirectMessage.findOne({ clientMessageId }).lean();
+    if (existing) return existing;
+
+    const msg = await DirectMessage.findOneAndUpdate(
+      { clientMessageId },
+      {
+        $setOnInsert: {
+          conversationId,
+          companyId: call.companyId || null,
+          senderId: call.callerId,
+          senderName: call.callerName || 'Someone',
+          content,
+          iv: '',
+          encrypted: false,
+          messageType: 'call',
+          callMeta: {
+            callId: call.callId,
+            mediaType,
+            status,
+            durationSeconds,
+            callerId: call.callerId,
+            recipientId: call.recipientId,
+            isGroup: false,
+          },
+          clientMessageId,
+          attachments: [],
+          readBy: [call.callerId],
+        },
+      },
+      { upsert: true, new: true }
+    );
+
+    const payload = { action: 'created', conversationId, message: msg };
+    if (roomsSet && roomsSet.size > 0) {
+      broadcastToRooms(roomsSet, 'dm:change', payload);
+    } else {
+      const [cRooms, rRooms] = await Promise.all([
+        resolveUserRooms(call.callerId),
+        resolveUserRooms(call.recipientId),
+      ]);
+      broadcastToRooms(new Set([...cRooms, ...rRooms]), 'dm:change', payload);
+    }
+    return msg;
+  } catch (err) {
+    logCommEvent('call:history_record_error', { callId: call?.callId, error: err.message });
+    return null;
+  }
+}
+
+/**
+ * Persist an idempotent call history message for group calls / team meetings.
+ */
+async function recordMeetingHistoryMessage(meeting) {
+  try {
+    if (!meeting?.meetingId) return null;
+    const durationSeconds = meeting.createdAt
+      ? Math.max(0, Math.round((Date.now() - Number(meeting.createdAt)) / 1000))
+      : 0;
+    const mediaType = meeting.mediaType === 'voice' ? 'voice' : 'video';
+    const isGroupConvo = Boolean(meeting.conversationId && mongoose.isValidObjectId(meeting.conversationId));
+    const titleLabel = meeting.title || (mediaType === 'voice' ? 'Group Voice Call' : 'Team Meeting');
+    const content = `👥 ${titleLabel} • ${formatCallDurationLabel(durationSeconds)}`;
+    const callMeta = {
+      callId: meeting.meetingId,
+      meetingId: meeting.meetingId,
+      mediaType,
+      status: 'ended',
+      durationSeconds,
+      callerId: meeting.hostId,
+      isGroup: true,
+    };
+
+    if (isGroupConvo) {
+      const clientMessageId = `call-event-${meeting.meetingId}`;
+      const existing = await DirectMessage.findOne({ clientMessageId }).lean();
+      if (existing) return existing;
+      const msg = await DirectMessage.findOneAndUpdate(
+        { clientMessageId },
+        {
+          $setOnInsert: {
+            conversationId: meeting.conversationId,
+            companyId: meeting.companyId || null,
+            senderId: meeting.hostId,
+            senderName: meeting.hostName || 'Team Lead',
+            content,
+            iv: '',
+            encrypted: false,
+            messageType: 'call',
+            callMeta,
+            clientMessageId,
+            attachments: [],
+            readBy: [meeting.hostId],
+          },
+        },
+        { upsert: true, new: true }
+      );
+      const userIds = Array.from(meeting.allowedUserIds || []);
+      const roomSets = await Promise.all(userIds.map((uid) => resolveUserRooms(uid)));
+      const allRooms = new Set();
+      for (const rSet of roomSets) {
+        for (const r of rSet) allRooms.add(r);
+      }
+      broadcastToRooms(allRooms, 'dm:change', {
+        action: 'created',
+        conversationId: meeting.conversationId,
+        message: msg,
+      });
+      return msg;
+    }
+
+    if (meeting.companyId) {
+      const messageId = `call-event-${meeting.meetingId}`;
+      const existing = await Message.findOne({ messageId }).lean();
+      if (existing) return existing;
+      const msg = await Message.findOneAndUpdate(
+        { messageId },
+        {
+          $setOnInsert: {
+            messageId,
+            id: messageId,
+            companyId: meeting.companyId,
+            senderId: meeting.hostId,
+            senderName: meeting.hostName || 'Team Lead',
+            content,
+            timestamp: new Date().toISOString(),
+            messageType: 'call',
+            callMeta,
+            attachments: [],
+          },
+        },
+        { upsert: true, new: true }
+      );
+      emitToCompany('message:change', meeting.companyId, { action: 'created', message: msg });
+      return msg;
+    }
+    return null;
+  } catch (err) {
+    logCommEvent('meeting:history_record_error', { meetingId: meeting?.meetingId, error: err.message });
+    return null;
+  }
+}
+
 async function transitionCallSession(callId, toState, updates = {}) {
   if (!callId) return { ok: false, reason: 'missing_call_id', call: null };
   return withCallTransitionLock(callId, async () => {
@@ -362,6 +557,7 @@ function scheduleCallTimeout(callId) {
         { upsert: true, new: true }
       ).catch(() => new Notification(missedNotifData));
       broadcastToRooms(recipientRooms, 'notification:new', missedNotif);
+      void recordDirectCallHistoryMessage(call, 'missed', allRooms);
 
       await sendFcmPushToUsers({
         userIds: Array.from(recipientRooms).map((r) => r.replace(/^user:/, '')),
@@ -1086,6 +1282,8 @@ export function initSocketIO(httpServer) {
           correlationId: res.call.correlationId,
           data: { type: 'call_cancelled', callId, reason: reason || 'declined' },
         }).catch(() => {});
+
+        void recordDirectCallHistoryMessage(res.call, 'rejected', allRooms);
       } catch (err) {
         logCommEvent('call:reject_error', { userId, error: err.message });
       }
@@ -1183,6 +1381,7 @@ export function initSocketIO(httpServer) {
             reason: 'cancelled',
           });
         }
+        void recordDirectCallHistoryMessage(res.call, nextState, allRooms);
 
         if (wasPending && otherPartyId) {
           const callerName = socket.user?.name || socket.user?.username || 'Someone';
@@ -1391,6 +1590,7 @@ export function initSocketIO(httpServer) {
             highPriority: true,
             dataOnly: true,
             ttlSeconds: 45,
+            collapseKey: `call_${meetingId}`,
             correlationId,
             data: {
               type: 'team_meeting',
@@ -1401,6 +1601,7 @@ export function initSocketIO(httpServer) {
               title: meetingTitle,
               mediaType: effectiveMediaType,
               conversationId: conversationId || '',
+              sentAt: String(Date.now()),
             },
           }).catch(() => {});
         }
@@ -1539,7 +1740,22 @@ export function initSocketIO(httpServer) {
       try {
         const remaining = await io.in(`meeting:${meetingId}`).fetchSockets();
         if (remaining.length === 0) {
+          const meeting = activeMeetings.get(meetingId);
           activeMeetings.delete(meetingId);
+          if (meeting) {
+            void recordMeetingHistoryMessage(meeting);
+            const otherIds = Array.from(meeting.allowedUserIds || []).filter((id) => id !== meeting.hostId);
+            if (otherIds.length > 0) {
+              sendFcmPushToUsers({
+                userIds: otherIds,
+                dataOnly: true,
+                highPriority: true,
+                ttlSeconds: 20,
+                correlationId: meeting.correlationId || '',
+                data: { type: 'call_cancelled', callId: meetingId, meetingId, reason: 'ended' },
+              }).catch(() => {});
+            }
+          }
         }
       } catch {}
     });
@@ -1656,6 +1872,8 @@ export async function rejectCallSessionByUser({ callId, userId, reason = 'declin
     correlationId: res.call.correlationId,
     data: { type: 'call_cancelled', callId, reason: reason || 'declined' },
   }).catch(() => {});
+
+  void recordDirectCallHistoryMessage(res.call, 'rejected', allRooms);
 
   return { ok: true, state: 'rejected', callId };
 }

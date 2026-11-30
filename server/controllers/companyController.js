@@ -108,10 +108,18 @@ export const superAdminCreateCompany = async (req, res) => {
     ownerUser.companyId = company._id;
     await ownerUser.save();
 
-    // Synchronize company owner to PostgreSQL Auth Service asynchronously and safely
-    syncMongoUserToPg(ownerUser, tempPassword).catch(err => {
-      console.warn('[AUTH-INTEGRATION] PG sync for company owner failed:', err.message);
-    });
+    // Synchronize company owner to PostgreSQL Auth Service synchronously
+    const syncResult = await syncMongoUserToPg(ownerUser, tempPassword);
+    if (!syncResult || !syncResult.success || !syncResult.pgUserId) {
+      await User.deleteOne({ _id: ownerUser._id }).catch(() => {});
+      await Company.deleteOne({ _id: company._id }).catch(() => {});
+      return res.status(502).json({
+        message: 'Failed to provision company owner in PostgreSQL Auth Service. Company creation was rolled back.',
+        error: syncResult?.error || 'PostgreSQL synchronization failed'
+      });
+    }
+    ownerUser.pgUserId = syncResult.pgUserId;
+    ownerUser.syncedWithPg = true;
 
     // Send credentials email
     const loginUrl = process.env.FRONTEND_BASE_URL || 'https://regen.krishub.in';

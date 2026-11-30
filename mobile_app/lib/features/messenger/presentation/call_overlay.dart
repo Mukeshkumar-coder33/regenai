@@ -400,52 +400,69 @@ class _CallOverlayState extends State<CallOverlay> {
 
   Widget _buildOutgoingCallOverlay() {
     final isVideo = _manager.callMediaType == 'video';
+    final hasLocalPreview =
+        isVideo && _manager.localRenderer != null && !_manager.isVideoOff;
     return Positioned.fill(
       child: Material(
         color: const Color(0xF50B1713),
         child: SafeArea(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          child: Stack(
             children: [
-              const SizedBox(height: 36),
+              if (hasLocalPreview)
+                Positioned.fill(
+                  child: Opacity(
+                    opacity: 0.42,
+                    child: RTCVideoView(
+                      _manager.localRenderer!,
+                      mirror: true,
+                      objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+                    ),
+                  ),
+                ),
               Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  CircleAvatar(
-                    radius: 52,
-                    backgroundColor: CeladonColors.primary,
-                    child: Text(
-                      _initials(_manager.peerName),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 32,
-                        fontWeight: FontWeight.w800,
+                  const SizedBox(height: 36),
+                  Column(
+                    children: [
+                      CircleAvatar(
+                        radius: 52,
+                        backgroundColor: CeladonColors.primary,
+                        child: Text(
+                          _initials(_manager.peerName),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 32,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
-                    ),
+                      const SizedBox(height: 20),
+                      Text(
+                        _manager.peerName ?? 'Colleague',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 24,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Calling (${isVideo ? 'Video' : 'Voice'}) • Ringing...',
+                        style: const TextStyle(color: Colors.white70, fontSize: 14),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 20),
-                  Text(
-                    _manager.peerName ?? 'Colleague',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 24,
-                      fontWeight: FontWeight.w800,
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 42),
+                    child: _callActionCircle(
+                      icon: Icons.call_end_rounded,
+                      label: 'Cancel',
+                      bg: CeladonColors.error,
+                      onTap: () => _manager.endCall(),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Calling (${isVideo ? 'Video' : 'Voice'}) • Ringing...',
-                    style: const TextStyle(color: Colors.white70, fontSize: 14),
                   ),
                 ],
-              ),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 42),
-                child: _callActionCircle(
-                  icon: Icons.call_end_rounded,
-                  label: 'Cancel',
-                  bg: CeladonColors.error,
-                  onTap: () => _manager.endCall(),
-                ),
               ),
             ],
           ),

@@ -45,6 +45,39 @@ function isLanIpHostname(hostname) {
   return PRIVATE_LAN_HOST_REGEX.test(String(hostname || '').trim());
 }
 
+const SESSION_ENV_KEY = 'regen_session_env';
+const SESSION_URL_KEY = 'regen_session_base_url';
+
+function isLocalhostOrLan(hostname) {
+  const h = String(hostname || '').trim().toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1' || isLanIpHostname(h);
+}
+
+export function clearEnvironmentAuthSession() {
+  if (typeof window === 'undefined') return;
+  localStorage.removeItem('auth_token');
+  localStorage.removeItem('sa_auth_token');
+  localStorage.removeItem('current_user');
+  localStorage.removeItem('active_sa_id');
+  localStorage.removeItem(SESSION_ENV_KEY);
+  localStorage.removeItem(SESSION_URL_KEY);
+  sessionStorage.removeItem('portal_view');
+}
+
+export function bindSessionToEnvironment(mode = _activeMode, baseUrl = _activeBaseUrl) {
+  if (typeof window === 'undefined') return;
+  localStorage.setItem(SESSION_ENV_KEY, String(mode || _activeMode));
+  localStorage.setItem(SESSION_URL_KEY, normalizeBaseUrl(baseUrl));
+}
+
+export function isSessionValidForCurrentEnvironment() {
+  if (typeof window === 'undefined') return false;
+  const savedEnv = localStorage.getItem(SESSION_ENV_KEY);
+  const savedUrl = localStorage.getItem(SESSION_URL_KEY);
+  if (!savedEnv || !savedUrl) return false;
+  return savedEnv === _activeMode && normalizeBaseUrl(savedUrl) === _activeBaseUrl;
+}
+
 function inferInitialBaseUrl() {
   const envUrl = import.meta?.env?.VITE_BACKEND_URL;
   if (envUrl && String(envUrl).trim()) {
@@ -54,39 +87,41 @@ function inferInitialBaseUrl() {
     return PUBLIC_BACKEND_URL;
   }
   const { protocol, hostname } = window.location;
-  if (protocol === 'https:') {
+  if (protocol === 'https:' || hostname === 'regen.krishub.in') {
     return PUBLIC_BACKEND_URL;
   }
   if (hostname === '103.186.230.7') {
     return PUBLIC_IP_BACKEND_URL;
   }
-  if (isLanIpHostname(hostname)) {
-    return `http://${hostname}:${LOCAL_BACKEND_PORT}`;
+  if (isLocalhostOrLan(hostname)) {
+    const localHost = hostname === '::1' ? '127.0.0.1' : hostname;
+    return `http://${localHost}:${LOCAL_BACKEND_PORT}`;
   }
-  // Never default to localhost/127.0.0.1 for API calls; use https://regen.krishub.in.
   return PUBLIC_BACKEND_URL;
 }
 
 /**
- * Returns ordered non-localhost LAN backend candidate URLs eligible to probe.
- * Never uses `localhost` or `127.0.0.1`; always falls back to `https://regen.krishub.in`.
+ * Returns strict local candidate URLs ONLY when running in a local/LAN origin.
+ * Never returns local URLs in production and never falls back to production in local mode.
  */
 export function getLocalCandidateUrls() {
   if (typeof window === 'undefined') return [];
   const envUrl = import.meta?.env?.VITE_BACKEND_URL;
   if (envUrl && String(envUrl).trim()) {
-    return [normalizeBaseUrl(envUrl)];
+    const normalized = normalizeBaseUrl(envUrl);
+    return normalized === PUBLIC_BACKEND_URL || normalized === PUBLIC_IP_BACKEND_URL
+      ? []
+      : [normalized];
   }
   const { protocol, hostname } = window.location;
-  if (protocol === 'https:' || hostname === '103.186.230.7') {
+  if (protocol === 'https:' || hostname === 'regen.krishub.in' || hostname === '103.186.230.7') {
     return [];
   }
-  const forceLanProbe = String(import.meta?.env?.VITE_USE_LOCAL_BACKEND || '').toLowerCase() === 'true';
-  if (!isLanIpHostname(hostname) && !forceLanProbe) {
-    return [];
+  if (isLocalhostOrLan(hostname)) {
+    const localHost = hostname === '::1' ? '127.0.0.1' : hostname;
+    return [`http://${localHost}:${LOCAL_BACKEND_PORT}`];
   }
-  const host = isLanIpHostname(hostname) ? hostname : DEFAULT_LOCAL_LAN_IP;
-  return [`http://${host}:${LOCAL_BACKEND_PORT}`];
+  return [];
 }
 
 export function getPublicFallbackUrl() {
@@ -152,7 +187,8 @@ export async function probeBackendHealth(baseUrl, timeoutMs = HEALTH_TIMEOUT_MS)
 }
 
 /**
- * Probes local backend health; switches automatically to public domain when unreachable.
+ * Selects the strictly isolated backend for the active environment (Local vs Production).
+ * Never silently falls back from Local to Production or vice versa.
  */
 export async function probeAndSelectBackend({ force = false } = {}) {
   const now = Date.now();
@@ -164,18 +200,16 @@ export async function probeAndSelectBackend({ force = false } = {}) {
   _inFlightProbe = (async () => {
     try {
       const localCandidates = getLocalCandidateUrls();
-      for (const candidate of localCandidates) {
-        const ok = await probeBackendHealth(candidate);
-        if (ok) {
-          setActiveBackend(candidate, 'local');
-          _initialized = true;
-          _lastProbeAt = Date.now();
-          return { baseUrl: _activeBaseUrl, mode: _activeMode };
-        }
+      if (localCandidates.length > 0) {
+        const targetLocal = localCandidates[0];
+        setActiveBackend(targetLocal, 'local');
+        _initialized = true;
+        _lastProbeAt = Date.now();
+        return { baseUrl: _activeBaseUrl, mode: _activeMode };
       }
 
-      const fallback = getPublicFallbackUrl();
-      setActiveBackend(fallback, 'public');
+      const publicUrl = getPublicFallbackUrl();
+      setActiveBackend(publicUrl, 'public');
       _initialized = true;
       _lastProbeAt = Date.now();
       return { baseUrl: _activeBaseUrl, mode: _activeMode };
@@ -251,34 +285,13 @@ export function resolveMediaUrl(rawUrl) {
 }
 
 /**
- * Fetch helper routing through the selected backend with automatic local->public failover.
+ * Fetch helper routing strictly through the selected environment's backend.
+ * Zero silent failover between Local and Production.
  */
 export async function apiFetch(urlOrPath, options = {}) {
   if (!_initialized) {
     await initBackendConfig();
   }
   const targetUrl = resolveApiUrl(urlOrPath);
-  const canFailover =
-    _activeMode === 'local' &&
-    typeof urlOrPath === 'string' &&
-    !/^https?:\/\//i.test(urlOrPath);
-
-  try {
-    const res = await fetch(targetUrl, options);
-    if (canFailover && (res.status === 502 || res.status === 503 || res.status === 504)) {
-      const updated = await probeAndSelectBackend({ force: true });
-      if (updated.mode === 'public' && updated.baseUrl !== targetUrl) {
-        return fetch(resolveApiUrl(urlOrPath), options);
-      }
-    }
-    return res;
-  } catch (err) {
-    if (canFailover) {
-      const updated = await probeAndSelectBackend({ force: true });
-      if (updated.mode === 'public') {
-        return fetch(resolveApiUrl(urlOrPath), options);
-      }
-    }
-    throw err;
-  }
+  return fetch(targetUrl, options);
 }

@@ -87,7 +87,7 @@ export const getInitialSaTab = () => {
 function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
   const { theme, setTheme } = useTheme();
   const isDark = theme === 'dark';
-  const [loginForm, setLoginForm] = useState({ id: 'Vyshwa', password: 'admin123' });
+  const [loginForm, setLoginForm] = useState({ id: '', password: '' });
   const [showSaPassword, setShowSaPassword] = useState(false);
   const [activeTab, setActiveTab] = useState(getInitialSaTab);
   const [sidebarHovered, setSidebarHovered] = useState(false);

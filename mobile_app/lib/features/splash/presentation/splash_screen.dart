@@ -67,6 +67,7 @@ class _SplashScreenState extends State<SplashScreen>
     final savedUser = await SessionStorage.getUserSession();
 
     if (savedUser != null && savedUser.token.isNotEmpty) {
+      // 1. Ensure the session was issued by the currently selected backend.
       await AppConfig.ensureReadyForRequest();
       final matchesServer = await SessionStorage.isSessionValidForCurrentServer();
       if (!matchesServer) {
@@ -74,6 +75,18 @@ class _SplashScreenState extends State<SplashScreen>
         _routeAfterSplash(null);
         return;
       }
+
+      // 2. Validate the JWT with the backend before allowing home-page access.
+      //    This rejects: expired tokens, revoked tokens, deleted-user tokens,
+      //    tokens restored by Android Auto Backup, and tokens issued by a different
+      //    backend instance.
+      final isBackendValid = await SessionStorage.validateTokenWithBackend();
+      if (!isBackendValid) {
+        await SessionStorage.clearSession();
+        _routeAfterSplash(null);
+        return;
+      }
+
       _routeAfterSplash(savedUser);
       return;
     }

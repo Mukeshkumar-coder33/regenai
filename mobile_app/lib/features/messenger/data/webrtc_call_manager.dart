@@ -105,6 +105,7 @@ class WebRtcCallManager extends ChangeNotifier {
   }
 
   MediaStream? _localStream;
+  MediaStream? _remoteStream;
   RTCPeerConnection? _peerConnection;
   final List<RTCIceCandidate> _pendingCandidates = [];
   RTCVideoRenderer? _localRenderer;
@@ -330,6 +331,32 @@ class WebRtcCallManager extends ChangeNotifier {
     };
   }
 
+  Future<void> _attachRemoteTrack(RTCTrackEvent event, String callId) async {
+    if (_callId != callId) return;
+    MediaStream? stream;
+    if (event.streams.isNotEmpty) {
+      stream = event.streams.first;
+    } else {
+      _remoteStream ??= await createLocalMediaStream('remote_$callId');
+      try {
+        await _remoteStream!.addTrack(event.track);
+      } catch (_) {}
+      stream = _remoteStream;
+    }
+    _remoteStream = stream;
+    if (stream != null && _remoteRenderer != null) {
+      // Force texture re-bind when a video track arrives after audio already bound the same stream
+      if (event.track.kind == 'video' && _remoteRenderer!.srcObject != null) {
+        _remoteRenderer!.srcObject = null;
+      }
+      _remoteRenderer!.srcObject = stream;
+    }
+    if (_remoteDescriptionSet) {
+      _promoteToConnectedIfReady(callId, source: 'on_track');
+    }
+    notifyListeners();
+  }
+
   void clearStatusMessage() {
     if (_statusMessage != null) {
       _statusMessage = null;
@@ -458,6 +485,7 @@ class WebRtcCallManager extends ChangeNotifier {
     try {
       final effectiveVideo = wantVideo && perm.videoAllowed;
       final stream = await _openLocalMediaStream(video: effectiveVideo);
+      final hasLocalVideo = stream.getVideoTracks().isNotEmpty;
       _localStream = stream;
 
       _localRenderer = RTCVideoRenderer();
@@ -479,15 +507,8 @@ class WebRtcCallManager extends ChangeNotifier {
       final newCallId = 'call-${DateTime.now().millisecondsSinceEpoch}';
       _attachPeerConnectionStateListeners(pc, newCallId);
 
-      pc.onTrack = (RTCTrackEvent event) {
-        if (event.streams.isNotEmpty) {
-          _remoteRenderer?.srcObject = event.streams.first;
-        }
-        if (_remoteDescriptionSet) {
-          _promoteToConnectedIfReady(newCallId, source: 'on_track');
-        } else {
-          notifyListeners();
-        }
+      pc.onTrack = (RTCTrackEvent event) async {
+        await _attachRemoteTrack(event, newCallId);
       };
 
       pc.onIceCandidate = (RTCIceCandidate candidate) {
@@ -517,7 +538,7 @@ class WebRtcCallManager extends ChangeNotifier {
       _peerName = recipientName;
       _callMediaType = effectiveVideo ? 'video' : 'voice';
       _isMuted = false;
-      _isVideoOff = !effectiveVideo;
+      _isVideoOff = !hasLocalVideo;
       _isSpeakerOn = effectiveVideo;
       _callPhase = CallPhase.calling;
       _statusMessage = null;
@@ -585,7 +606,10 @@ class WebRtcCallManager extends ChangeNotifier {
     });
 
     final socket = MessengerSocketService.instance;
-    final connected = await socket.waitUntilConnected(timeout: const Duration(seconds: 6));
+    if (!WidgetsBinding.instance.runtimeType.toString().contains('Test')) {
+      await AppConfig.ensureReadyForRequest();
+    }
+    final connected = await socket.waitUntilConnected(timeout: const Duration(seconds: 12));
     if (!connected || !hasBoundUser) {
       CommunicationDiagnostics.instance.log('call_mgr:wakeup_deferred_no_socket', {
         'callId': callId,
@@ -680,7 +704,10 @@ class WebRtcCallManager extends ChangeNotifier {
     }
 
     final socket = MessengerSocketService.instance;
-    await socket.waitUntilConnected(timeout: const Duration(seconds: 5));
+    if (!WidgetsBinding.instance.runtimeType.toString().contains('Test')) {
+      await AppConfig.ensureReadyForRequest();
+    }
+    await socket.waitUntilConnected(timeout: const Duration(seconds: 12));
     final active = await socket.emitWithAck('meeting:get-active', {'meetingId': meetingId});
     if (active is! Map) {
       await CallNotificationService.instance.cancelCallNotification(meetingId);
@@ -818,6 +845,7 @@ class WebRtcCallManager extends ChangeNotifier {
 
       final effectiveVideo = wantVideo && perm.videoAllowed;
       final stream = await _openLocalMediaStream(video: effectiveVideo);
+      final hasLocalVideo = stream.getVideoTracks().isNotEmpty;
       _localStream = stream;
 
       _localRenderer = RTCVideoRenderer();
@@ -827,7 +855,7 @@ class WebRtcCallManager extends ChangeNotifier {
       _localRenderer!.srcObject = stream;
 
       _isMuted = false;
-      _isVideoOff = !effectiveVideo;
+      _isVideoOff = !hasLocalVideo;
       _isSpeakerOn = effectiveVideo;
       _callPhase = CallPhase.connecting;
       await _setAudioOutput(speaker: _isSpeakerOn);
@@ -838,19 +866,8 @@ class WebRtcCallManager extends ChangeNotifier {
       _remoteDescriptionSet = false;
       _attachPeerConnectionStateListeners(pc, currentCallId);
 
-      for (final track in stream.getTracks()) {
-        await pc.addTrack(track, stream);
-      }
-
-      pc.onTrack = (RTCTrackEvent event) {
-        if (event.streams.isNotEmpty) {
-          _remoteRenderer?.srcObject = event.streams.first;
-        }
-        if (_remoteDescriptionSet) {
-          _promoteToConnectedIfReady(currentCallId, source: 'on_track');
-        } else {
-          notifyListeners();
-        }
+      pc.onTrack = (RTCTrackEvent event) async {
+        await _attachRemoteTrack(event, currentCallId);
       };
 
       pc.onIceCandidate = (RTCIceCandidate candidate) {
@@ -869,6 +886,8 @@ class WebRtcCallManager extends ChangeNotifier {
         }
       };
 
+      // Set remote offer BEFORE adding local tracks so Unified Plan transceivers
+      // bind cleanly to the negotiated audio/video m-lines on Android.
       await pc.setRemoteDescription(
         RTCSessionDescription(
           offer['sdp']?.toString(),
@@ -876,6 +895,10 @@ class WebRtcCallManager extends ChangeNotifier {
         ),
       );
       _remoteDescriptionSet = true;
+
+      for (final track in stream.getTracks()) {
+        await pc.addTrack(track, stream);
+      }
 
       if (bufferedCallerCands != null) {
         await _absorbBufferedCandidates(bufferedCallerCands);
@@ -1011,6 +1034,7 @@ class WebRtcCallManager extends ChangeNotifier {
     }
 
     final streamToDispose = _localStream;
+    final remoteStreamToDispose = _remoteStream;
     final pcToClose = _peerConnection;
     final localRendererToDispose = _localRenderer;
     final remoteRendererToDispose = _remoteRenderer;
@@ -1023,6 +1047,7 @@ class WebRtcCallManager extends ChangeNotifier {
     // Reset state synchronously BEFORE awaits so a newly arriving call cannot be
     // clobbered when closing older WebRTC tracks/renderers finishes asynchronously.
     _localStream = null;
+    _remoteStream = null;
     _peerConnection = null;
     _localRenderer = null;
     _remoteRenderer = null;
@@ -1055,6 +1080,9 @@ class WebRtcCallManager extends ChangeNotifier {
     try {
       streamToDispose?.getTracks().forEach((t) => t.stop());
       await streamToDispose?.dispose();
+    } catch (_) {}
+    try {
+      await remoteStreamToDispose?.dispose();
     } catch (_) {}
 
     try {

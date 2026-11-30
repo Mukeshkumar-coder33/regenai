@@ -1,6 +1,13 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { Ed25519KeyIdentity } from '@dfinity/identity';
-import { apiFetch } from '../lib/backendConfig';
+import {
+  apiFetch,
+  bindSessionToEnvironment,
+  clearEnvironmentAuthSession,
+  getActiveBackendMode,
+  initBackendConfig,
+  isSessionValidForCurrentEnvironment,
+} from '../lib/backendConfig';
 
 const CustomAuthContext = createContext(undefined);
 
@@ -21,10 +28,42 @@ export const CustomAuthProvider = ({ children }) => {
 
   useEffect(() => {
     const initAuth = async () => {
-      // Check if there is a current active session (requires both token and current_user)
+      await initBackendConfig();
       const currentUsername = localStorage.getItem('current_user');
       const token = localStorage.getItem('auth_token');
-      if (token && currentUsername) {
+      const envValid = isSessionValidForCurrentEnvironment();
+
+      if (token && currentUsername && envValid) {
+        let serverSessionValid = false;
+        try {
+          if (getActiveBackendMode() === 'local') {
+            const healthRes = await apiFetch('/api/health', { cache: 'no-store' });
+            const healthData = await healthRes.json().catch(() => ({}));
+            if (!healthRes.ok || healthData?.authServerReachable === false) {
+              clearEnvironmentAuthSession();
+              setIdentity(null);
+              setIsAuthenticated(false);
+              setIsLoggingIn(false);
+              return;
+            }
+          }
+          const meRes = await apiFetch('/api/users/me', {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: 'no-store',
+          });
+          serverSessionValid = meRes.ok;
+        } catch {
+          serverSessionValid = false;
+        }
+
+        if (!serverSessionValid) {
+          clearEnvironmentAuthSession();
+          setIdentity(null);
+          setIsAuthenticated(false);
+          setIsLoggingIn(false);
+          return;
+        }
+
         const sessionKey = currentUsername;
         const db = getAuthDb();
         let userRecord = db[sessionKey];
@@ -47,15 +86,13 @@ export const CustomAuthProvider = ({ children }) => {
             setIsAuthenticated(true);
           } catch (e) {
             console.error("Failed to load identity", e);
-            localStorage.removeItem('current_user');
-            localStorage.removeItem('auth_token');
+            clearEnvironmentAuthSession();
             setIdentity(null);
             setIsAuthenticated(false);
           }
         }
       } else {
-        localStorage.removeItem('current_user');
-        localStorage.removeItem('auth_token');
+        clearEnvironmentAuthSession();
         setIdentity(null);
         setIsAuthenticated(false);
       }
@@ -118,9 +155,14 @@ export const CustomAuthProvider = ({ children }) => {
         body: JSON.stringify({ identifier: username, password, portal: 'company' })
       });
       if (response.status === 503) {
+        const err = await response.json().catch(() => ({}));
+        if (err?.authServerDown) {
+          setIsLoggingIn(false);
+          throw new Error(err.message || 'Local Authentication Server is not running or reachable. Start the local authentication server on port 3004.');
+        }
         if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('server-maintenance'));
         setIsLoggingIn(false);
-        throw new Error('Server Under Maintenance');
+        throw new Error(err?.message || 'Server Under Maintenance');
       }
       if (!response.ok) {
         const err = await response.json().catch(() => ({ message: 'Invalid credentials' }));
@@ -134,9 +176,10 @@ export const CustomAuthProvider = ({ children }) => {
       if (backendUser?.userId) {
         sessionKey = backendUser.userId;
       }
-      // Store JWT token
+      // Store JWT token bound to the current isolated environment
       if (backendUser?.token) {
         localStorage.setItem('auth_token', backendUser.token);
+        bindSessionToEnvironment();
         if (backendUser?.role === 'param') {
           localStorage.setItem('sa_auth_token', backendUser.token);
           localStorage.setItem('active_sa_id', backendUser.userId);
@@ -178,8 +221,7 @@ export const CustomAuthProvider = ({ children }) => {
   };
 
   const logout = async () => {
-    localStorage.removeItem('current_user');
-    localStorage.removeItem('auth_token');
+    clearEnvironmentAuthSession();
     setIdentity(null);
     setIsAuthenticated(false);
   };

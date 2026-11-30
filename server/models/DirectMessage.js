@@ -9,6 +9,9 @@ const directMessageSchema = new mongoose.Schema({
   content: { type: String, default: '' },
   iv: { type: String, default: '' }, // AES-GCM initialisation vector (base64)
   encrypted: { type: Boolean, default: false },
+  messageType: { type: String, default: 'text' },
+  callMeta: { type: mongoose.Schema.Types.Mixed, default: null },
+  clientMessageId: { type: String, sparse: true, unique: true },
   attachments: [{ type: mongoose.Schema.Types.Mixed }],
   readBy: [{ type: String }], // userIds who have read the message
   deletedFor: [{ type: String }], // userIds who deleted this message for themselves

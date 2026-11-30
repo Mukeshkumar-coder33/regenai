@@ -1,23 +1,9 @@
 import bcrypt from 'bcryptjs';
-import crypto from 'crypto';
 import User from '../models/User.js';
 import Company from '../models/Company.js';
 import { query, isPgConnected } from './pgClient.js';
-import { REGEN_APP_ID, REGEN_ROLE_IDS, syncMongoUserToPg } from './pgSyncService.js';
-import { reconcileSingleUser } from './pgDeletionSyncService.js';
+import { REGEN_APP_ID } from './pgSyncService.js';
 import { signToken } from '../middleware/authJwt.js';
-
-/**
- * Map PostgreSQL AppRole code back to MERN role
- */
-function mapAppRoleCodeToMongo(code) {
-  const c = String(code || '').toUpperCase();
-  if (c === 'ADMIN') return 'admin';
-  if (c === 'OWNER') return 'owner';
-  if (c === 'INTERN') return 'intern';
-  if (c === 'PARAM' || c === 'SUPER_ADMIN') return 'param';
-  return 'staff';
-}
 
 /**
  * Dual Database Authentication Service
@@ -288,6 +274,19 @@ export async function authenticateUser({ identifier, password, ipAddress = null,
   // 3. CASE: ACCOUNT FOUND IN BOTH DATABASES
   // ─────────────────────────────────────────────────────────────────────────────
   if (mongoUser && pgUser) {
+    // Verify identity correspondence between MongoDB and PostgreSQL
+    if (mongoUser.pgUserId && String(mongoUser.pgUserId) !== String(pgUser.id)) {
+      const err = new Error('Identity mismatch between MongoDB and PostgreSQL');
+      err.statusCode = 403;
+      throw err;
+    }
+    const pgMappedUserId = pgUser.extraData?.userId;
+    if (pgMappedUserId && String(pgMappedUserId).toLowerCase() !== String(mongoUser.userId || '').toLowerCase()) {
+      const err = new Error('Identity mismatch between MongoDB and PostgreSQL');
+      err.statusCode = 403;
+      throw err;
+    }
+
     // Check account status across both
     if (mongoUser.status === 'inactive') {
       const err = new Error('Your account is deactivated in MERN');
@@ -347,6 +346,9 @@ export async function authenticateUser({ identifier, password, ipAddress = null,
 
   // ─────────────────────────────────────────────────────────────────────────────
   // 4. CASE: ACCOUNT FOUND IN MONGODB ONLY
+  //
+  // Strictly reject BOTH normal employees AND Company Owners if their matching
+  // identity is missing from PostgreSQL or PostgreSQL is unavailable.
   // ─────────────────────────────────────────────────────────────────────────────
   if (mongoUser && !pgUser) {
     if (mongoUser.status === 'inactive') {
@@ -355,104 +357,28 @@ export async function authenticateUser({ identifier, password, ipAddress = null,
       throw err;
     }
 
-    // If this user was previously synchronized to PostgreSQL, verify whether their PG account/access was revoked
-    if (pgAvailable && (mongoUser.syncedWithPg || mongoUser.pgUserId) && mongoUser.role !== 'param') {
-      const outcome = await reconcileSingleUser(mongoUser);
-      if (outcome.status === 'MISSING_PG_USER') {
-        const err = new Error('Your account was deleted from Auth Service');
-        err.statusCode = 403;
-        throw err;
-      }
-      if (outcome.status === 'BLOCKED_PG_USER') {
-        const err = new Error('Your account is blocked in PostgreSQL Auth Service');
-        err.statusCode = 403;
-        throw err;
-      }
-      if (outcome.status === 'REVOKED_APP_ACCESS') {
-        const err = new Error('Your access to ReGen application was revoked in Auth Service');
-        err.statusCode = 403;
-        throw err;
-      }
-    }
-
-    let valid = false;
-    if (mongoUser.password) {
-      valid = await bcrypt.compare(cleanPwd, mongoUser.password);
-      if (!valid && mongoUser.password === cleanPwd) valid = true;
-    }
-
-    if (!valid) {
-      const err = new Error('Invalid credentials');
-      err.statusCode = 401;
+    if (!pgAvailable) {
+      const err = new Error('Authentication service (PostgreSQL) is currently unavailable');
+      err.statusCode = 503;
       throw err;
     }
 
-    // Truly local MongoDB user: synchronize account into PostgreSQL in background
-    if (pgAvailable && !mongoUser.syncedWithPg) {
-      syncMongoUserToPg(mongoUser, cleanPwd).catch(err => {
-        console.warn('[AUTH-INTEGRATION] Background sync to PG failed:', err.message);
-      });
-    }
-
-    const token = signToken(mongoUser);
-    return {
-      user: mongoUser,
-      token,
-      authSource: 'mongodb:primary'
-    };
+    console.warn(`[AUTH-INTEGRATION] Rejected MongoDB-only login (missing from PostgreSQL Auth Service): identifier="${cleanId}", role="${mongoUser.role}"`);
+    const err = new Error('Account not authorized in PostgreSQL Auth Service or ReGen access is missing');
+    err.statusCode = 403;
+    throw err;
   }
 
   // ─────────────────────────────────────────────────────────────────────────────
-  // 5. CASE: ACCOUNT FOUND IN POSTGRESQL ONLY
+  // 5. CASE: ACCOUNT FOUND IN POSTGRESQL ONLY (not in MongoDB regen_db)
+  //
+  // Strictly reject: never auto-provision or recreate a MongoDB user during login.
   // ─────────────────────────────────────────────────────────────────────────────
   if (!mongoUser && pgUser) {
-    if (pgUser.isBlocked) {
-      const err = new Error('Your account is blocked in PostgreSQL Auth Service');
-      err.statusCode = 403;
-      throw err;
-    }
-    if (!pgUser.app_access_active) {
-      const err = new Error('Your access to ReGen application is revoked in Auth Service');
-      err.statusCode = 403;
-      throw err;
-    }
-
-    const valid = await bcrypt.compare(cleanPwd, pgUser.passwordHash);
-    if (!valid) {
-      const err = new Error('Invalid credentials');
-      err.statusCode = 401;
-      throw err;
-    }
-
-    // Verified in PostgreSQL: provision corresponding record in MongoDB
-    const mappedRole = mapAppRoleCodeToMongo(pgUser.role_code);
-    const newUserId = pgUser.extraData?.userId || `user-${crypto.randomUUID().slice(0, 8)}`;
-    const newUsername = pgUser.extraData?.username || pgUser.email || newUserId;
-    const fullName = `${pgUser.firstName || ''} ${pgUser.lastName || ''}`.trim() || newUsername;
-
-    const hashedPassword = await bcrypt.hash(cleanPwd, 10);
-    const createdMongoUser = await User.create({
-      userId: newUserId,
-      StaffId: newUserId,
-      username: newUsername,
-      email: pgUser.email || undefined,
-      phone: pgUser.phone || undefined,
-      name: fullName,
-      password: hashedPassword,
-      role: mappedRole,
-      status: 'active',
-      mustChangePassword: false,
-      companyId: pgUser.extraData?.companyId || undefined,
-      company: pgUser.extraData?.companyName || undefined,
-      joiningDate: new Date().toISOString()
-    });
-
-    const token = signToken(createdMongoUser);
-    return {
-      user: createdMongoUser,
-      token,
-      authSource: 'postgresql:provisioned'
-    };
+    console.warn(`[AUTH-INTEGRATION] Rejected PostgreSQL-only login (missing from MongoDB regen_db): identifier="${cleanId}"`);
+    const err = new Error('Account not found in ReGen database. Please contact your administrator.');
+    err.statusCode = 401;
+    throw err;
   }
 
   const err = new Error('Invalid credentials');

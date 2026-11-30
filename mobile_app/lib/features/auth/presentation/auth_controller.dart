@@ -56,7 +56,11 @@ class AuthController extends ChangeNotifier {
     }
   }
 
-  /// Check stored session on startup
+  /// Check stored session on startup — validates the JWT with the backend server.
+  ///
+  /// A locally-cached session is NOT treated as authenticated unless the backend
+  /// confirms the token is still valid. This prevents stale, expired, revoked, or
+  /// Android-backup-restored tokens from granting silent home-page access.
   Future<bool> checkExistingSession() async {
     _isLoading = true;
     notifyListeners();
@@ -64,10 +68,17 @@ class AuthController extends ChangeNotifier {
     try {
       final savedUser = await SessionStorage.getUserSession();
       if (savedUser != null && savedUser.token.isNotEmpty) {
-        _currentUser = savedUser;
-        _isLoading = false;
-        notifyListeners();
-        return true;
+        // Server-side validation: confirm the token is still accepted by the backend
+        final isValid = await SessionStorage.validateTokenWithBackend();
+        if (isValid) {
+          _currentUser = savedUser;
+          _isLoading = false;
+          notifyListeners();
+          return true;
+        }
+        // Token rejected by server (expired, revoked, wrong backend, deleted user…)
+        // Clear local session so the user is taken to the login screen.
+        await SessionStorage.clearSession();
       }
     } catch (_) {
       await SessionStorage.clearSession();

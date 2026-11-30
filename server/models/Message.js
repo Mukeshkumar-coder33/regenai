@@ -8,6 +8,8 @@ const messageSchema = new mongoose.Schema({
   senderName: { type: String },
   content: { type: String, default: '' },
   timestamp: { type: String, required: true },
+  messageType: { type: String, default: 'text' },
+  callMeta: { type: mongoose.Schema.Types.Mixed, default: null },
   attachments: [{ type: mongoose.Schema.Types.Mixed }], // Can be object with path, name, type, size
   deletedFor: [{ type: String }],
   deletedForEveryone: { type: Boolean, default: false },

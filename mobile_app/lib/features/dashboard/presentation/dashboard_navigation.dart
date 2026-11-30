@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+
 import '../../messenger/data/call_notification_service.dart';
 import '../../messenger/data/webrtc_call_manager.dart';
 
@@ -9,11 +10,13 @@ class DashboardNavigation {
   DashboardNavigation._();
 
   static void Function(String pageId)? navigateToPage;
-  static Future<void> Function(Map<String, dynamic> payload)? onOpenConversation;
+  static Future<void> Function(Map<String, dynamic> payload)?
+  onOpenConversation;
   static String? pendingTargetPage;
   static Map<String, dynamic>? pendingConversationPayload;
   static Map<String, dynamic>? pendingCallWakeupPayload;
-  static final Map<String, DateTime> _recentTapTimestamps = <String, DateTime>{};
+  static final Map<String, DateTime> _recentTapTimestamps =
+      <String, DateTime>{};
 
   @visibleForTesting
   static void resetForTest() {
@@ -39,8 +42,8 @@ class DashboardNavigation {
     final actionId = (normalized['actionId'] ?? '').toString();
     final callId = (normalized['callId'] ?? '').toString();
     final meetingId = (normalized['meetingId'] ?? callId).toString();
-    final callerId =
-        (normalized['callerId'] ?? normalized['senderId'] ?? '').toString();
+    final callerId = (normalized['callerId'] ?? normalized['senderId'] ?? '')
+        .toString();
     final callerName =
         (normalized['callerName'] ?? normalized['senderName'] ?? 'Colleague')
             .toString();
@@ -135,15 +138,19 @@ class DashboardNavigation {
   static bool _shouldDeduplicateTap(Map<String, dynamic> payload) {
     final type = (payload['type'] ?? '').toString();
     final actionId = (payload['actionId'] ?? '').toString();
-    final notifId = (payload['notificationId'] ?? payload['id'] ?? '').toString();
+    final notifId = (payload['notificationId'] ?? payload['id'] ?? '')
+        .toString();
     final callId = (payload['callId'] ?? payload['meetingId'] ?? '').toString();
     final convId = (payload['conversationId'] ?? '').toString();
-    final senderId = (payload['callerId'] ?? payload['senderId'] ?? '').toString();
+    final senderId = (payload['callerId'] ?? payload['senderId'] ?? '')
+        .toString();
     final key = notifId.isNotEmpty
         ? 'n:$notifId:$actionId'
         : 'p:$type:$callId:$convId:$senderId:$actionId';
     final now = DateTime.now();
-    _recentTapTimestamps.removeWhere((_, ts) => now.difference(ts).inSeconds > 10);
+    _recentTapTimestamps.removeWhere(
+      (_, ts) => now.difference(ts).inSeconds > 10,
+    );
     final prev = _recentTapTimestamps[key];
     if (prev != null && now.difference(prev).inMilliseconds < 2500) {
       return true;
@@ -196,12 +203,17 @@ class DashboardNavigation {
     }
 
     final pageId = resolvePageIdForPayload(normalized);
-    final conversationId = (normalized['conversationId'] ?? '').toString().trim();
+    final conversationId = (normalized['conversationId'] ?? '')
+        .toString()
+        .trim();
     final peerId = (normalized['callerId'] ?? normalized['senderId'] ?? '')
         .toString()
         .trim();
     final isMessengerDeepLink =
-        pageId == 'messenger' && (conversationId.isNotEmpty || peerId.isNotEmpty || type == 'missed_call');
+        pageId == 'messenger' &&
+        (conversationId.isNotEmpty ||
+            peerId.isNotEmpty ||
+            type == 'missed_call');
 
     if (isMessengerDeepLink) {
       pendingConversationPayload = normalized;

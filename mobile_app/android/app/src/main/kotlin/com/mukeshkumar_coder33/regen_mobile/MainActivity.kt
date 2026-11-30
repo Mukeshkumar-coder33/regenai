@@ -1,7 +1,11 @@
 package com.mukeshkumar_coder33.regen_mobile
 
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -20,26 +24,207 @@ import java.io.OutputStream
 class MainActivity : FlutterActivity() {
     companion object {
         private const val MEDIA_CHANNEL = "com.mukeshkumar_coder33.regen_mobile/media_download"
+        private const val NATIVE_CALL_CHANNEL = "com.mukeshkumar_coder33.regen_mobile/native_call"
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+    }
+
+    private var nativeCallChannel: MethodChannel? = null
+    private var pendingCallPayloadJson: String? = null
+    private var lockScreenCallActive: Boolean = false
+    private var userPresentReceiverRegistered: Boolean = false
+
+    private val userPresentReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_USER_PRESENT && lockScreenCallActive) {
+                lockScreenCallActive = false
+                setLockScreenCallWindowEnabled(false)
+                runOnUiThread {
+                    nativeCallChannel?.invokeMethod("onLockScreenCallModeChanged", false)
+                }
+            }
+        }
+    }
+
+    private fun isDeviceLocked(): Boolean {
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false
+        return km.isKeyguardLocked
+    }
+
+    private fun setLockScreenCallWindowEnabled(enabled: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(enabled)
+            setTurnScreenOn(enabled)
+        } else {
+            @Suppress("DEPRECATION")
+            if (enabled) {
+                window.addFlags(
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                )
+            } else {
+                window.clearFlags(
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                )
+            }
+        }
+    }
+
+    private fun enrichPayloadWithLockState(rawJson: String, locked: Boolean): String {
+        return try {
+            val obj = org.json.JSONObject(rawJson)
+            obj.put("lockScreenCall", locked)
+            obj.toString()
+        } catch (_: Exception) {
+            rawJson
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(true)
+        isRunning = true
+
+        val initialPayload = intent?.getStringExtra(CallNotificationHelper.EXTRA_CALL_PAYLOAD)
+        if (!initialPayload.isNullOrEmpty()) {
+            CallRingtoneService.stop(applicationContext)
+            val locked = isDeviceLocked()
+            lockScreenCallActive = locked
+            setLockScreenCallWindowEnabled(locked)
+            pendingCallPayloadJson = enrichPayloadWithLockState(initialPayload, locked)
         } else {
-            @Suppress("DEPRECATION")
-            window.addFlags(
-                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD or
-                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-            )
+            lockScreenCallActive = false
+            setLockScreenCallWindowEnabled(false)
         }
+
+        val filter = IntentFilter(Intent.ACTION_USER_PRESENT)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(userPresentReceiver, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(userPresentReceiver, filter)
+        }
+        userPresentReceiverRegistered = true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (lockScreenCallActive && !isDeviceLocked()) {
+            lockScreenCallActive = false
+            setLockScreenCallWindowEnabled(false)
+            nativeCallChannel?.invokeMethod("onLockScreenCallModeChanged", false)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val payload = intent.getStringExtra(CallNotificationHelper.EXTRA_CALL_PAYLOAD)
+        if (!payload.isNullOrEmpty()) {
+            CallRingtoneService.stop(applicationContext)
+            val locked = isDeviceLocked()
+            lockScreenCallActive = locked
+            setLockScreenCallWindowEnabled(locked)
+            val enriched = enrichPayloadWithLockState(payload, locked)
+            if (nativeCallChannel != null) {
+                runOnUiThread {
+                    nativeCallChannel?.invokeMethod("onLockScreenCallModeChanged", locked)
+                    nativeCallChannel?.invokeMethod("onCallPayload", enriched)
+                }
+            } else {
+                pendingCallPayloadJson = enriched
+            }
+        } else {
+            lockScreenCallActive = false
+            setLockScreenCallWindowEnabled(false)
+            runOnUiThread {
+                nativeCallChannel?.invokeMethod("onLockScreenCallModeChanged", false)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        isRunning = false
+        if (userPresentReceiverRegistered) {
+            try {
+                unregisterReceiver(userPresentReceiver)
+            } catch (_: Exception) {
+            }
+            userPresentReceiverRegistered = false
+        }
+        super.onDestroy()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        nativeCallChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NATIVE_CALL_CHANNEL).apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "showIncomingCall" -> {
+                        val callId = call.argument<String>("callId").orEmpty()
+                        val callerId = call.argument<String>("callerId").orEmpty()
+                        val callerName = call.argument<String>("callerName") ?: "Someone"
+                        val mediaType = call.argument<String>("mediaType") ?: "voice"
+                        val meetingTitle = call.argument<String>("meetingTitle")
+                        val isMeeting = call.argument<Boolean>("isMeeting") ?: false
+                        val silent = call.argument<Boolean>("silent") ?: false
+                        CallNotificationHelper.showIncomingCallNotification(
+                            context = applicationContext,
+                            callId = callId,
+                            callerId = callerId,
+                            callerName = callerName,
+                            mediaType = mediaType,
+                            meetingTitle = meetingTitle,
+                            isMeeting = isMeeting,
+                            silent = silent
+                        )
+                        result.success(true)
+                    }
+                    "cancelIncomingCall" -> {
+                        val callId = call.argument<String>("callId").orEmpty()
+                        CallNotificationHelper.cancelCallNotification(applicationContext, callId)
+                        result.success(true)
+                    }
+                    "isCallRejected" -> {
+                        val callId = call.argument<String>("callId").orEmpty()
+                        result.success(CallNotificationHelper.isCallRejected(applicationContext, callId))
+                    }
+                    "markCallRejected" -> {
+                        val callId = call.argument<String>("callId").orEmpty()
+                        CallNotificationHelper.markCallRejected(applicationContext, callId)
+                        result.success(true)
+                    }
+                    "takePendingCallPayload" -> {
+                        val p = pendingCallPayloadJson
+                        pendingCallPayloadJson = null
+                        result.success(p)
+                    }
+                    "syncAuthContext" -> {
+                        val token = call.argument<String>("token").orEmpty()
+                        val baseUrl = call.argument<String>("baseUrl").orEmpty()
+                        val role = call.argument<String>("role") ?: "staff"
+                        CallNotificationHelper.syncAuthContext(applicationContext, token, baseUrl, role)
+                        result.success(true)
+                    }
+                    "isDeviceLocked" -> {
+                        result.success(isDeviceLocked())
+                    }
+                    "exitLockScreenCall" -> {
+                        lockScreenCallActive = false
+                        setLockScreenCallWindowEnabled(false)
+                        if (isDeviceLocked()) {
+                            moveTaskToBack(true)
+                        }
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MEDIA_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {

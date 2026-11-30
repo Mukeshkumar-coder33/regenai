@@ -449,7 +449,8 @@ class _MessengerViewState extends State<MessengerView> {
       socket.onMessageChange.listen((payload) {
         if (!_showTeamChannelTab || !mounted) return;
         final rawMsg = payload['message'];
-        if (payload['action'] == 'create' && rawMsg is Map) {
+        final action = (payload['action'] ?? '').toString();
+        if ((action == 'create' || action == 'created') && rawMsg is Map) {
           final teamMsg = TeamMessageModel.fromJson(normalizeJsonMap(rawMsg));
           if (teamMsg.id.isNotEmpty || teamMsg.messageId.isNotEmpty) {
             final hadBefore = _teamMessages.any((m) => _isSameTeamMessage(m, teamMsg));
@@ -510,7 +511,7 @@ class _MessengerViewState extends State<MessengerView> {
             }
 
             // Real-time instant append & decryption for zero latency (insert BEFORE any network key-setup awaits)
-            if (rawMsg is Map && (action == 'create' || action.isEmpty)) {
+            if (rawMsg is Map && (action == 'create' || action == 'created' || action.isEmpty)) {
               final incomingMsg = DirectMessageModel.fromJson(normalizeJsonMap(rawMsg));
               final targetConvId = incomingMsg.conversationId.trim().isNotEmpty
                   ? incomingMsg.conversationId.trim()
@@ -3369,7 +3370,7 @@ class _MessengerViewState extends State<MessengerView> {
                                 child: _buildMessageBubble(
                                   senderName: senderName,
                                   showSenderName: !isMine && conv.isGroup,
-                                  content: msg.displayContent,
+                                  content: msg.displayContentFor(isMine: isMine),
                                   timestamp: _formatTime(msg.timestamp),
                                   isMine: isMine,
                                   edited: msg.editedAt != null,

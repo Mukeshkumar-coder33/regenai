@@ -441,6 +441,16 @@ class DirectMessageModel {
     return content;
   }
 
+  /// Shows "Missed voice/video call" to the receiver when the caller cancelled before pickup.
+  String displayContentFor({required bool isMine}) {
+    final text = displayContent;
+    if (!isMine) {
+      if (text == '📞 Voice call cancelled') return '📞 Missed voice call';
+      if (text == '📹 Video call cancelled') return '📹 Missed video call';
+    }
+    return text;
+  }
+
   bool get hasAudioAttachment => attachments.any((a) => a.isAudio);
 
   DirectMessageModel copyWith({

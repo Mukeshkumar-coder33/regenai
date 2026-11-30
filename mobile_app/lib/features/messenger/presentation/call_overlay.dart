@@ -173,21 +173,75 @@ class _CallOverlayState extends State<CallOverlay> {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        widget.child,
-        if (_liveBanner != null &&
-            _manager.callPhase == CallPhase.idle &&
-            _manager.meetingPhase == MeetingPhase.idle)
-          _buildLiveNotificationBanner(_liveBanner!),
-        if (_manager.callPhase == CallPhase.incoming) _buildIncomingCallOverlay(),
-        if (_manager.callPhase == CallPhase.calling) _buildOutgoingCallOverlay(),
-        if (_manager.callPhase == CallPhase.connecting ||
-            _manager.callPhase == CallPhase.connected)
-          _buildActiveCallOverlay(),
-        if (_manager.meetingPhase == MeetingPhase.invited) _buildMeetingInviteOverlay(),
-        if (_manager.meetingPhase == MeetingPhase.inMeeting) _buildActiveMeetingOverlay(),
-      ],
+    return ValueListenableBuilder<bool>(
+      valueListenable: CallNotificationService.lockScreenCallMode,
+      builder: (context, isLockScreenCall, _) {
+        final hasCallOrMeetingUi = _manager.callPhase != CallPhase.idle ||
+            _manager.meetingPhase != MeetingPhase.idle;
+        return Stack(
+          fit: StackFit.expand,
+          alignment: Alignment.center,
+          children: [
+            Offstage(
+              offstage: isLockScreenCall,
+              child: widget.child,
+            ),
+            if (isLockScreenCall)
+              const Positioned.fill(
+                child: ColoredBox(color: Color(0xFF0A1411)),
+              ),
+            if (isLockScreenCall && !hasCallOrMeetingUi)
+              _buildLockScreenConnectingFallback(),
+            if (!isLockScreenCall &&
+                _liveBanner != null &&
+                _manager.callPhase == CallPhase.idle &&
+                _manager.meetingPhase == MeetingPhase.idle)
+              _buildLiveNotificationBanner(_liveBanner!),
+            if (_manager.callPhase == CallPhase.incoming) _buildIncomingCallOverlay(),
+            if (_manager.callPhase == CallPhase.calling) _buildOutgoingCallOverlay(),
+            if (_manager.callPhase == CallPhase.connecting ||
+                _manager.callPhase == CallPhase.connected)
+              _buildActiveCallOverlay(),
+            if (_manager.meetingPhase == MeetingPhase.invited) _buildMeetingInviteOverlay(),
+            if (_manager.meetingPhase == MeetingPhase.inMeeting) _buildActiveMeetingOverlay(),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildLockScreenConnectingFallback() {
+    return Positioned.fill(
+      child: Material(
+        color: const Color(0xFF0A1411),
+        child: SafeArea(
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CircularProgressIndicator(color: Colors.white),
+                const SizedBox(height: 16),
+                const Text(
+                  'Incoming ReGen Call...',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 20),
+                TextButton(
+                  onPressed: () => CallNotificationService.exitLockScreenCallIfActive(),
+                  child: const Text(
+                    'Close',
+                    style: TextStyle(color: Colors.white70, fontSize: 14),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -315,81 +369,95 @@ class _CallOverlayState extends State<CallOverlay> {
       child: Material(
         color: const Color(0xE60B1713),
         child: SafeArea(
-          child: Center(
-            child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: 24),
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: const Color(0xFF132620),
-                borderRadius: BorderRadius.circular(28),
-                border: Border.all(color: const Color(0x33FFFFFF)),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: CeladonColors.primary.withValues(alpha: 0.35),
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                    child: Text(
-                      isVideo ? 'Incoming Video Call' : 'Incoming Voice Call',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
+          child: LayoutBuilder(
+            builder: (context, constraints) => SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: (constraints.maxHeight - 48).clamp(0.0, double.infinity),
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 400),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(24),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF132620),
+                        borderRadius: BorderRadius.circular(28),
+                        border: Border.all(color: const Color(0x33FFFFFF)),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: CeladonColors.primary.withValues(alpha: 0.35),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: Text(
+                              isVideo ? 'Incoming Video Call' : 'Incoming Voice Call',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 22),
+                          CircleAvatar(
+                            radius: 46,
+                            backgroundColor: CeladonColors.primary,
+                            child: Text(
+                              _initials(_manager.peerName),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 28,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            _manager.peerName ?? 'Colleague',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 6),
+                          const Text(
+                            'is calling you via ReGen Messenger...',
+                            style: TextStyle(color: Colors.white70, fontSize: 13),
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 28),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _callActionCircle(
+                                icon: Icons.call_end_rounded,
+                                label: 'Decline',
+                                bg: CeladonColors.error,
+                                onTap: () => _manager.rejectIncomingCall(),
+                              ),
+                              _callActionCircle(
+                                icon: isVideo ? Icons.videocam_rounded : Icons.call_rounded,
+                                label: 'Accept',
+                                bg: const Color(0xFF16A34A),
+                                onTap: () => _manager.acceptIncomingCall(),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                  const SizedBox(height: 22),
-                  CircleAvatar(
-                    radius: 46,
-                    backgroundColor: CeladonColors.primary,
-                    child: Text(
-                      _initials(_manager.peerName),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 28,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    _manager.peerName ?? 'Colleague',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 22,
-                      fontWeight: FontWeight.w800,
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'is calling you via ReGen Messenger...',
-                    style: TextStyle(color: Colors.white70, fontSize: 13),
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 28),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      _callActionCircle(
-                        icon: Icons.call_end_rounded,
-                        label: 'Decline',
-                        bg: CeladonColors.error,
-                        onTap: () => _manager.rejectIncomingCall(),
-                      ),
-                      _callActionCircle(
-                        icon: isVideo ? Icons.videocam_rounded : Icons.call_rounded,
-                        label: 'Accept',
-                        bg: const Color(0xFF16A34A),
-                        onTap: () => _manager.acceptIncomingCall(),
-                      ),
-                    ],
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -407,6 +475,7 @@ class _CallOverlayState extends State<CallOverlay> {
         color: const Color(0xF50B1713),
         child: SafeArea(
           child: Stack(
+            fit: StackFit.expand,
             children: [
               if (hasLocalPreview)
                 Positioned.fill(
@@ -419,50 +488,62 @@ class _CallOverlayState extends State<CallOverlay> {
                     ),
                   ),
                 ),
-              Column(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const SizedBox(height: 36),
-                  Column(
+              Positioned.fill(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      CircleAvatar(
-                        radius: 52,
-                        backgroundColor: CeladonColors.primary,
-                        child: Text(
-                          _initials(_manager.peerName),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 32,
-                            fontWeight: FontWeight.w800,
+                      const SizedBox(height: 36),
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          CircleAvatar(
+                            radius: 52,
+                            backgroundColor: CeladonColors.primary,
+                            child: Text(
+                              _initials(_manager.peerName),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 32,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
                           ),
-                        ),
+                          const SizedBox(height: 20),
+                          Text(
+                            _manager.peerName ?? 'Colleague',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 24,
+                              fontWeight: FontWeight.w800,
+                            ),
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Calling (${isVideo ? 'Video' : 'Voice'}) • Ringing...',
+                            style: const TextStyle(color: Colors.white70, fontSize: 14),
+                            textAlign: TextAlign.center,
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 20),
-                      Text(
-                        _manager.peerName ?? 'Colleague',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 42),
+                        child: _callActionCircle(
+                          icon: Icons.call_end_rounded,
+                          label: 'Cancel',
+                          bg: CeladonColors.error,
+                          onTap: () => _manager.endCall(),
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Calling (${isVideo ? 'Video' : 'Voice'}) • Ringing...',
-                        style: const TextStyle(color: Colors.white70, fontSize: 14),
                       ),
                     ],
                   ),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 42),
-                    child: _callActionCircle(
-                      icon: Icons.call_end_rounded,
-                      label: 'Cancel',
-                      bg: CeladonColors.error,
-                      onTap: () => _manager.endCall(),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ],
           ),
@@ -674,66 +755,80 @@ class _CallOverlayState extends State<CallOverlay> {
       child: Material(
         color: const Color(0xD90B1713),
         child: SafeArea(
-          child: Center(
-            child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: 24),
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: const Color(0xFF132620),
-                borderRadius: BorderRadius.circular(26),
-                border: Border.all(color: const Color(0x33FFFFFF)),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 64,
-                    height: 64,
-                    decoration: BoxDecoration(
-                      color: CeladonColors.primary.withValues(alpha: 0.35),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      isVideo ? Icons.video_call_rounded : Icons.groups_rounded,
-                      color: Colors.white,
-                      size: 32,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    invite.title,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '${invite.hostName} started a group ${isVideo ? 'video' : 'voice'} call',
-                    style: const TextStyle(color: Colors.white70, fontSize: 13),
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 24),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      _callActionCircle(
-                        icon: Icons.close_rounded,
-                        label: 'Dismiss',
-                        bg: Colors.white24,
-                        onTap: _manager.dismissMeetingInvite,
+          child: LayoutBuilder(
+            builder: (context, constraints) => SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: (constraints.maxHeight - 48).clamp(0.0, double.infinity),
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 400),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(24),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF132620),
+                        borderRadius: BorderRadius.circular(26),
+                        border: Border.all(color: const Color(0x33FFFFFF)),
                       ),
-                      _callActionCircle(
-                        icon: isVideo ? Icons.videocam_rounded : Icons.call_rounded,
-                        label: 'Join',
-                        bg: const Color(0xFF16A34A),
-                        onTap: () => _manager.joinGroupMeeting(invite),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 64,
+                            height: 64,
+                            decoration: BoxDecoration(
+                              color: CeladonColors.primary.withValues(alpha: 0.35),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              isVideo ? Icons.video_call_rounded : Icons.groups_rounded,
+                              color: Colors.white,
+                              size: 32,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            invite.title,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            '${invite.hostName} started a group ${isVideo ? 'video' : 'voice'} call',
+                            style: const TextStyle(color: Colors.white70, fontSize: 13),
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 24),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _callActionCircle(
+                                icon: Icons.close_rounded,
+                                label: 'Dismiss',
+                                bg: Colors.white24,
+                                onTap: _manager.dismissMeetingInvite,
+                              ),
+                              _callActionCircle(
+                                icon: isVideo ? Icons.videocam_rounded : Icons.call_rounded,
+                                label: 'Join',
+                                bg: const Color(0xFF16A34A),
+                                onTap: () => _manager.joinGroupMeeting(invite),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
-                ],
+                ),
               ),
             ),
           ),

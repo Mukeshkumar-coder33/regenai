@@ -623,10 +623,14 @@ class MessengerService {
     required UserModel user,
     required String callId,
     String reason = 'declined',
+    String? baseUrlOverride,
   }) async {
     if (callId.isEmpty) return false;
     final headers = await _getHeaders(user: user);
-    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/notifications/calls/$callId/reject');
+    final effectiveBase = (baseUrlOverride != null && baseUrlOverride.trim().isNotEmpty)
+        ? AppConfig.normalizeServerUrl(baseUrlOverride)
+        : AppConfig.activeBaseUrl;
+    final url = Uri.parse('$effectiveBase/api/notifications/calls/$callId/reject');
     try {
       final res = await _client
           .post(
@@ -634,7 +638,7 @@ class MessengerService {
             headers: headers,
             body: jsonEncode({'reason': reason}),
           )
-          .timeout(const Duration(seconds: 6));
+          .timeout(const Duration(seconds: 10));
       return res.statusCode == 200;
     } catch (_) {
       return false;

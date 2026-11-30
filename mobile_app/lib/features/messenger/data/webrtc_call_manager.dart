@@ -605,6 +605,20 @@ class WebRtcCallManager extends ChangeNotifier {
       'bound': hasBoundUser,
     });
 
+    // Present incoming-call UI immediately from notification/FCM metadata so unlocked & locked
+    // wakeups never stall waiting for socket reconnection or call:get-active round-trips.
+    if (_callPhase == CallPhase.idle && callerId != null && callerId.isNotEmpty) {
+      _handleIncomingCall(
+        {
+          'callId': callId,
+          'callerId': callerId,
+          'callerName': (callerName != null && callerName.isNotEmpty) ? callerName : 'Colleague',
+          'mediaType': mediaType,
+        },
+        suppressRingtone: autoAccept,
+      );
+    }
+
     final socket = MessengerSocketService.instance;
     if (!WidgetsBinding.instance.runtimeType.toString().contains('Test')) {
       await AppConfig.ensureReadyForRequest();
@@ -619,9 +633,21 @@ class WebRtcCallManager extends ChangeNotifier {
       return;
     }
 
-    final active = await socket.emitWithAck('call:get-active', {'callId': callId});
+    var active = await socket.emitWithAck('call:get-active', {'callId': callId});
+    if (active is! Map && !WidgetsBinding.instance.runtimeType.toString().contains('Test')) {
+      // Force-refresh a stale background TCP socket before giving up on call:get-active.
+      await socket.ensureConnected(forceNew: true);
+      if (await socket.waitUntilConnected(timeout: const Duration(seconds: 6))) {
+        active = await socket.emitWithAck('call:get-active', {'callId': callId});
+      }
+    }
     if (active is! Map) {
       CommunicationDiagnostics.instance.log('call_mgr:wakeup_no_ack', {'callId': callId});
+      if (_callId == callId && _pendingOffer == null) {
+        await _cleanupCall(expectedCallId: callId);
+      } else {
+        await CallNotificationService.exitLockScreenCallIfActive();
+      }
       return;
     }
     if (active['terminal'] == true ||
@@ -636,6 +662,8 @@ class WebRtcCallManager extends ChangeNotifier {
       await MessengerSoundService.instance.stopRingtone(reason: 'wakeup_expired');
       if (_callId == callId) {
         await _cleanupCall(expectedCallId: callId);
+      } else {
+        await CallNotificationService.exitLockScreenCallIfActive();
       }
       return;
     }
@@ -646,13 +674,16 @@ class WebRtcCallManager extends ChangeNotifier {
     final resolvedOffer = Map<String, dynamic>.from(active['offer'] as Map);
 
     if (_callPhase == CallPhase.idle) {
-      _handleIncomingCall({
-        'callId': callId,
-        'callerId': resolvedCallerId,
-        'callerName': resolvedCallerName,
-        'mediaType': resolvedMedia,
-        'offer': resolvedOffer,
-      });
+      _handleIncomingCall(
+        {
+          'callId': callId,
+          'callerId': resolvedCallerId,
+          'callerName': resolvedCallerName,
+          'mediaType': resolvedMedia,
+          'offer': resolvedOffer,
+        },
+        suppressRingtone: autoAccept,
+      );
     } else if (_callId == callId && _pendingOffer == null) {
       _pendingOffer = resolvedOffer;
     }
@@ -748,6 +779,7 @@ class WebRtcCallManager extends ChangeNotifier {
 
   Future<void> rejectExternalCall({required String callId, String? callerId}) async {
     if (callId.isEmpty) return;
+    debugPrint('[REGEN_CALL_DECLINE_DEBUG] rejectExternalCall callId=$callId callerId=$callerId activeCallId=$_callId');
     _markCallTerminal(callId);
     unawaited(CallNotificationService.persistRejectedCallId(callId));
     await MessengerSoundService.instance.stopRingtone(reason: 'notif_decline');
@@ -763,7 +795,6 @@ class WebRtcCallManager extends ChangeNotifier {
         'callerId': callerId,
         'reason': 'declined',
       });
-      return;
     }
     if (!WidgetsBinding.instance.runtimeType.toString().contains('Test')) {
       await AppConfig.initCustomUrl(autoProbe: false);
@@ -776,14 +807,18 @@ class WebRtcCallManager extends ChangeNotifier {
         );
         if (ok) return;
       }
-      if (await socket.waitUntilConnected(timeout: const Duration(seconds: 3)) &&
-          callerId != null &&
-          callerId.isNotEmpty) {
-        socket.emit('call:reject', {
-          'callId': callId,
-          'callerId': callerId,
-          'reason': 'declined',
-        });
+      if (callerId != null && callerId.isNotEmpty) {
+        if (socket.isConnected) {
+          await socket.ensureConnected(forceNew: true);
+        }
+        if (await socket.waitUntilConnected(timeout: const Duration(seconds: 6))) {
+          debugPrint('[REGEN_CALL_DECLINE_DEBUG] rejectExternalCall emitting socket call:reject after waitUntilConnected');
+          socket.emit('call:reject', {
+            'callId': callId,
+            'callerId': callerId,
+            'reason': 'declined',
+          });
+        }
       }
     }
   }
@@ -943,6 +978,21 @@ class WebRtcCallManager extends ChangeNotifier {
     }
   }
 
+  Future<void> reconcileRejectedCallsOnResume() async {
+    final cid = _callId;
+    if (cid == null || cid.isEmpty) return;
+    if (_callPhase != CallPhase.incoming) return;
+    if (await CallNotificationService.isCallIdRejected(cid)) {
+      _markCallTerminal(cid);
+      await MessengerSoundService.instance.stopRingtone(
+        reason: 'resumed_after_bg_decline',
+        suppressCallId: cid,
+      );
+      await CallNotificationService.instance.cancelCallNotification(cid);
+      await _cleanupCall(expectedCallId: cid);
+    }
+  }
+
   Future<void> rejectIncomingCall({String reason = 'declined'}) async {
     final cid = _callId;
     final pid = _peerId;
@@ -951,14 +1001,40 @@ class WebRtcCallManager extends ChangeNotifier {
       unawaited(CallNotificationService.persistRejectedCallId(cid));
     }
     await MessengerSoundService.instance.stopRingtone(reason: reason, suppressCallId: cid);
-    if (cid != null && pid != null) {
+    if (cid != null) {
       await CallNotificationService.instance.cancelCallNotification(cid);
       await CallNotificationService.instance.cancelAllCallNotifications();
-      MessengerSocketService.instance.emit('call:reject', {
-        'callId': cid,
-        'callerId': pid,
-        'reason': reason,
-      });
+      final socket = MessengerSocketService.instance;
+      if (socket.isConnected && pid != null) {
+        socket.emit('call:reject', {
+          'callId': cid,
+          'callerId': pid,
+          'reason': reason,
+        });
+      }
+      // Always dispatch REST reject alongside Socket.IO (never skip when socket.isConnected
+      // is stale-true on a backgrounded Android device) so the server & caller update immediately.
+      var restOk = false;
+      if (!WidgetsBinding.instance.runtimeType.toString().contains('Test')) {
+        await AppConfig.initCustomUrl(autoProbe: false);
+        final user = _currentUser ?? await SessionStorage.getUserSession();
+        if (user != null && user.token.isNotEmpty) {
+          restOk = await MessengerService().rejectCallRest(
+            user: user,
+            callId: cid,
+            reason: reason,
+          );
+        }
+        if (!restOk &&
+            pid != null &&
+            await socket.waitUntilConnected(timeout: const Duration(seconds: 3))) {
+          socket.emit('call:reject', {
+            'callId': cid,
+            'callerId': pid,
+            'reason': reason,
+          });
+        }
+      }
     }
     await _cleanupCall();
   }
@@ -1076,6 +1152,9 @@ class WebRtcCallManager extends ChangeNotifier {
       await CallNotificationService.instance.cancelCallNotification(activeCallId);
     }
     await CallNotificationService.instance.cancelAllCallNotifications();
+    if (_meetingPhase == MeetingPhase.idle) {
+      await CallNotificationService.exitLockScreenCallIfActive();
+    }
 
     try {
       streamToDispose?.getTracks().forEach((t) => t.stop());
@@ -1099,7 +1178,7 @@ class WebRtcCallManager extends ChangeNotifier {
   }
 
   // ── 1:1 Socket Handlers ────────────────────────────────────────
-  void _handleIncomingCall(Map<String, dynamic> data) {
+  void _handleIncomingCall(Map<String, dynamic> data, {bool suppressRingtone = false}) {
     final incoming = IncomingCallPayload.fromMap(data);
     if (incoming.callId.isEmpty || incoming.callerId.isEmpty) return;
 
@@ -1110,6 +1189,22 @@ class WebRtcCallManager extends ChangeNotifier {
       });
       return;
     }
+
+    unawaited(
+      CallNotificationService.isCallIdRejected(incoming.callId).then((rejected) async {
+        if (rejected) {
+          _markCallTerminal(incoming.callId);
+          await MessengerSoundService.instance.stopRingtone(
+            reason: 'persisted_rejected',
+            suppressCallId: incoming.callId,
+          );
+          await CallNotificationService.instance.cancelCallNotification(incoming.callId);
+          if (_callId == incoming.callId) {
+            await _cleanupCall(expectedCallId: incoming.callId);
+          }
+        }
+      }),
+    );
 
     // Deduplicate identical callId delivered across Socket + FCM or reconnect sync
     if (_callId == incoming.callId) {
@@ -1143,15 +1238,17 @@ class WebRtcCallManager extends ChangeNotifier {
     MessengerSocketService.instance.emit('call:ringing', {'callId': incoming.callId});
 
     // Start in-app looping ringtone; only show OS tray notification when app is not actively resumed in foreground
-    MessengerSoundService.instance.startIncomingCallRingtone(callId: incoming.callId);
-    if (!isForegroundResumed) {
-      CallNotificationService.instance.showIncomingCallNotification(
-        callId: incoming.callId,
-        callerId: incoming.callerId,
-        callerName: incoming.callerName,
-        mediaType: incoming.mediaType,
-        silent: true,
-      );
+    if (!suppressRingtone) {
+      MessengerSoundService.instance.startIncomingCallRingtone(callId: incoming.callId);
+      if (!isForegroundResumed) {
+        CallNotificationService.instance.showIncomingCallNotification(
+          callId: incoming.callId,
+          callerId: incoming.callerId,
+          callerName: incoming.callerName,
+          mediaType: incoming.mediaType,
+          silent: true,
+        );
+      }
     }
   }
 
@@ -1209,6 +1306,23 @@ class WebRtcCallManager extends ChangeNotifier {
         );
       }
     }
+  }
+
+  /// Seed an incoming call in `incoming` state for isolated CallOverlay layout/action tests.
+  @visibleForTesting
+  void seedIncomingCallForTest({
+    required String callId,
+    String peerId = 'peer-test',
+    String peerName = 'Test Caller',
+    String mediaType = 'voice',
+  }) {
+    _handledTerminalCallIds.remove(callId);
+    _callId = callId;
+    _peerId = peerId;
+    _peerName = peerName;
+    _callMediaType = mediaType;
+    _callPhase = CallPhase.incoming;
+    notifyListeners();
   }
 
   /// Seed an outgoing call in `calling` state for isolated signaling/SDP unit tests.

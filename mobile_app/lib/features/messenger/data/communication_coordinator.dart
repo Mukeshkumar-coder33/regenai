@@ -69,6 +69,7 @@ class CommunicationCoordinator with WidgetsBindingObserver {
     await CallNotificationService.instance.initialize(
       onTap: (payload) => DashboardNavigation.handleNotificationTap(payload),
     );
+    unawaited(CallNotificationService.syncNativeAuthContext(user: user));
 
     if (_isTestEnv) return;
 
@@ -110,7 +111,15 @@ class CommunicationCoordinator with WidgetsBindingObserver {
     if (_activeUser == null || _isTestEnv) return;
     if (state == AppLifecycleState.resumed) {
       CommunicationDiagnostics.instance.log('coord:app_resumed');
+      unawaited(WebRtcCallManager.instance.reconcileRejectedCallsOnResume());
       unawaited(_recoverAfterConnectivityOrResume(forceProbe: true));
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      // Clear active conversation on server immediately when app leaves foreground
+      // so incoming DMs trigger instant FCM push notifications instead of waiting for ping timeout.
+      MessengerSocketService.instance.setActiveConversation(null);
     }
   }
 

@@ -8,7 +8,6 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
-import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../../../core/theme/celadon_colors.dart';
 
 /// Result returned when the user completes a voice recording + optional transcription.
@@ -61,15 +60,12 @@ class VoiceRecorderSheet extends StatefulWidget {
 
 class _VoiceRecorderSheetState extends State<VoiceRecorderSheet> {
   final AudioRecorder _recorder = AudioRecorder();
-  final stt.SpeechToText _speech = stt.SpeechToText();
   final AudioPlayer _previewPlayer = AudioPlayer();
-  final TextEditingController _transcriptController = TextEditingController();
 
   bool _isRecording = false;
   bool _hasRecorded = false;
   bool _isPlayingPreview = false;
   bool _isEncoding = false;
-  bool _isDictatingTranscript = false;
   int _durationSeconds = 0;
   Timer? _timer;
   String? _recordedPath;
@@ -90,9 +86,7 @@ class _VoiceRecorderSheetState extends State<VoiceRecorderSheet> {
     _timer?.cancel();
     _completeSub?.cancel();
     _recorder.dispose();
-    _speech.stop();
     _previewPlayer.dispose();
-    _transcriptController.dispose();
     super.dispose();
   }
 
@@ -210,82 +204,6 @@ class _VoiceRecorderSheetState extends State<VoiceRecorderSheet> {
     }
   }
 
-  Future<void> _toggleTranscriptDictation() async {
-    if (_isDictatingTranscript) {
-      await _speech.stop();
-      if (mounted) setState(() => _isDictatingTranscript = false);
-      return;
-    }
-
-    if (!await _ensureMicPermission()) return;
-
-    try {
-      final available = await _speech.initialize(
-        onStatus: (status) {
-          if (status == 'done' && mounted) {
-            setState(() => _isDictatingTranscript = false);
-          }
-        },
-        onError: (err) {
-          if (mounted) {
-            final msg = err.errorMsg.toLowerCase();
-            if (msg.contains('permission') || msg.contains('not-allowed') || msg.contains('denied')) {
-              setState(() {
-                _isDictatingTranscript = false;
-                _errorText = 'Microphone permission denied for speech-to-text.';
-              });
-            } else if (!msg.contains('timeout') && !msg.contains('no_match') && !msg.contains('no-speech')) {
-              setState(() {
-                _isDictatingTranscript = false;
-                _errorText = 'Speech-to-text: ${err.errorMsg}';
-              });
-            }
-          }
-        },
-      );
-      if (!available) {
-        if (mounted) {
-          setState(() => _errorText = 'Speech recognition is unavailable on this device/browser.');
-        }
-        return;
-      }
-
-      final baseText = _transcriptController.text.trim();
-      setState(() {
-        _isDictatingTranscript = true;
-        _errorText = null;
-      });
-      await _speech.listen(
-        onResult: (res) {
-          if (!mounted) return;
-          final words = res.recognizedWords.trim();
-          if (words.isEmpty) return;
-          final combined = baseText.isEmpty ? words : '$baseText $words';
-          setState(() {
-            _transcriptController.text = combined;
-            _transcriptController.selection = TextSelection.fromPosition(
-              TextPosition(offset: combined.length),
-            );
-          });
-        },
-        listenOptions: stt.SpeechListenOptions(
-          partialResults: true,
-          cancelOnError: false,
-          listenMode: stt.ListenMode.dictation,
-          listenFor: const Duration(minutes: 5),
-          pauseFor: const Duration(seconds: 30),
-        ),
-      );
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isDictatingTranscript = false;
-          _errorText = 'Could not start speech-to-text: $e';
-        });
-      }
-    }
-  }
-
   Future<void> _finishWithVoice() async {
     if (_recordedPath == null || _recordedPath!.isEmpty || _isEncoding) return;
     setState(() {
@@ -326,7 +244,6 @@ class _VoiceRecorderSheetState extends State<VoiceRecorderSheet> {
           mimeType: mimeType,
           fileSize: bytes.length,
           durationSeconds: _durationSeconds > 0 ? _durationSeconds : 1,
-          transcript: _transcriptController.text.trim(),
         ),
       );
     } catch (e) {
@@ -348,7 +265,6 @@ class _VoiceRecorderSheetState extends State<VoiceRecorderSheet> {
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    final text = _transcriptController.text.trim();
 
     return SafeArea(
       child: Padding(
@@ -515,57 +431,6 @@ class _VoiceRecorderSheetState extends State<VoiceRecorderSheet> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 14),
-
-                // Optional Voice-to-Text box (runs cleanly when mic is not held by AudioRecorder)
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Voice-to-Text (Optional)',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: CeladonColors.textPrimary,
-                      ),
-                    ),
-                    TextButton.icon(
-                      onPressed: _toggleTranscriptDictation,
-                      icon: Icon(
-                        _isDictatingTranscript ? Icons.stop_circle_rounded : Icons.graphic_eq_rounded,
-                        size: 16,
-                        color: _isDictatingTranscript ? CeladonColors.error : CeladonColors.primary,
-                      ),
-                      label: Text(
-                        _isDictatingTranscript ? 'Stop Dictating' : 'Dictate Text',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: _isDictatingTranscript ? CeladonColors.error : CeladonColors.primary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                TextField(
-                  controller: _transcriptController,
-                  maxLines: 2,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    hintText: 'Tap "Dictate Text" or type to send as text instead...',
-                    hintStyle: const TextStyle(fontSize: 12.5, color: CeladonColors.textSecondary),
-                    filled: true,
-                    fillColor: CeladonColors.background,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: const BorderSide(color: CeladonColors.border),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: const BorderSide(color: CeladonColors.border),
-                    ),
-                  ),
-                ),
                 const SizedBox(height: 16),
 
                 Wrap(
@@ -580,36 +445,6 @@ class _VoiceRecorderSheetState extends State<VoiceRecorderSheet> {
                       ),
                       child: const Text('Discard', style: TextStyle(color: CeladonColors.error)),
                     ),
-                    if (text.isNotEmpty)
-                      OutlinedButton.icon(
-                        onPressed: () => Navigator.pop(
-                          context,
-                          VoiceCaptureResult(
-                            action: VoiceSendAction.editInChat,
-                            transcript: text,
-                            durationSeconds: _durationSeconds,
-                          ),
-                        ),
-                        icon: const Icon(Icons.edit_rounded, size: 16),
-                        label: const Text('Edit in Chat'),
-                      ),
-                    if (text.isNotEmpty)
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: CeladonColors.primaryDark,
-                          foregroundColor: Colors.white,
-                        ),
-                        onPressed: () => Navigator.pop(
-                          context,
-                          VoiceCaptureResult(
-                            action: VoiceSendAction.sendText,
-                            transcript: text,
-                            durationSeconds: _durationSeconds,
-                          ),
-                        ),
-                        icon: const Icon(Icons.send_rounded, size: 16),
-                        label: const Text('Send Text'),
-                      ),
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
                         backgroundColor: CeladonColors.primary,

@@ -280,7 +280,9 @@ async function recordDirectCallHistoryMessage(call, status, roomsSet = null) {
       { upsert: true, new: true }
     );
 
-    const payload = { action: 'created', conversationId, message: msg };
+    const serializedMsg = msg?.toObject ? msg.toObject() : { ...msg };
+    serializedMsg.conversationId = conversationId;
+    const payload = { action: 'create', conversationId, message: serializedMsg };
     if (roomsSet && roomsSet.size > 0) {
       broadcastToRooms(roomsSet, 'dm:change', payload);
     } else {
@@ -350,10 +352,12 @@ async function recordMeetingHistoryMessage(meeting) {
       for (const rSet of roomSets) {
         for (const r of rSet) allRooms.add(r);
       }
+      const serializedMsg = msg?.toObject ? msg.toObject() : { ...msg };
+      serializedMsg.conversationId = meeting.conversationId;
       broadcastToRooms(allRooms, 'dm:change', {
-        action: 'created',
+        action: 'create',
         conversationId: meeting.conversationId,
-        message: msg,
+        message: serializedMsg,
       });
       return msg;
     }
@@ -380,7 +384,8 @@ async function recordMeetingHistoryMessage(meeting) {
         },
         { upsert: true, new: true }
       );
-      emitToCompany('message:change', meeting.companyId, { action: 'created', message: msg });
+      const serializedMsg = msg?.toObject ? msg.toObject() : { ...msg };
+      emitToCompany('message:change', meeting.companyId, { action: 'create', message: serializedMsg });
       return msg;
     }
     return null;
@@ -999,7 +1004,7 @@ export function initSocketIO(httpServer) {
           userIds: targetIds,
           title: callMediaType === 'video' ? 'Incoming Video Call' : 'Incoming Voice Call',
           body: `${callerName} is calling you...`,
-          channelId: 'regen_incoming_calls_v3',
+          channelId: 'regen_incoming_calls_v4',
           highPriority: true,
           dataOnly: true,
           ttlSeconds: 45,
@@ -1586,7 +1591,7 @@ export function initSocketIO(httpServer) {
             userIds: pushRecipientIds,
             title: meetingTitle,
             body: `${hostName} started a ${effectiveMediaType === 'voice' ? 'group voice call' : 'team video call'}`,
-            channelId: 'regen_incoming_calls_v3',
+            channelId: 'regen_incoming_calls_v4',
             highPriority: true,
             dataOnly: true,
             ttlSeconds: 45,

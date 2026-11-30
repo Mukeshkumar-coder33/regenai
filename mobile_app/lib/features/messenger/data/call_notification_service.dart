@@ -1,6 +1,9 @@
 import 'dart:convert';
+import 'dart:isolate';
+import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
@@ -10,6 +13,8 @@ import '../../../core/storage/session_storage.dart';
 import '../../auth/data/user_model.dart';
 import 'communication_diagnostics.dart';
 import 'messenger_service.dart';
+
+const String _bgNotifActionPortName = 'regen_bg_notif_action_port';
 
 /// Top-level background notification action handler required when the user taps
 /// notification action buttons (e.g. Decline) while the app UI isolate is terminated.
@@ -25,29 +30,48 @@ Future<void> onBackgroundNotificationResponse(
       final callId = (decoded['callId'] ?? decoded['meetingId'] ?? '')
           .toString();
       if (callId.isNotEmpty) {
-        final plugin = FlutterLocalNotificationsPlugin();
-        const settings = InitializationSettings(
-          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
-          iOS: DarwinInitializationSettings(),
-        );
-        await plugin.initialize(settings: settings);
-        await plugin.cancel(id: callId.hashCode & 0x7FFFFFFF);
-        await plugin.cancel(id: ('call:$callId').hashCode & 0x7FFFFFFF);
-        await plugin.cancel(id: 0, tag: 'call:$callId');
+        try {
+          final plugin = FlutterLocalNotificationsPlugin();
+          await plugin.cancel(id: callId.hashCode & 0x7FFFFFFF);
+          await plugin.cancel(id: ('call:$callId').hashCode & 0x7FFFFFFF);
+          await plugin.cancel(id: 0, tag: 'call:$callId');
+        } catch (_) {}
       }
       if (response.actionId != null && response.actionId!.isNotEmpty) {
         decoded['actionId'] = response.actionId;
       }
       if (response.actionId == 'decline_call' && callId.isNotEmpty) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.reload();
+        } catch (_) {}
         await CallNotificationService.persistRejectedCallId(callId);
+        // Notify live main isolate immediately (if app is alive in background) so
+        // in-app ringtone, timers, and CallOverlay clear without waiting for resume.
+        try {
+          final mainPort = IsolateNameServer.lookupPortByName(_bgNotifActionPortName);
+          mainPort?.send(decoded);
+        } catch (_) {}
+
         await AppConfig.initCustomUrl(autoProbe: false);
+        final sessionServer = await SessionStorage.getSessionServerUrl();
         final savedUser = await SessionStorage.getUserSession();
         if (savedUser != null && savedUser.token.isNotEmpty) {
-          await MessengerService().rejectCallRest(
+          var ok = await MessengerService().rejectCallRest(
             user: savedUser,
             callId: callId,
             reason: 'declined',
+            baseUrlOverride: sessionServer,
           );
+          if (!ok) {
+            await Future<void>.delayed(const Duration(milliseconds: 600));
+            ok = await MessengerService().rejectCallRest(
+              user: savedUser,
+              callId: callId,
+              reason: 'declined',
+              baseUrlOverride: sessionServer,
+            );
+          }
         }
         return;
       }
@@ -71,7 +95,7 @@ class CallNotificationService {
   CallNotificationService._();
   static final CallNotificationService instance = CallNotificationService._();
 
-  static const String callChannelId = 'regen_incoming_calls_v3';
+  static const String callChannelId = 'regen_incoming_calls_v4';
   static const String legacyCallChannelId = 'regen_incoming_calls_v2';
   static const String callChannelName = 'Incoming Voice & Video Calls';
   static const String callSilentChannelId = 'regen_incoming_calls_silent_v2';
@@ -83,6 +107,24 @@ class CallNotificationService {
   static const String missedCallChannelName = 'Missed Calls';
   static const String ringtoneRawResource = 'regen_ringtone';
   static const int flagInsistent = 4; // Android Notification.FLAG_INSISTENT
+  static const MethodChannel _nativeCallChannel = MethodChannel(
+    'com.mukeshkumar_coder33.regen_mobile/native_call',
+  );
+  static final ValueNotifier<bool> lockScreenCallMode = ValueNotifier<bool>(false);
+
+  static Future<void> exitLockScreenCallIfActive() async {
+    final wasLockedMode = lockScreenCallMode.value;
+    lockScreenCallMode.value = false;
+    if (kIsWeb ||
+        WidgetsBinding.instance.runtimeType.toString().contains('Test') ||
+        defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
+    if (!wasLockedMode) return;
+    try {
+      await _nativeCallChannel.invokeMethod('exitLockScreenCall');
+    } catch (_) {}
+  }
 
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
@@ -92,6 +134,7 @@ class CallNotificationService {
   final Set<String> _recentDedupIds = <String>{};
   void Function(Map<String, dynamic> payload)? onNotificationTapped;
   Map<String, dynamic>? _launchPayload;
+  ReceivePort? _bgActionReceivePort;
 
   bool get _isMobilePlatform =>
       !kIsWeb &&
@@ -137,22 +180,63 @@ class CallNotificationService {
         }
         await prefs.setStringList(_rejectedCallsPrefsKey, list);
       }
+      if (!kIsWeb &&
+          !WidgetsBinding.instance.runtimeType.toString().contains('Test') &&
+          defaultTargetPlatform == TargetPlatform.android) {
+        await _nativeCallChannel.invokeMethod('markCallRejected', {'callId': callId});
+      }
     } catch (_) {}
   }
 
   static Future<Set<String>> loadPersistedRejectedCallIds() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
       return Set<String>.from(prefs.getStringList(_rejectedCallsPrefsKey) ?? const <String>[]);
     } catch (_) {
       return <String>{};
     }
   }
 
+  static Future<void> syncNativeAuthContext({
+    required UserModel user,
+    String? baseUrl,
+  }) async {
+    if (kIsWeb ||
+        WidgetsBinding.instance.runtimeType.toString().contains('Test') ||
+        defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
+    try {
+      await _nativeCallChannel.invokeMethod('syncAuthContext', {
+        'token': user.token,
+        'baseUrl': (baseUrl != null && baseUrl.trim().isNotEmpty)
+            ? baseUrl.trim()
+            : AppConfig.activeBaseUrl,
+        'role': user.role,
+      });
+    } catch (_) {}
+  }
+
   static Future<bool> isCallIdRejected(String callId) async {
     if (callId.isEmpty) return false;
     final set = await loadPersistedRejectedCallIds();
-    return set.contains(callId);
+    if (set.contains(callId)) return true;
+    if (!kIsWeb &&
+        !WidgetsBinding.instance.runtimeType.toString().contains('Test') &&
+        defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        final nativeRejected = await _nativeCallChannel.invokeMethod<bool>(
+          'isCallRejected',
+          {'callId': callId},
+        );
+        if (nativeRejected == true) {
+          await persistRejectedCallId(callId);
+          return true;
+        }
+      } catch (_) {}
+    }
+    return false;
   }
 
   void queueBackgroundResponseForTestOrLaunch(Map<String, dynamic> payload) {
@@ -190,20 +274,6 @@ class CallNotificationService {
       enableVibration: true,
       timeoutAfter: 46000,
       vibrationPattern: Int64List.fromList([0, 1000, 800, 1000, 800, 1000]),
-      actions: const [
-        AndroidNotificationAction(
-          'accept_call',
-          'Accept',
-          showsUserInterface: true,
-          cancelNotification: true,
-        ),
-        AndroidNotificationAction(
-          'decline_call',
-          'Decline',
-          showsUserInterface: false,
-          cancelNotification: true,
-        ),
-      ],
     );
   }
 
@@ -301,6 +371,91 @@ class CallNotificationService {
       _channelsInitialized = true;
 
       if (!isBackgroundIsolate) {
+        try {
+          _bgActionReceivePort?.close();
+          final port = ReceivePort();
+          IsolateNameServer.removePortNameMapping(_bgNotifActionPortName);
+          IsolateNameServer.registerPortWithName(port.sendPort, _bgNotifActionPortName);
+          port.listen((message) {
+            if (message is Map) {
+              final map = Map<String, dynamic>.from(message);
+              if (onNotificationTapped != null) {
+                onNotificationTapped!(map);
+              } else {
+                _launchPayload = map;
+              }
+            }
+          });
+          _bgActionReceivePort = port;
+        } catch (_) {}
+
+        if (defaultTargetPlatform == TargetPlatform.android) {
+          _nativeCallChannel.setMethodCallHandler((call) async {
+            if (call.method == 'onLockScreenCallModeChanged') {
+              lockScreenCallMode.value = call.arguments == true;
+            } else if (call.method == 'onCallPayload') {
+              final raw = call.arguments?.toString() ?? '';
+              if (raw.isNotEmpty) {
+                try {
+                  final map = jsonDecode(raw) as Map<String, dynamic>;
+                  if (map['lockScreenCall'] == true) {
+                    lockScreenCallMode.value = true;
+                  }
+                  if (onNotificationTapped != null) {
+                    onNotificationTapped!(map);
+                  } else {
+                    _launchPayload = map;
+                  }
+                } catch (_) {}
+              }
+            } else if (call.method == 'onCallDeclined') {
+              String declinedId = '';
+              String callerId = '';
+              bool isMeeting = false;
+              final args = call.arguments;
+              if (args is Map) {
+                declinedId = (args['callId'] ?? '').toString();
+                callerId = (args['callerId'] ?? '').toString();
+                isMeeting = args['isMeeting'] == true;
+              } else if (args != null) {
+                declinedId = args.toString();
+              }
+              if (declinedId.isNotEmpty) {
+                await persistRejectedCallId(declinedId);
+                final payload = <String, dynamic>{
+                  'type': isMeeting ? 'team_meeting' : 'call',
+                  'callId': declinedId,
+                  if (isMeeting) 'meetingId': declinedId,
+                  if (callerId.isNotEmpty) 'callerId': callerId,
+                  'actionId': 'decline_call',
+                };
+                if (onNotificationTapped != null) {
+                  onNotificationTapped!(payload);
+                } else {
+                  _launchPayload = payload;
+                }
+              }
+            }
+          });
+
+          try {
+            final pendingJson = await _nativeCallChannel.invokeMethod<String>(
+              'takePendingCallPayload',
+            );
+            if (pendingJson != null && pendingJson.isNotEmpty) {
+              final map = jsonDecode(pendingJson) as Map<String, dynamic>;
+              if (map['lockScreenCall'] == true) {
+                lockScreenCallMode.value = true;
+              }
+              _launchPayload = map;
+              if (onNotificationTapped != null) {
+                final p = takePendingLaunchPayload();
+                if (p != null) onNotificationTapped!(p);
+              }
+            }
+          } catch (_) {}
+        }
+
         // Capture cold-start notification launch payload only when an Activity exists
         try {
           final details = await _plugin.getNotificationAppLaunchDetails();
@@ -370,6 +525,7 @@ class CallNotificationService {
     required String callerName,
     required String mediaType,
     String? callerId,
+    String? meetingTitle,
     bool isMeeting = false,
     bool silent = false,
   }) async {
@@ -378,6 +534,28 @@ class CallNotificationService {
     _activeCallNotificationIds.add(callId);
 
     try {
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          await _nativeCallChannel.invokeMethod('showIncomingCall', {
+            'callId': callId,
+            'callerId': callerId ?? '',
+            'callerName': callerName,
+            'mediaType': mediaType,
+            'meetingTitle': meetingTitle,
+            'isMeeting': isMeeting,
+            'silent': silent,
+          });
+          CommunicationDiagnostics.instance.log('notif:call_shown', {
+            'callId': callId,
+            'silent': silent,
+            'native': true,
+          });
+          return;
+        } catch (_) {
+          // Fall through to flutter_local_notifications in headless isolates without MainActivity
+        }
+      }
+
       final details = NotificationDetails(
         android: buildIncomingCallAndroidDetails(silent: silent),
         iOS: DarwinNotificationDetails(
@@ -388,8 +566,11 @@ class CallNotificationService {
         ),
       );
 
+      final customMeetingTitle = (meetingTitle ?? '').trim();
       final title = isMeeting
-          ? 'Group ${mediaType == 'voice' ? 'Voice' : 'Video'} Call'
+          ? (customMeetingTitle.isNotEmpty
+              ? customMeetingTitle
+              : 'Group ${mediaType == 'voice' ? 'Voice' : 'Video'} Call')
           : 'Incoming ${mediaType == 'video' ? 'Video' : 'Voice'} Call';
 
       await _plugin.show(
@@ -425,6 +606,11 @@ class CallNotificationService {
   Future<void> cancelCallNotification(String callId) async {
     _activeCallNotificationIds.remove(callId);
     if (!_initialized || !_isMobilePlatform) return;
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        await _nativeCallChannel.invokeMethod('cancelIncomingCall', {'callId': callId});
+      } catch (_) {}
+    }
     try {
       await _plugin.cancel(id: _notifIntId('call:$callId'));
       await _plugin.cancel(id: 0, tag: 'call:$callId');
@@ -477,7 +663,6 @@ class CallNotificationService {
     if (!_initialized || !_isMobilePlatform) return;
     try {
       final playSound = NotificationPreferences.instance.isSoundEnabled;
-      final useTag = defaultTargetPlatform == TargetPlatform.android;
       final details = NotificationDetails(
         android: AndroidNotificationDetails(
           messageChannelId,
@@ -487,7 +672,7 @@ class CallNotificationService {
           importance: Importance.high,
           priority: Priority.high,
           category: AndroidNotificationCategory.message,
-          visibility: NotificationVisibility.public,
+          visibility: NotificationVisibility.private,
           onlyAlertOnce: true,
           autoCancel: true,
           playSound: playSound,
@@ -501,9 +686,10 @@ class CallNotificationService {
         ),
       );
 
-      // Share `(id: 0, tag: id)` on Android so OS-rendered FCM and local fallback never duplicate.
+      // Use unique per-message notification ID + tag so multiple background messages
+      // never overwrite each other on OEM Android builds.
       await _plugin.show(
-        id: useTag ? 0 : _notifIntId('msg:$id'),
+        id: _notifIntId('msg:$id'),
         title: senderName,
         body: preview,
         notificationDetails: details,

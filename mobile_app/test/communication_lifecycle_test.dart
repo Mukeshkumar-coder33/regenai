@@ -163,7 +163,7 @@ void main() {
     });
 
     test('CallNotificationService separates silent/audible channels & preserves onTap', () async {
-      expect(CallNotificationService.callChannelId, 'regen_incoming_calls_v3');
+      expect(CallNotificationService.callChannelId, 'regen_incoming_calls_v4');
       expect(CallNotificationService.callSilentChannelId, 'regen_incoming_calls_silent_v2');
       expect(CallNotificationService.messageChannelId, 'regen_messages_v2');
       expect(CallNotificationService.missedCallChannelId, 'regen_missed_calls_v2');
@@ -761,14 +761,14 @@ void main() {
 
     test('CallNotificationService uses looping raw ringtone (FLAG_INSISTENT) when terminated and deduplicates media/missed IDs', () {
       final audibleDetails = CallNotificationService.buildIncomingCallAndroidDetails(silent: false);
-      expect(audibleDetails.channelId, 'regen_incoming_calls_v3');
+      expect(audibleDetails.channelId, 'regen_incoming_calls_v4');
       expect(audibleDetails.playSound, isTrue);
       expect(audibleDetails.sound, isA<RawResourceAndroidNotificationSound>());
       expect((audibleDetails.sound as RawResourceAndroidNotificationSound).sound, 'regen_ringtone');
       expect(audibleDetails.additionalFlags, contains(CallNotificationService.flagInsistent));
       expect(audibleDetails.fullScreenIntent, isTrue);
       expect(audibleDetails.ongoing, isTrue);
-      expect(audibleDetails.actions?.map((a) => a.id), containsAll(['accept_call', 'decline_call']));
+      expect(audibleDetails.actions ?? const [], isEmpty);
 
       final silentDetails = CallNotificationService.buildIncomingCallAndroidDetails(silent: true);
       expect(silentDetails.channelId, 'regen_incoming_calls_silent_v2');

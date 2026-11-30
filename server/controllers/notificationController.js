@@ -479,13 +479,14 @@ export const createAndSendNotification = async (payload) => {
     if (!isCallAlert) {
       const correlationId = createCorrelationId('notif');
       const isMissed = doc.type === 'missed_call';
+      const isInstantMsgOrMissed = isMissed || doc.type === 'text_message' || doc.type === 'voice_message';
       sendFcmPushToUsers({
         userIds: Array.from(userIdsToNotify),
         title: doc.title,
         body: doc.message,
         channelId: isMissed ? 'regen_missed_calls_v2' : 'regen_messages_v2',
-        highPriority: isMissed || ['text_message', 'voice_message', 'leave', 'project_task', 'attendance', 'task'].includes(doc.type),
-        dataOnly: false,
+        highPriority: isInstantMsgOrMissed || ['leave', 'project_task', 'attendance', 'task'].includes(doc.type),
+        dataOnly: isInstantMsgOrMissed,
         correlationId,
         data: {
           notificationId: doc.id,
@@ -712,6 +713,13 @@ export const rejectCallFromNotification = async (req, res) => {
       callId,
       userId: uid,
       reason: String(req.body?.reason || 'declined'),
+    });
+    logCommEvent('call:reject_rest', {
+      callId,
+      userId: uid,
+      ok: Boolean(result?.ok),
+      status: result?.status || (result?.ok ? 200 : 400),
+      reason: result?.reason || '',
     });
     if (!result.ok) {
       return res.status(result.status || 400).json({ ok: false, reason: result.reason });

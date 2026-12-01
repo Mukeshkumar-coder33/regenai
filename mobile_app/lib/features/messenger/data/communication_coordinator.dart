@@ -120,6 +120,7 @@ class CommunicationCoordinator with WidgetsBindingObserver {
       // Clear active conversation on server immediately when app leaves foreground
       // so incoming DMs trigger instant FCM push notifications instead of waiting for ping timeout.
       MessengerSocketService.instance.setActiveConversation(null);
+      MessengerSocketService.instance.setTeamChannelActive(false);
     }
   }
 

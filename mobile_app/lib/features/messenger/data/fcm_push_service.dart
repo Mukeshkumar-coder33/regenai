@@ -318,9 +318,11 @@ class FcmPushService {
         );
       } else if (type.isNotEmpty) {
         final convId = data['conversationId']?.toString();
-        if (convId != null &&
-            convId.isNotEmpty &&
-            MessengerSocketService.instance.isConversationActive(convId)) {
+        final isTeamChannel = data['isTeamChannel']?.toString() == 'true';
+        if ((convId != null &&
+                convId.isNotEmpty &&
+                MessengerSocketService.instance.isConversationActive(convId)) ||
+            (isTeamChannel && MessengerSocketService.instance.isTeamChannelActive)) {
           return;
         }
         final rawPreview = (data['body'] ?? data['message'] ?? message.notification?.body ?? '').toString().trim();

@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
 import org.json.JSONObject
 
 object CallNotificationHelper {
@@ -21,6 +22,7 @@ object CallNotificationHelper {
     const val CALL_SILENT_CHANNEL_NAME = "Incoming Calls (In-App Ringtone)"
 
     const val EXTRA_CALL_PAYLOAD = "regen_call_payload"
+    const val ACTION_CALL_DECLINED_LOCAL = "com.mukeshkumar_coder33.regen_mobile.ACTION_CALL_DECLINED_LOCAL"
     const val EXTRA_CALL_ID = "callId"
 
     private const val PREFS_NATIVE_CALLS = "regen_native_calls"
@@ -111,6 +113,7 @@ object CallNotificationHelper {
         ("call:$callId").hashCode() and 0x7FFFFFFF
 
     fun cancelCallNotification(context: Context, callId: String) {
+        IncomingCallActivity.finishIfMatching(callId)
         CallRingtoneService.stop(context)
         val nm = NotificationManagerCompat.from(context)
         nm.cancel(CallRingtoneService.FOREGROUND_NOTIF_ID)
@@ -156,6 +159,9 @@ object CallNotificationHelper {
         }
 
         val openPayload = JSONObject(basePayload.toString())
+        val acceptPayload = JSONObject(basePayload.toString()).apply {
+            put("actionId", "accept_call")
+        }
 
         val immutableFlag = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val baseReqCode = ("call:$callId").hashCode() and 0x0FFFFFFF
@@ -167,6 +173,50 @@ object CallNotificationHelper {
         }
         val openPending = PendingIntent.getActivity(context, baseReqCode, openIntent, immutableFlag)
 
+        val acceptIntent = Intent(context, MainActivity::class.java).apply {
+            action = "com.mukeshkumar_coder33.regen_mobile.ACTION_ACCEPT_CALL"
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_CALL_PAYLOAD, acceptPayload.toString())
+        }
+        val answerPending = PendingIntent.getActivity(context, baseReqCode + 1, acceptIntent, immutableFlag)
+
+        val declineIntent = Intent(context, DeclineCallActivity::class.java).apply {
+            action = CallActionReceiver.ACTION_DECLINE_CALL
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
+            putExtra(EXTRA_CALL_ID, callId)
+            putExtra("callerId", callerId)
+            putExtra("isMeeting", isMeeting)
+        }
+        val declinePending = PendingIntent.getActivity(context, baseReqCode + 2, declineIntent, immutableFlag)
+
+        val lockScreenIntent = Intent(context, IncomingCallActivity::class.java).apply {
+            action = "com.mukeshkumar_coder33.regen_mobile.ACTION_LOCKSCREEN_INCOMING_CALL"
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION
+            putExtra(EXTRA_CALL_ID, callId)
+            putExtra("callerId", callerId)
+            putExtra("callerName", callerName)
+            putExtra("mediaType", mediaType)
+            putExtra("meetingTitle", meetingTitle ?: "")
+            putExtra("isMeeting", isMeeting)
+        }
+        val fullScreenPending = PendingIntent.getActivity(context, baseReqCode + 3, lockScreenIntent, immutableFlag)
+
+        val canFullScreen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.canUseFullScreenIntent()
+        } else {
+            true
+        }
+        android.util.Log.i(
+            "REGEN_CALL_PRESENT_DEBUG",
+            "buildNotif callId=$callId callerName=$callerName mediaType=$mediaType isMeeting=$isMeeting silent=$silent canFullScreen=$canFullScreen fullScreenTarget=IncomingCallActivity"
+        )
+
+        val callerPerson = Person.Builder()
+            .setName(if (isMeeting) title else callerName)
+            .setImportant(true)
+            .build()
+
         val ringtoneUri = Uri.parse("android.resource://${context.packageName}/raw/regen_ringtone")
 
         val builder = NotificationCompat.Builder(context, channelId)
@@ -176,13 +226,21 @@ object CallNotificationHelper {
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setOngoing(true)
             .setAutoCancel(false)
             .setOnlyAlertOnce(false)
             .setTimeoutAfter(46000L)
             .setContentIntent(openPending)
-            .setFullScreenIntent(openPending, true)
+            .setFullScreenIntent(fullScreenPending, true)
             .setVibrate(longArrayOf(0, 1000, 800, 1000, 800, 1000))
+            .setStyle(
+                NotificationCompat.CallStyle.forIncomingCall(
+                    callerPerson,
+                    declinePending,
+                    answerPending
+                ).setIsVideo(mediaType == "video")
+            )
 
         if (!silent) {
             builder.setSound(ringtoneUri)
@@ -210,7 +268,7 @@ object CallNotificationHelper {
         if (callId.isEmpty()) return
         if (isCallRejected(context, callId)) return
 
-        if (silent && CallRingtoneService.activeCallId == callId) {
+        if (CallRingtoneService.activeCallId == callId) {
             return
         }
 

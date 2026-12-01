@@ -551,8 +551,20 @@ class CallNotificationService {
             'native': true,
           });
           return;
-        } catch (_) {
-          // Fall through to flutter_local_notifications in headless isolates without MainActivity
+        } catch (e) {
+          // In headless Android background isolates without MainActivity,
+          // ReGenFirebaseMessagingService -> CallRingtoneService -> CallNotificationHelper
+          // already owns the incoming-call notification and IncomingCallActivity fullScreenIntent.
+          // Do not fall through to flutter_local_notifications (which targets MainActivity
+          // via SELECT_NOTIFICATION and hijacks the lock-screen fullScreenIntent).
+          CommunicationDiagnostics.instance.log(
+            'notif:call_native_channel_unavailable',
+            {
+              'callId': callId,
+              'error': e.toString(),
+            },
+          );
+          return;
         }
       }
 

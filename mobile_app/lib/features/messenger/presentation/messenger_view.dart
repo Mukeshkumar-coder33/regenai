@@ -50,7 +50,8 @@ class MessengerView extends StatefulWidget {
   State<MessengerView> createState() => _MessengerViewState();
 }
 
-class _MessengerViewState extends State<MessengerView> {
+class _MessengerViewState extends State<MessengerView>
+    with WidgetsBindingObserver {
   late MessengerService _messengerService;
   late DashboardService _dashboardService;
 
@@ -119,6 +120,7 @@ class _MessengerViewState extends State<MessengerView> {
     MessengerSocketService.instance.connect(user: widget.user);
     DashboardNavigation.onOpenConversation = _openConversationFromPayload;
     _activeTab = 0;
+    WidgetsBinding.instance.addObserver(this);
     _scrollController.addListener(_handleScroll);
     _attachSocketListeners();
     _loadMessengerData();
@@ -207,8 +209,24 @@ class _MessengerViewState extends State<MessengerView> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!mounted) return;
+    if (state == AppLifecycleState.resumed) {
+      if (_activeTab == 0 && _activeConversation != null) {
+        MessengerSocketService.instance.setActiveConversation(
+          _activeConversation!.conversationId,
+        );
+      } else if (_activeTab == 1 && _showTeamChannelTab) {
+        MessengerSocketService.instance.setTeamChannelActive(true);
+      }
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     MessengerSocketService.instance.setActiveConversation(null);
+    MessengerSocketService.instance.setTeamChannelActive(false);
     for (final s in _socketSubs) {
       s.cancel();
     }
@@ -434,13 +452,12 @@ class _MessengerViewState extends State<MessengerView> {
         if (!mounted) return;
         setState(() => _socketConnected = connected);
         if (connected) {
-          if (_activeConversation != null) {
-            socket.emit('dm:join-conversation', {
-              'conversationId': _activeConversation!.conversationId,
-            });
+          if (_activeTab == 0 && _activeConversation != null) {
+            socket.setActiveConversation(_activeConversation!.conversationId);
             _refreshActiveDmMessages();
           }
           if (_activeTab == 1 && _showTeamChannelTab) {
+            socket.setTeamChannelActive(true);
             _refreshTeamMessages();
           }
           _refreshConversations();
@@ -2627,6 +2644,7 @@ class _MessengerViewState extends State<MessengerView> {
             Expanded(
               child: GestureDetector(
                 onTap: () {
+                  MessengerSocketService.instance.setTeamChannelActive(false);
                   setState(() => _activeTab = 0);
                   _notifyChatState();
                 },
@@ -2664,6 +2682,7 @@ class _MessengerViewState extends State<MessengerView> {
               child: GestureDetector(
                 onTap: () {
                   _closeActiveConversation();
+                  MessengerSocketService.instance.setTeamChannelActive(true);
                   setState(() {
                     _activeTab = 1;
                   });

@@ -43,16 +43,32 @@ const onlineUserSockets = new Map();
 // Per-socket active conversation tracking (socket.id -> { userId, conversationId })
 // Prevents one device/tab disconnect from clearing another device's active chat!
 const socketActiveConversations = new Map();
+const socketActiveTeamChannels = new Map();
 
 /**
  * Return whether any connected socket for [userId] is actively viewing [conversationId].
  */
 export function isUserActiveInConversation(userId, conversationId) {
   if (!userId || !conversationId) return false;
-  const uid = String(userId);
+  const uid = String(userId).trim().toLowerCase();
   const cid = String(conversationId);
   for (const entry of socketActiveConversations.values()) {
-    if (entry.userId === uid && entry.conversationId === cid) {
+    if (String(entry.userId).trim().toLowerCase() === uid && entry.conversationId === cid) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Return whether any connected socket for [userId] is actively viewing [companyId] Team Channel.
+ */
+export function isUserActiveInTeamChannel(userId, companyId) {
+  if (!userId || !companyId) return false;
+  const uid = String(userId).trim().toLowerCase();
+  const compId = String(companyId);
+  for (const entry of socketActiveTeamChannels.values()) {
+    if (String(entry.userId).trim().toLowerCase() === uid && entry.companyId === compId) {
       return true;
     }
   }
@@ -793,6 +809,7 @@ export function initSocketIO(httpServer) {
         if (!convo) return;
         const access = canAccessConversation(socket.user, convo);
         if (!access.allowed) return;
+        socketActiveTeamChannels.delete(socket.id);
         socketActiveConversations.set(socket.id, { userId: String(userId), conversationId: convId });
         socket.join(`dm:${convId}`);
       } catch (_) {}
@@ -803,10 +820,23 @@ export function initSocketIO(httpServer) {
       const current = socketActiveConversations.get(socket.id);
       if (current && (!convId || current.conversationId === convId)) {
         socketActiveConversations.delete(socket.id);
+      socketActiveTeamChannels.delete(socket.id);
       }
       if (convId) {
         socket.leave(`dm:${convId}`);
       }
+    });
+
+    socket.on('team:join-channel', () => {
+      if (companyId) {
+        socketActiveConversations.delete(socket.id);
+      socketActiveTeamChannels.delete(socket.id);
+        socketActiveTeamChannels.set(socket.id, { userId: String(userId), companyId: String(companyId) });
+      }
+    });
+
+    socket.on('team:leave-channel', () => {
+      socketActiveTeamChannels.delete(socket.id);
     });
 
     socket.on('dm:read', async (data) => {
@@ -1768,6 +1798,7 @@ export function initSocketIO(httpServer) {
     socket.on('disconnect', (reason) => {
       // Remove only THIS socket's active conversation tracking (preserves other devices/tabs)
       socketActiveConversations.delete(socket.id);
+      socketActiveTeamChannels.delete(socket.id);
 
       const sockets = onlineUserSockets.get(userId);
       let remainingSockets = 0;

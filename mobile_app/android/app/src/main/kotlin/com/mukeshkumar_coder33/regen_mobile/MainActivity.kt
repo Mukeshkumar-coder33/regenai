@@ -28,12 +28,46 @@ class MainActivity : FlutterActivity() {
         @Volatile
         var isRunning: Boolean = false
             private set
+        private var instanceRef: java.lang.ref.WeakReference<MainActivity>? = null
+
+        fun enableShowWhenLockedForActiveCall() {
+            val act = instanceRef?.get() ?: return
+            act.runOnUiThread {
+                act.lockScreenCallActive = true
+                act.setLockScreenCallWindowEnabled(true)
+            }
+        }
     }
 
     private var nativeCallChannel: MethodChannel? = null
     private var pendingCallPayloadJson: String? = null
     private var lockScreenCallActive: Boolean = false
     private var userPresentReceiverRegistered: Boolean = false
+    private var declineReceiverRegistered: Boolean = false
+
+    private val callDeclinedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val callId = intent.getStringExtra(CallNotificationHelper.EXTRA_CALL_ID).orEmpty()
+            val callerId = intent.getStringExtra("callerId").orEmpty()
+            val isMeeting = intent.getBooleanExtra("isMeeting", false)
+            android.util.Log.i(
+                "REGEN_CALL_PRESENT_DEBUG",
+                "MainActivity.callDeclinedReceiver callId=$callId callerId=$callerId isMeeting=$isMeeting"
+            )
+            if (callId.isNotEmpty()) {
+                runOnUiThread {
+                    nativeCallChannel?.invokeMethod(
+                        "onCallDeclined",
+                        mapOf(
+                            "callId" to callId,
+                            "callerId" to callerId,
+                            "isMeeting" to isMeeting
+                        )
+                    )
+                }
+            }
+        }
+    }
 
     private val userPresentReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -87,6 +121,7 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         isRunning = true
+        instanceRef = java.lang.ref.WeakReference(this)
 
         val initialPayload = intent?.getStringExtra(CallNotificationHelper.EXTRA_CALL_PAYLOAD)
         if (!initialPayload.isNullOrEmpty()) {
@@ -108,6 +143,19 @@ class MainActivity : FlutterActivity() {
             registerReceiver(userPresentReceiver, filter)
         }
         userPresentReceiverRegistered = true
+
+        val declineFilter = IntentFilter(CallNotificationHelper.ACTION_CALL_DECLINED_LOCAL)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(callDeclinedReceiver, declineFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(callDeclinedReceiver, declineFilter)
+        }
+        declineReceiverRegistered = true
+        android.util.Log.i(
+            "REGEN_CALL_PRESENT_DEBUG",
+            "MainActivity.onCreate lockScreenCallActive=$lockScreenCallActive hasPayload=${!initialPayload.isNullOrEmpty()}"
+        )
     }
 
     override fun onResume() {
@@ -148,12 +196,22 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         isRunning = false
+        if (instanceRef?.get() === this) {
+            instanceRef = null
+        }
         if (userPresentReceiverRegistered) {
             try {
                 unregisterReceiver(userPresentReceiver)
             } catch (_: Exception) {
             }
             userPresentReceiverRegistered = false
+        }
+        if (declineReceiverRegistered) {
+            try {
+                unregisterReceiver(callDeclinedReceiver)
+            } catch (_: Exception) {
+            }
+            declineReceiverRegistered = false
         }
         super.onDestroy()
     }

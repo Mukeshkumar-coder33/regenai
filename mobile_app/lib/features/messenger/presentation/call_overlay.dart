@@ -56,7 +56,11 @@ class _CallOverlayState extends State<CallOverlay> {
     final title = (notif['title'] ?? notif['senderName'] ?? 'New Notification').toString();
     final body = (notif['message'] ?? '').toString();
     final id = (notif['id'] ?? notif['_id'] ?? DateTime.now().millisecondsSinceEpoch).toString();
-    final convId = notif['conversationId']?.toString();
+    final convId = (notif['conversationId'] ??
+            (notif['metadata'] is Map ? notif['metadata']['conversationId'] : null))
+        ?.toString();
+    final isTeamChannel = notif['metadata'] is Map &&
+        notif['metadata']['isTeamChannel'] == true;
     final senderId = notif['senderId']?.toString() ?? '';
     final targetUserId = (notif['userId'] ?? '').toString();
     final activeUid = MessengerSocketService.instance.activeUserId;
@@ -71,8 +75,11 @@ class _CallOverlayState extends State<CallOverlay> {
       return;
     }
 
-    // Suppress notification if user is actively viewing this conversation in Messenger
-    if (convId != null && MessengerSocketService.instance.isConversationActive(convId)) {
+    // Suppress notification if user is actively viewing this conversation or Team Channel in Messenger
+    if ((convId != null &&
+            convId.isNotEmpty &&
+            MessengerSocketService.instance.isConversationActive(convId)) ||
+        (isTeamChannel && MessengerSocketService.instance.isTeamChannelActive)) {
       return;
     }
 
@@ -565,6 +572,9 @@ class _CallOverlayState extends State<CallOverlay> {
                 child: isVideo && _manager.remoteRenderer != null
                     ? RTCVideoView(
                         _manager.remoteRenderer!,
+                        key: ValueKey(
+                          'remote_${_manager.callId}_${_manager.remoteRenderer!.textureId}_${_manager.callPhase.name}',
+                        ),
                         objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
                       )
                     : Column(

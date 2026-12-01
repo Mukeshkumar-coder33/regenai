@@ -1,5 +1,8 @@
 package com.mukeshkumar_coder33.regen_mobile
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -10,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import androidx.core.app.NotificationManagerCompat
 
 class CallRingtoneService : Service() {
     companion object {
@@ -93,18 +97,24 @@ class CallRingtoneService : Service() {
             mediaType = mediaType,
             meetingTitle = meetingTitle,
             isMeeting = isMeeting,
-            silent = true
+            silent = false
         )
 
         val notifId = CallNotificationHelper.notificationIdFor(callId)
+        val serviceNotif = buildRingtoneServiceNotification(callerName)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
-                notifId,
-                notification,
+                FOREGROUND_NOTIF_ID,
+                serviceNotif,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
             )
         } else {
-            startForeground(notifId, notification)
+            startForeground(FOREGROUND_NOTIF_ID, serviceNotif)
+        }
+
+        try {
+            NotificationManagerCompat.from(applicationContext).notify(notifId, notification)
+        } catch (_: Exception) {
         }
 
         if (callId.isEmpty() || CallNotificationHelper.isCallRejected(applicationContext, callId)) {
@@ -163,6 +173,36 @@ class CallRingtoneService : Service() {
             }
         } catch (_: Exception) {
         }
+    }
+
+    private fun buildRingtoneServiceNotification(callerName: String): Notification {
+        val channelId = "regen_call_ringtone_service_v1"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (nm.getNotificationChannel(channelId) == null) {
+                val ch = NotificationChannel(
+                    channelId,
+                    "Incoming Call Ringtone",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                }
+                nm.createNotificationChannel(ch)
+            }
+        }
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, channelId)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        return builder
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("ReGen Call")
+            .setContentText("Ringing from $callerName")
+            .setOngoing(true)
+            .build()
     }
 
     override fun onDestroy() {

@@ -1,7 +1,7 @@
 import Message from '../models/Message.js';
 import User from '../models/User.js';
 import { resolveCompanyId } from '../utils/resolveCompanyId.js';
-import { emitToCompany } from '../socket.js';
+import { emitToCompany, isUserActiveInTeamChannel } from '../socket.js';
 import { createAndSendNotification } from './notificationController.js';
 import fs from 'fs';
 import path from 'path';
@@ -166,6 +166,9 @@ export const createMessage = async (req, res) => {
       }).select('userId').lean();
 
       for (const m of members) {
+        if (isUserActiveInTeamChannel(m.userId, msg.companyId)) {
+          continue;
+        }
         await createAndSendNotification({
           id: `team-${msg.messageId || msg._id?.toString()}-${m.userId}`,
           companyId: msg.companyId,

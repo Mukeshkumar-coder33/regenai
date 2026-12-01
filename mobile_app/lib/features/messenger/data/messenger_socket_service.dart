@@ -38,6 +38,7 @@ class MessengerSocketService {
   bool _isConnected = false;
   bool _isConnecting = false;
   String? _activeConversationId;
+  bool _isTeamChannelActive = false;
   Future<void>? _connectInFlight;
 
   bool get isConnected => _isConnected && (_socket?.connected ?? false);
@@ -46,6 +47,7 @@ class MessengerSocketService {
   String? get activeUserId => _activeUserId;
   String? get deviceId => _deviceId;
   String? get activeConversationId => _activeConversationId;
+  bool get isTeamChannelActive => _isTeamChannelActive;
 
   bool isConversationActive(String? convId) =>
       convId != null && _activeConversationId != null && _activeConversationId == convId;
@@ -53,9 +55,20 @@ class MessengerSocketService {
   void setActiveConversation(String? convId) {
     _activeConversationId = convId;
     if (convId != null && convId.isNotEmpty) {
+      _isTeamChannelActive = false;
       emit('dm:join-conversation', {'conversationId': convId});
     } else {
       emit('dm:leave-conversation', {});
+    }
+  }
+
+  void setTeamChannelActive(bool active) {
+    _isTeamChannelActive = active;
+    if (active) {
+      _activeConversationId = null;
+      emit('team:join-channel', {});
+    } else {
+      emit('team:leave-channel', {});
     }
   }
 
@@ -220,6 +233,8 @@ class MessengerSocketService {
       });
       if (_activeConversationId != null && _activeConversationId!.isNotEmpty) {
         socket.emit('dm:join-conversation', {'conversationId': _activeConversationId});
+      } else if (_isTeamChannelActive) {
+        socket.emit('team:join-channel', {});
       }
     });
 
@@ -243,6 +258,8 @@ class MessengerSocketService {
       });
       if (_activeConversationId != null && _activeConversationId!.isNotEmpty) {
         socket.emit('dm:join-conversation', {'conversationId': _activeConversationId});
+      } else if (_isTeamChannelActive) {
+        socket.emit('team:join-channel', {});
       }
     });
 
@@ -470,6 +487,7 @@ class MessengerSocketService {
     _activeToken = null;
     _activeUserId = null;
     _activeConversationId = null;
+    _isTeamChannelActive = false;
     CommunicationDiagnostics.instance.log('socket:disconnected_explicit');
   }
 }

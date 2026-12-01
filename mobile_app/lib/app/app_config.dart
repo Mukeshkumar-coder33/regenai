@@ -15,7 +15,7 @@ enum ServerEnvironment {
 /// Supports automatic dual-environment resolution without reinstalling or
 /// manually toggling settings:
 /// - In [ServerEnvironment.auto] (default), probes local backend `/api/health`
-///   (`http://192.168.1.38:5006` on mobile; also `127.0.0.1:5006` on PC dev).
+///   (`http://192.168.1.45:5006` on mobile; also `127.0.0.1:5006` on PC dev).
 /// - Uses the local backend when reachable on Wi-Fi, and automatically falls back
 ///   to `https://regen.krishub.in` on mobile data / external networks / server offline.
 abstract final class AppConfig {
@@ -32,7 +32,7 @@ abstract final class AppConfig {
 
   /// Default reachable Wi-Fi LAN IP for the local Node.js backend on Windows.
   /// Physical mobile devices must NOT use `localhost`.
-  static const String defaultLocalIp = '192.168.1.38';
+  static const String defaultLocalIp = '192.168.1.45';
   static const String defaultLocalServerUrl = 'http://$defaultLocalIp:$backendPort';
 
   static const String _prefServerModeKey = 'regen_server_mode';

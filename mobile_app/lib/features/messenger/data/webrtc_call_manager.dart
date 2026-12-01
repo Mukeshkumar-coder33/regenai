@@ -300,6 +300,13 @@ class WebRtcCallManager extends ChangeNotifier {
     if (_callTimer == null) {
       _startCallDurationTimer();
     }
+    if (_callMediaType == 'video' &&
+        _remoteRenderer != null &&
+        _remoteStream != null &&
+        (_remoteRenderer!.videoWidth == 0 || _remoteRenderer!.videoHeight == 0)) {
+      _remoteRenderer!.srcObject = null;
+      _remoteRenderer!.srcObject = _remoteStream;
+    }
     CommunicationDiagnostics.instance.log('call_mgr:connected', {
       'callId': callId,
       'source': source,
@@ -351,6 +358,12 @@ class WebRtcCallManager extends ChangeNotifier {
       }
       _remoteRenderer!.srcObject = stream;
     }
+    debugPrint(
+      '[REGEN_VIDEO_DEBUG] 1to1 onTrack callId=$callId kind=${event.track.kind} '
+      'enabled=${event.track.enabled} streams=${event.streams.length} '
+      'mediaType=$_callMediaType textureId=${_remoteRenderer?.textureId} '
+      'videoTracks=${stream?.getVideoTracks().length ?? 0}',
+    );
     if (_remoteDescriptionSet) {
       _promoteToConnectedIfReady(callId, source: 'on_track');
     }
@@ -684,8 +697,11 @@ class WebRtcCallManager extends ChangeNotifier {
         },
         suppressRingtone: autoAccept,
       );
-    } else if (_callId == callId && _pendingOffer == null) {
-      _pendingOffer = resolvedOffer;
+    } else if (_callId == callId) {
+      _pendingOffer ??= resolvedOffer;
+      if (_callPhase == CallPhase.incoming && resolvedMedia.isNotEmpty) {
+        _callMediaType = resolvedMedia;
+      }
     }
 
     if (active['callerCandidates'] is List) {
@@ -1237,16 +1253,18 @@ class WebRtcCallManager extends ChangeNotifier {
     // Inform backend immediately that receiver is ringing
     MessengerSocketService.instance.emit('call:ringing', {'callId': incoming.callId});
 
-    // Start in-app looping ringtone; only show OS tray notification when app is not actively resumed in foreground
+    // Start in-app looping ringtone when foregrounded; when backgrounded/locked,
+    // let the native audible incoming-call channel (regen_incoming_calls_v4) own ringtone + fullScreenIntent
     if (!suppressRingtone) {
-      MessengerSoundService.instance.startIncomingCallRingtone(callId: incoming.callId);
-      if (!isForegroundResumed) {
+      if (isForegroundResumed) {
+        MessengerSoundService.instance.startIncomingCallRingtone(callId: incoming.callId);
+      } else {
         CallNotificationService.instance.showIncomingCallNotification(
           callId: incoming.callId,
           callerId: incoming.callerId,
           callerName: incoming.callerName,
           mediaType: incoming.mediaType,
-          silent: true,
+          silent: false,
         );
       }
     }
@@ -1807,19 +1825,35 @@ class WebRtcCallManager extends ChangeNotifier {
       }
     }
 
-    pc.onTrack = (RTCTrackEvent event) {
+    pc.onTrack = (RTCTrackEvent event) async {
+      final existing = _meetingParticipants[peerUserId];
+      if (existing == null) return;
+      MediaStream? remoteStream;
       if (event.streams.isNotEmpty) {
-        final remoteStream = event.streams.first;
-        final existing = _meetingParticipants[peerUserId];
-        if (existing != null) {
-          existing.renderer.srcObject = remoteStream;
-          _meetingParticipants[peerUserId] = existing.copyWith(
-            hasVideo: remoteStream.getVideoTracks().isNotEmpty,
-            connectionStatus: 'connected',
-          );
-          notifyListeners();
-        }
+        remoteStream = event.streams.first;
+      } else {
+        remoteStream = existing.renderer.srcObject ??
+            await createLocalMediaStream('meeting_$peerUserId');
+        try {
+          await remoteStream.addTrack(event.track);
+        } catch (_) {}
       }
+      if (event.track.kind == 'video' && existing.renderer.srcObject != null) {
+        existing.renderer.srcObject = null;
+      }
+      existing.renderer.srcObject = remoteStream;
+      final hasVideo = remoteStream.getVideoTracks().isNotEmpty ||
+          event.track.kind == 'video';
+      debugPrint(
+        '[REGEN_VIDEO_DEBUG] meeting onTrack peer=$peerUserId kind=${event.track.kind} '
+        'streams=${event.streams.length} hasVideo=$hasVideo '
+        'textureId=${existing.renderer.textureId}',
+      );
+      _meetingParticipants[peerUserId] = existing.copyWith(
+        hasVideo: hasVideo,
+        connectionStatus: 'connected',
+      );
+      notifyListeners();
     };
 
     pc.onConnectionState = (RTCPeerConnectionState state) {
@@ -1897,15 +1931,16 @@ class WebRtcCallManager extends ChangeNotifier {
     _meetingPhase = MeetingPhase.invited;
     notifyListeners();
 
-    MessengerSoundService.instance.startIncomingCallRingtone(callId: invite.meetingId);
-    if (!isForegroundResumed) {
+    if (isForegroundResumed) {
+      MessengerSoundService.instance.startIncomingCallRingtone(callId: invite.meetingId);
+    } else {
       CallNotificationService.instance.showIncomingCallNotification(
         callId: invite.meetingId,
         callerId: invite.hostId,
         callerName: invite.hostName,
         mediaType: invite.mediaType,
         isMeeting: true,
-        silent: true,
+        silent: false,
       );
     }
   }

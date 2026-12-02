@@ -372,23 +372,36 @@ class PolicyService {
     'com.mukeshkumar_coder33.regen_mobile/media_download',
   );
 
+  Map<String, dynamic>? _tryDecodeMap(String raw) {
+    if (raw.trim().isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Company Owner: Fetch all policies (draft + published) for own company
   Future<({String companyName, List<CompanyPolicyRecord> policies})> getCompanyPolicies() async {
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/policies');
     final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 15));
-    final body = jsonDecode(res.body) as Map<String, dynamic>;
-    if (res.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to load company policies');
+    final body = _tryDecodeMap(res.body);
+    if (res.statusCode == 200 && body != null) {
+      final list = (body['policies'] as List? ?? [])
+          .whereType<Map<String, dynamic>>()
+          .map(CompanyPolicyRecord.fromJson)
+          .toList();
+      return (
+        companyName: body['companyName']?.toString() ?? 'Company',
+        policies: list,
+      );
     }
-    final list = (body['policies'] as List? ?? [])
-        .whereType<Map<String, dynamic>>()
-        .map(CompanyPolicyRecord.fromJson)
-        .toList();
-    return (
-      companyName: body['companyName']?.toString() ?? 'Company',
-      policies: list,
-    );
+    if (res.statusCode == 404) {
+      return _fallbackPoliciesFromCompany();
+    }
+    throw Exception(body?['message'] ?? 'Failed to load company policies (${res.statusCode})');
   }
 
   /// Employee: Fetch only PUBLISHED policies for authenticated company
@@ -396,18 +409,61 @@ class PolicyService {
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/policies/published');
     final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 15));
-    final body = jsonDecode(res.body) as Map<String, dynamic>;
-    if (res.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to load published policies');
+    final body = _tryDecodeMap(res.body);
+    if (res.statusCode == 200 && body != null) {
+      final list = (body['policies'] as List? ?? [])
+          .whereType<Map<String, dynamic>>()
+          .map(CompanyPolicyRecord.fromJson)
+          .toList();
+      return (
+        companyName: body['companyName']?.toString() ?? 'Company',
+        policies: list,
+      );
     }
-    final list = (body['policies'] as List? ?? [])
-        .whereType<Map<String, dynamic>>()
-        .map(CompanyPolicyRecord.fromJson)
-        .toList();
-    return (
-      companyName: body['companyName']?.toString() ?? 'Company',
-      policies: list,
-    );
+    if (res.statusCode == 404) {
+      return _fallbackPoliciesFromCompany();
+    }
+    throw Exception(body?['message'] ?? 'Failed to load published policies (${res.statusCode})');
+  }
+
+  Future<({String companyName, List<CompanyPolicyRecord> policies})> _fallbackPoliciesFromCompany() async {
+    final user = await SessionStorage.getUserSession();
+    final companyId = user?.companyId ?? '';
+    final companyName = user?.company ?? 'Company';
+    if (companyId.isEmpty) {
+      return (companyName: companyName, policies: <CompanyPolicyRecord>[]);
+    }
+    final headers = await _getHeaders();
+    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/company/$companyId');
+    final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 15));
+    final body = _tryDecodeMap(res.body);
+    if (res.statusCode != 200 || body == null) {
+      return (companyName: companyName, policies: <CompanyPolicyRecord>[]);
+    }
+    final comp = CompanyModel.fromJson(body);
+    final list = comp.companyPolicies.map((p) {
+      final lower = '${p.title} ${p.content}'.toLowerCase();
+      final cat = lower.contains('leave')
+          ? 'leave'
+          : lower.contains('payroll') || lower.contains('salary')
+              ? 'payroll'
+              : lower.contains('work') || lower.contains('shift') || lower.contains('attendance')
+                  ? 'work'
+                  : 'general';
+      return CompanyPolicyRecord(
+        policyId: p.id,
+        companyId: companyId,
+        policyCategory: cat,
+        policyTitle: p.title,
+        policyContent: p.content,
+        status: 'published',
+        version: 1,
+        publishedAt: p.createdAt,
+        createdAt: p.createdAt,
+        updatedAt: p.createdAt,
+      );
+    }).toList();
+    return (companyName: comp.name.isNotEmpty ? comp.name : companyName, policies: list);
   }
 
   /// Company Owner: Create a policy (draft or published)
@@ -431,9 +487,9 @@ class PolicyService {
           }),
         )
         .timeout(const Duration(seconds: 15));
-    final body = jsonDecode(res.body) as Map<String, dynamic>;
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception(body['message'] ?? 'Failed to create policy');
+    final body = _tryDecodeMap(res.body);
+    if (res.statusCode < 200 || res.statusCode >= 300 || body == null) {
+      throw Exception(body?['message'] ?? 'Failed to create policy (${res.statusCode})');
     }
     return CompanyPolicyRecord.fromJson(body['policy'] as Map<String, dynamic>);
   }
@@ -460,9 +516,9 @@ class PolicyService {
           }),
         )
         .timeout(const Duration(seconds: 15));
-    final body = jsonDecode(res.body) as Map<String, dynamic>;
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception(body['message'] ?? 'Failed to update policy');
+    final body = _tryDecodeMap(res.body);
+    if (res.statusCode < 200 || res.statusCode >= 300 || body == null) {
+      throw Exception(body?['message'] ?? 'Failed to update policy (${res.statusCode})');
     }
     return CompanyPolicyRecord.fromJson(body['policy'] as Map<String, dynamic>);
   }
@@ -481,9 +537,9 @@ class PolicyService {
           body: jsonEncode({'bumpVersion': bumpVersion}),
         )
         .timeout(const Duration(seconds: 15));
-    final body = jsonDecode(res.body) as Map<String, dynamic>;
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception(body['message'] ?? 'Failed to publish policy');
+    final body = _tryDecodeMap(res.body);
+    if (res.statusCode < 200 || res.statusCode >= 300 || body == null) {
+      throw Exception(body?['message'] ?? 'Failed to publish policy (${res.statusCode})');
     }
     return (
       policy: CompanyPolicyRecord.fromJson(body['policy'] as Map<String, dynamic>),
@@ -497,9 +553,9 @@ class PolicyService {
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/policies/$policyId/history');
     final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 15));
-    final body = jsonDecode(res.body) as Map<String, dynamic>;
-    if (res.statusCode != 200) {
-      throw Exception(body['message'] ?? 'Failed to load policy history');
+    final body = _tryDecodeMap(res.body);
+    if (res.statusCode != 200 || body == null) {
+      throw Exception(body?['message'] ?? 'Failed to load policy history (${res.statusCode})');
     }
     return (body['history'] as List? ?? [])
         .whereType<Map<String, dynamic>>()

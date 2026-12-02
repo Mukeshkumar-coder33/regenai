@@ -10276,10 +10276,17 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                   ),
                   const SizedBox(width: 8),
                   ElevatedButton.icon(
-                    onPressed: _showCreatePolicyDialog,
-                    icon: const Icon(Icons.add_rounded, size: 16),
+                    onPressed: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const CompanyPolicyView(isOwner: true),
+                        ),
+                      );
+                      if (mounted) _loadCompanyData();
+                    },
+                    icon: const Icon(Icons.policy_outlined, size: 16),
                     label: const Text(
-                      'Add Policy',
+                      'Manage Policies',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.bold,

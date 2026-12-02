@@ -257,7 +257,6 @@ class FcmPushService {
     if (targetUid.isNotEmpty) {
       final candidates = <String>{
         active.userId.trim().toLowerCase(),
-        (active.staffId ?? '').trim().toLowerCase(),
         active.id.trim().toLowerCase(),
         active.username.trim().toLowerCase(),
       }..remove('');

@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import '../../app/app_config.dart';
 import '../../features/auth/presentation/login_screen.dart';
 import '../../features/messenger/data/communication_coordinator.dart';
+import '../../features/messenger/data/messenger_socket_service.dart';
 import '../storage/session_storage.dart';
 import '../theme/celadon_colors.dart';
 

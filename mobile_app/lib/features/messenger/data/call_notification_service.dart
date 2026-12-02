@@ -858,7 +858,6 @@ class CallNotificationService {
     _activeCallNotificationIds.clear();
     _recentDedupIds.clear();
     _launchPayload = null;
-    lockScreenCallMode = false;
     await clearNativeAuthContext();
     if (!_initialized || !_isMobilePlatform) return;
     try {

@@ -243,7 +243,9 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
   Future<void> _initRealtimeCommunication(UserModel user) async {
     await CommunicationCoordinator.instance.initializeForUser(
       user,
-      onSessionInvalidated: widget.onLogout,
+      onSessionInvalidated: widget.onLogout != null
+          ? () async => widget.onLogout!()
+          : null,
     );
   }
 

@@ -480,13 +480,14 @@ export const createAndSendNotification = async (payload) => {
       const correlationId = createCorrelationId('notif');
       const isMissed = doc.type === 'missed_call';
       const isInstantMsgOrMissed = isMissed || doc.type === 'text_message' || doc.type === 'voice_message';
+      const isDataOnlyPush = isInstantMsgOrMissed || doc.type === 'project_task' || doc.type === 'task';
       sendFcmPushToUsers({
         userIds: Array.from(userIdsToNotify),
         title: doc.title,
         body: doc.message,
         channelId: isMissed ? 'regen_missed_calls_v2' : 'regen_messages_v2',
-        highPriority: isInstantMsgOrMissed || ['leave', 'project_task', 'attendance', 'task'].includes(doc.type),
-        dataOnly: isInstantMsgOrMissed,
+        highPriority: isDataOnlyPush || ['leave', 'attendance'].includes(doc.type),
+        dataOnly: isDataOnlyPush,
         correlationId,
         data: {
           notificationId: doc.id,

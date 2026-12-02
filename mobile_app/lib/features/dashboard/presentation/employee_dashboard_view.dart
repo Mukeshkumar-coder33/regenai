@@ -242,7 +242,7 @@ class _EmployeeDashboardViewState extends State<EmployeeDashboardView> with Auto
       final rawHist = payrollPayload['history'] as List<dynamic>? ?? const [];
 
       final todayStr = "${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}";
-      final activeTasks = (filteredTasks.isNotEmpty ? filteredTasks : allTasks).where((t) {
+      final activeTasks = filteredTasks.where((t) {
         if (t.isCompleted) return false;
         final due = t.dueDate?.trim() ?? '';
         final start = t.startDate?.trim() ?? '';
@@ -253,10 +253,10 @@ class _EmployeeDashboardViewState extends State<EmployeeDashboardView> with Auto
       }).toList();
 
       setState(() {
-        _myTasks = filteredTasks.isNotEmpty ? filteredTasks : allTasks;
+        _myTasks = filteredTasks;
         _dueTasksNeedingCompletion = activeTasks;
-        _myAttendance = filteredAttendance.isNotEmpty ? filteredAttendance : allAttendance;
-        _myLeaves = filteredLeaves.isNotEmpty ? filteredLeaves : allLeaves;
+        _myAttendance = filteredAttendance;
+        _myLeaves = filteredLeaves;
         _allProjects = projects;
         _currentMonthPayroll = payrollPayload['payroll'] is Map<String, dynamic>
             ? payrollPayload['payroll'] as Map<String, dynamic>
@@ -484,7 +484,7 @@ class _EmployeeDashboardViewState extends State<EmployeeDashboardView> with Auto
       rate = ((attended / completedDays) * 100).round().clamp(0, 100);
       isFutureOnly = false;
     } else if (scheduled > 0) {
-      rate = 100;
+      rate = 0;
       isFutureOnly = true;
     } else {
       rate = 0;
@@ -1675,14 +1675,11 @@ class _EmployeeDashboardViewState extends State<EmployeeDashboardView> with Auto
       'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
       'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
     ];
-    if (stats.isFutureOnly) {
-      return '${monthLabels[effectiveMonth]} $_selectedYear • ${stats.scheduled} Scheduled Work Days (Updated daily)';
-    }
-    if (stats.scheduled > 0) {
-      return '${monthLabels[effectiveMonth]} $_selectedYear • ${stats.scheduled} Future Days Scheduled (Updated daily)';
+    if (stats.isFutureOnly || stats.scheduled > 0) {
+      return '${monthLabels[effectiveMonth]} $_selectedYear attendance summary';
     }
     if (_selectedYear == _joiningYear && _joiningMonth > 1) {
-      return 'Starts from ${monthLabels[_joiningMonth - 1]} $_joiningYear (Joining Month)';
+      return 'Monthly attendance rate (${monthLabels[_joiningMonth - 1]} – Dec $_selectedYear)';
     }
     return 'Monthly attendance rate (Jan – Dec $_selectedYear)';
   }
@@ -1809,7 +1806,7 @@ class _EmployeeDashboardViewState extends State<EmployeeDashboardView> with Auto
                 final idx = mNum - 1;
                 final isSelected = idx == effectiveSelectedMonth;
                 final mStats = _monthStats(idx);
-                final labelText = mStats.isFutureOnly ? '${mStats.scheduled}d' : '${mStats.ratePct}%';
+                final labelText = '${mStats.ratePct}%';
                 return Padding(
                   padding: const EdgeInsets.only(right: 6),
                   child: GestureDetector(
@@ -1867,8 +1864,6 @@ class _EmployeeDashboardViewState extends State<EmployeeDashboardView> with Auto
                 _miniStat('Late', '${selectedStats.late}', const Color(0xFFD97706)),
                 _miniStat('Absent', '${selectedStats.absent}', const Color(0xFFDC2626)),
                 _miniStat('Leave', '${selectedStats.approvedLeave}', CeladonColors.primary),
-                if (selectedStats.scheduled > 0)
-                  _miniStat('Scheduled', '${selectedStats.scheduled}', const Color(0xFF2563EB)),
               ],
             ),
           ),

@@ -193,6 +193,7 @@ export const updateTask = async (req, res) => {
       }
       if (req.body.extensionRequest.requestedDueTime) {
         req.body.dueTime = req.body.extensionRequest.requestedDueTime;
+        req.body.endTime = req.body.extensionRequest.requestedDueTime;
       }
       if (previous.status === 'not_completed') {
         req.body.status = 'in_progress';
@@ -205,6 +206,21 @@ export const updateTask = async (req, res) => {
 
     const task = await Task.findOneAndUpdate(findFilter, req.body, { new: true });
     if (!task) return res.status(404).json({ message: 'Task not found' });
+
+    // Remove pending extension request notifications once reviewed so they never linger
+    if (
+      req.body.extensionRequest &&
+      (req.body.extensionRequest.status === 'accepted' || req.body.extensionRequest.status === 'rejected')
+    ) {
+      try {
+        const { default: Notification } = await import('../models/Notification.js');
+        await Notification.deleteMany({
+          companyId: task.companyId,
+          'metadata.taskId': task.id,
+          'metadata.noteType': { $in: ['extra_time', 'extension_request'] },
+        });
+      } catch (_) {}
+    }
 
     // ------------------------------------------------------------------------
     // NOTIFICATIONS: Company Owner, Admins & Task Assignee
@@ -302,31 +318,51 @@ export const updateTask = async (req, res) => {
         // Company Owner & Admins receive daily, extra, completion notes!
         // Strictly exclude the employee who submitted them!
         if (task.companyId) {
+          const seenMongoIds = new Set();
+          const addCanonicalUser = (u) => {
+            if (!u) return;
+            const mId = u._id ? String(u._id) : '';
+            const uid = String(u.userId || u.StaffId || mId || '').trim();
+            if (!uid || uid === assignedEmployeeId) return;
+            if (mId && seenMongoIds.has(mId)) return;
+            if (mId) seenMongoIds.add(mId);
+            recipientUserIds.add(uid);
+          };
+
           const adminUsers = await User.find({
             companyId: task.companyId,
             role: { $in: ['admin', 'owner', 'company_admin', 'superadmin', 'param'] }
-          }).select('userId StaffId').lean();
+          }).select('_id userId StaffId').lean();
 
-          adminUsers.forEach(u => {
-            const uid = u.userId || u.StaffId;
-            if (uid && String(uid) !== assignedEmployeeId) {
-              recipientUserIds.add(String(uid));
-            }
-          });
+          adminUsers.forEach(addCanonicalUser);
 
           const compDoc = await Company.findById(task.companyId).select('ownerId').lean();
-          if (compDoc?.ownerId && String(compDoc.ownerId) !== assignedEmployeeId) {
-            recipientUserIds.add(String(compDoc.ownerId));
+          if (compDoc?.ownerId) {
+            const ownerKey = String(compDoc.ownerId);
+            const ownerUser = await User.findOne({
+              companyId: task.companyId,
+              $or: [
+                { userId: ownerKey },
+                { StaffId: ownerKey },
+                ...(ownerKey.match(/^[0-9a-fA-F]{24}$/) ? [{ _id: ownerKey }] : []),
+              ],
+            }).select('_id userId StaffId').lean();
+            if (ownerUser) {
+              addCanonicalUser(ownerUser);
+            } else if (ownerKey !== assignedEmployeeId) {
+              recipientUserIds.add(ownerKey);
+            }
           }
         }
 
         // Task Assignor (if distinct from assigned employee)
         if (task.assignorName) {
           const assignor = await User.findOne({
+            ...(task.companyId ? { companyId: task.companyId } : {}),
             $or: [{ username: task.assignorName }, { name: task.assignorName }]
-          }).select('userId StaffId').lean();
+          }).select('_id userId StaffId').lean();
           const aId = assignor?.userId || assignor?.StaffId;
-          if (aId && String(aId) !== assignedEmployeeId) {
+          if (aId && String(aId) !== assignedEmployeeId && !recipientUserIds.has(String(aId))) {
             recipientUserIds.add(String(aId));
           }
         }

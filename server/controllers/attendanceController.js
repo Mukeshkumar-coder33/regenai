@@ -164,16 +164,40 @@ export const recordAttendance = async (req, res) => {
       }
     } catch (_) {}
 
-    // Geofence verification for check-in action
-    const geo = await verifyGeofenceOrThrow(body.companyId, {
-      latitude: body.latitude ?? body.coords?.latitude ?? body.locationCoordinates?.latitude,
-      longitude: body.longitude ?? body.coords?.longitude ?? body.locationCoordinates?.longitude,
-      accuracy: body.accuracy ?? body.coords?.accuracy ?? body.locationCoordinates?.accuracy,
-    });
-    body.locationCoords = geo.coords;
+    // Geofence verification for check-in action (skip only for explicit absent marking)
+    if (body.status !== 'absent') {
+      const geo = await verifyGeofenceOrThrow(body.companyId, {
+        latitude: body.latitude ?? body.coords?.latitude ?? body.locationCoordinates?.latitude,
+        longitude: body.longitude ?? body.coords?.longitude ?? body.locationCoordinates?.longitude,
+        accuracy: body.accuracy ?? body.coords?.accuracy ?? body.locationCoordinates?.accuracy,
+      });
+      body.locationCoords = geo.coords;
+    }
 
-    const attendance = new Attendance(body);
-    await attendance.save();
+    // Prevent duplicate daily Attendance records for the same employee/date
+    let attendance = null;
+    if (body.companyId && body.userId && body.date) {
+      const cleanDate = String(body.date).trim().split('T')[0];
+      body.date = cleanDate;
+      const existing = await Attendance.findOne({
+        companyId: body.companyId,
+        userId: body.userId,
+        date: cleanDate,
+      });
+      if (existing) {
+        if (existing.status === 'absent' && body.status !== 'absent') {
+          // Employee arrived later after a premature/prior absent record: replace cleanly
+          Object.assign(existing, body, { id: existing.id });
+          attendance = await existing.save();
+        } else {
+          attendance = existing;
+        }
+      }
+    }
+    if (!attendance) {
+      attendance = new Attendance(body);
+      await attendance.save();
+    }
 
     emitToCompany('attendance:change', attendance.companyId, { action: 'create', id: attendance.id, attendance });
     emitToCompany('payroll:change', attendance.companyId, { action: 'attendance_updated', userId: attendance.userId });
@@ -248,6 +272,7 @@ export const getAllAttendance = async (req, res) => {
   }
 };
 
+
 export const getUserAttendance = async (req, res) => {
   try {
     const filter = { userId: req.params.userId };
@@ -258,6 +283,7 @@ export const getUserAttendance = async (req, res) => {
     res.status(500).json({ message: error.message });
   }
 };
+
 
 export const updateAttendance = async (req, res) => {
   try {
@@ -913,6 +939,7 @@ export const getAttendanceReport = async (req, res) => {
   }
 };
 
+
 /**
  * Controller: Send Attendance Report via Email
  */
@@ -963,5 +990,115 @@ export const sendAttendanceReport = async (req, res) => {
     });
   } catch (error) {
     res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * Day-End Attendance Finalization:
+ * Marks active employees (excluding company owners/superadmins) as 'absent' (unapproved absence)
+ * ONLY after the company's configured PayrollSetting.checkOutTime cutoff has passed,
+ * skipping Holidays, Weekly Off days, and Approved Leave dates, without creating duplicates.
+ */
+export const finalizeDayEndAttendance = async ({ companyId = null, targetDate = null } = {}) => {
+  try {
+    const Company = (await import('../models/Company.js')).default;
+    const now = new Date();
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const todayStr = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+    const dateStr = targetDate ? String(targetDate).trim().split('T')[0] : todayStr;
+    const currentMins = (now.getHours() * 60) + now.getMinutes();
+
+    const companies = companyId
+      ? await Company.find({ _id: companyId }).select('_id').lean()
+      : await Company.find({ status: { $ne: 'blocked' } }).select('_id').lean();
+
+    let createdCount = 0;
+    for (const comp of companies) {
+      const cId = comp._id;
+      const settings = await PayrollSetting.findOne({ companyId: cId }).lean();
+      const [coH, coM] = String(settings?.checkOutTime || '18:30').split(':').map((n) => parseInt(n, 10));
+      const cutoffMins = ((isNaN(coH) ? 18 : coH) * 60) + (isNaN(coM) ? 30 : coM);
+
+      // Never finalize today before the company's checkOutTime cutoff
+      if (dateStr === todayStr && currentMins < cutoffMins) {
+        continue;
+      }
+      if (dateStr > todayStr) {
+        continue;
+      }
+
+      // Skip weekly off days for this company's work schedule
+      const dParts = dateStr.split('-').map(Number);
+      const dt = new Date(dParts[0], dParts[1] - 1, dParts[2]);
+      const weeklyOffs = Array.isArray(settings?.weeklyOffDays) && settings.weeklyOffDays.length > 0
+        ? settings.weeklyOffDays
+        : (settings?.workingDaysPerWeek === 7 ? [] : (settings?.workingDaysPerWeek === 6 ? [0] : [0, 6]));
+      if (weeklyOffs.includes(dt.getDay())) {
+        continue;
+      }
+
+      // Skip company holidays
+      const holidayExists = await Holiday.findOne({
+        companyId: cId,
+        date: { $regex: `^${dateStr}` },
+        isEvent: { $ne: true },
+      }).select('_id').lean();
+      if (holidayExists) {
+        continue;
+      }
+
+      // Active employees (exclude company owner and param)
+      const employees = await User.find({
+        companyId: cId,
+        status: 'active',
+        role: { $nin: ['owner', 'param'] },
+      }).select('userId StaffId name username joiningDate').lean();
+
+      if (!employees.length) continue;
+
+      const [existingAtts, approvedLeaves] = await Promise.all([
+        Attendance.find({ companyId: cId, date: dateStr }).select('userId').lean(),
+        Leave.find({
+          companyId: cId,
+          status: 'approved',
+          startDate: { $lte: dateStr },
+          endDate: { $gte: dateStr },
+        }).select('userId').lean(),
+      ]);
+
+      const attendedSet = new Set(existingAtts.map((a) => String(a.userId)));
+      const onApprovedLeaveSet = new Set(approvedLeaves.map((l) => String(l.userId)));
+
+      for (const emp of employees) {
+        if (emp.joiningDate && String(emp.joiningDate).slice(0, 10) > dateStr) continue;
+        const empIds = [emp.userId, emp.StaffId, String(emp._id)].filter(Boolean).map(String);
+        if (empIds.some((id) => attendedSet.has(id) || onApprovedLeaveSet.has(id))) {
+          continue;
+        }
+
+        const empName = emp.name || emp.username || emp.userId;
+        const res = await Attendance.findOneAndUpdate(
+          { companyId: cId, userId: emp.userId, date: dateStr },
+          {
+            $setOnInsert: {
+              id: `abs-${cId}-${emp.userId}-${dateStr}`,
+              companyId: cId,
+              userId: emp.userId,
+              userName: empName,
+              employeeName: empName,
+              date: dateStr,
+              status: 'absent',
+              notes: 'Unapproved absence (day-end finalized)',
+            },
+          },
+          { upsert: true, new: false }
+        );
+        if (!res) createdCount++;
+      }
+    }
+    return { date: dateStr, createdCount };
+  } catch (err) {
+    console.error('finalizeDayEndAttendance error:', err.message);
+    return { error: err.message };
   }
 };

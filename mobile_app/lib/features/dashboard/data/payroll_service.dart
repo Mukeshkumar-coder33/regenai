@@ -242,6 +242,8 @@ class PayrollService {
     required String type, // 'bonus' or 'deduction'
     required double amount,
     String? reason,
+    String? effectiveDate,
+    String? idempotencyKey,
   }) async {
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/payroll/adjustment');
@@ -256,6 +258,8 @@ class PayrollService {
               'type': type,
               'amount': amount,
               if (reason != null) 'reason': reason.trim(),
+              if (effectiveDate != null && effectiveDate.isNotEmpty) 'effectiveDate': effectiveDate,
+              if (idempotencyKey != null && idempotencyKey.isNotEmpty) 'idempotencyKey': idempotencyKey,
             }),
           )
           .timeout(const Duration(seconds: 12));
@@ -362,5 +366,153 @@ class PayrollService {
     } on SocketException {
       throw const AuthException(message: 'Server connection unreachable', statusCode: 0);
     }
+  }
+
+  /// Fetch 12-Month Annual Payroll Dashboard (`GET /api/payroll/year-dashboard?year=YYYY`)
+  /// Gracefully falls back to a 12-month client schedule if the server endpoint is unavailable.
+  Future<Map<String, dynamic>> getYearDashboard(int year) async {
+    final headers = await _getHeaders();
+    final uri = Uri.parse('${AppConfig.activeBaseUrl}/api/payroll/year-dashboard')
+        .replace(queryParameters: {'year': '$year'});
+    try {
+      final res = await _client.get(uri, headers: headers).timeout(const Duration(seconds: 12));
+      if (res.statusCode == 200) {
+        return jsonDecode(res.body) as Map<String, dynamic>;
+      }
+    } catch (_) {}
+
+    final now = DateTime.now();
+    final currMonth = '${now.year}-${now.month.toString().padLeft(2, '0')}';
+    const names = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ];
+    final months = List.generate(12, (i) {
+      final mStr = '$year-${(i + 1).toString().padLeft(2, '0')}';
+      final isFuture = mStr.compareTo(currMonth) > 0;
+      final isCurrent = mStr == currMonth;
+      return <String, dynamic>{
+        'year': year,
+        'monthNumber': i + 1,
+        'month': mStr,
+        'monthName': names[i],
+        'status': isFuture ? 'Upcoming' : (isCurrent ? 'In Progress' : 'Calculated'),
+        'isFuture': isFuture,
+        'isCurrent': isCurrent,
+      };
+    });
+    return {'year': year, 'currentMonth': currMonth, 'months': months};
+  }
+
+  /// Fetch Policy Version History (`GET /api/payroll/policy-history`)
+  Future<List<Map<String, dynamic>>> getPolicyHistory() async {
+    final headers = await _getHeaders();
+    final uri = Uri.parse('${AppConfig.activeBaseUrl}/api/payroll/policy-history');
+    try {
+      final res = await _client.get(uri, headers: headers).timeout(const Duration(seconds: 10));
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body) as Map<String, dynamic>;
+        return ((decoded['history'] as List?) ?? []).whereType<Map<String, dynamic>>().toList();
+      }
+      return [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Trigger Daily Payroll Processing (`POST /api/payroll/process-daily`)
+  Future<Map<String, dynamic>> processDailyPayroll({String? date}) async {
+    final headers = await _getHeaders();
+    final uri = Uri.parse('${AppConfig.activeBaseUrl}/api/payroll/process-daily');
+    final res = await _client
+        .post(uri, headers: headers, body: jsonEncode({if (date != null) 'date': date}))
+        .timeout(const Duration(seconds: 15));
+    return jsonDecode(res.body) as Map<String, dynamic>;
+  }
+
+  /// Approve Verified Overtime (`POST /api/payroll/overtime/approve`)
+  Future<Map<String, dynamic>> approveOvertime({
+    String? attendanceId,
+    String? userId,
+    String? date,
+    double? approvedHours,
+    bool approved = true,
+  }) async {
+    final headers = await _getHeaders();
+    final uri = Uri.parse('${AppConfig.activeBaseUrl}/api/payroll/overtime/approve');
+    final res = await _client
+        .post(
+          uri,
+          headers: headers,
+          body: jsonEncode({
+            if (attendanceId != null) 'attendanceId': attendanceId,
+            if (userId != null) 'userId': userId,
+            if (date != null) 'date': date,
+            if (approvedHours != null) 'approvedHours': approvedHours,
+            'approved': approved,
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode == 200) return data;
+    throw AuthException(message: (data['message'] ?? 'Failed to approve overtime').toString(), statusCode: res.statusCode);
+  }
+
+  /// Update Employee PF Enrollment (`PUT /api/payroll/pf/employee/:userId`)
+  Future<Map<String, dynamic>> updateEmployeePf(String userId, Map<String, dynamic> data) async {
+    final headers = await _getHeaders();
+    final uri = Uri.parse('${AppConfig.activeBaseUrl}/api/payroll/pf/employee/$userId');
+    final res = await _client.put(uri, headers: headers, body: jsonEncode(data)).timeout(const Duration(seconds: 10));
+    final decoded = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode == 200) return decoded;
+    throw AuthException(message: (decoded['message'] ?? 'Failed to update PF').toString(), statusCode: res.statusCode);
+  }
+
+  /// Get Monthly PF Summary & ECR Preview (`GET /api/payroll/pf/summary`)
+  Future<Map<String, dynamic>> getPfSummary({required String month}) async {
+    final headers = await _getHeaders();
+    final uri = Uri.parse('${AppConfig.activeBaseUrl}/api/payroll/pf/summary')
+        .replace(queryParameters: {'month': month});
+    final res = await _client.get(uri, headers: headers).timeout(const Duration(seconds: 12));
+    if (res.statusCode == 200) return jsonDecode(res.body) as Map<String, dynamic>;
+    throw AuthException(message: 'Failed to load PF summary', statusCode: res.statusCode);
+  }
+
+  /// Generate Monthly PF ECR (`POST /api/payroll/pf/ecr`)
+  Future<Map<String, dynamic>> generatePfEcr({required String month}) async {
+    final headers = await _getHeaders();
+    final uri = Uri.parse('${AppConfig.activeBaseUrl}/api/payroll/pf/ecr');
+    final res = await _client
+        .post(uri, headers: headers, body: jsonEncode({'month': month}))
+        .timeout(const Duration(seconds: 15));
+    final decoded = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode == 200) return decoded;
+    throw AuthException(message: (decoded['message'] ?? 'Failed to generate ECR').toString(), statusCode: res.statusCode);
+  }
+
+  /// Update Verified PF Challan (`PUT /api/payroll/pf/challan`)
+  Future<Map<String, dynamic>> updatePfChallan({
+    required String month,
+    String? challanNumber,
+    String? trrn,
+    String? paymentDate,
+  }) async {
+    final headers = await _getHeaders();
+    final uri = Uri.parse('${AppConfig.activeBaseUrl}/api/payroll/pf/challan');
+    final res = await _client
+        .put(
+          uri,
+          headers: headers,
+          body: jsonEncode({
+            'month': month,
+            if (challanNumber != null) 'challanNumber': challanNumber,
+            if (trrn != null) 'trrn': trrn,
+            if (paymentDate != null) 'paymentDate': paymentDate,
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
+    final decoded = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode == 200) return decoded;
+    throw AuthException(message: (decoded['message'] ?? 'Failed to update challan').toString(), statusCode: res.statusCode);
   }
 }

@@ -11,8 +11,8 @@ const scrumNoteSchema = new mongoose.Schema({
   elapsedMs: { type: Number },
   pausedAt: { type: String },
   timer: { type: Number, default: 0 },
-  createdAt: { type: String, required: true },
-  updatedAt: { type: String, required: true }
 }, { timestamps: true });
+
+scrumNoteSchema.index({ companyId: 1, userId: 1, createdAt: -1 });
 
 export default mongoose.model('ScrumNote', scrumNoteSchema);

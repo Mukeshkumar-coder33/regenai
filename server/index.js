@@ -29,6 +29,8 @@ import payrollRoutes from './routes/payroll.js';
 import policyRoutes from './routes/policyRoutes.js';
 import projectRoutes from './routes/projects.js';
 import { runBirthdayReminderJob } from './controllers/notificationController.js';
+import { finalizeDayEndAttendance } from './controllers/attendanceController.js';
+import { runDailyPayrollProcessing } from './controllers/payrollController.js';
 import SystemSetting from './models/SystemSetting.js';
 import { maintenanceCheck } from './middleware/maintenanceCheck.js';
 import { globalInputValidator } from './middleware/inputValidation.js';
@@ -366,6 +368,24 @@ async function runDbInit() {
   };
 
   scheduleDaily();
+
+  // Run day-end unapproved absence finalization on startup (for yesterday/past-cutoff today) & every 15m
+  const runDayEndFinalization = async () => {
+    try {
+      const yesterday = new Date();
+      yesterday.setDate(yesterday.getDate() - 1);
+      const pad2 = (n) => String(n).padStart(2, '0');
+      const yStr = `${yesterday.getFullYear()}-${pad2(yesterday.getMonth() + 1)}-${pad2(yesterday.getDate())}`;
+      await finalizeDayEndAttendance({ targetDate: yStr });
+      await finalizeDayEndAttendance();
+      await runDailyPayrollProcessing({ targetDate: yStr });
+      await runDailyPayrollProcessing();
+    } catch {
+      // no-op
+    }
+  };
+  runDayEndFinalization();
+  setInterval(runDayEndFinalization, 15 * 60 * 1000);
 
   isPgConnected().then(connected => {
     if (connected) {

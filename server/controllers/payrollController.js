@@ -4,6 +4,8 @@ import PayrollSetting from '../models/PayrollSetting.js';
 import PayrollPolicyHistory from '../models/PayrollPolicyHistory.js';
 import PaymentTransaction from '../models/PaymentTransaction.js';
 import PayrollAdjustment from '../models/PayrollAdjustment.js';
+import DailyPayrollSnapshot from '../models/DailyPayrollSnapshot.js';
+import PfFilingRecord from '../models/PfFilingRecord.js';
 import User from '../models/User.js';
 import Company from '../models/Company.js';
 import Attendance from '../models/Attendance.js';
@@ -469,6 +471,7 @@ export const updatePayrollSettings = async (req, res) => {
       weeklyOffDays,
       hourlyDeductionPct,
       hourlyOvertimePct,
+      approvedLeaveDeductionEnabled,
       approvedLeaveDeductionPct,
       unapprovedLeaveDeductionPct,
       graceMinutes,
@@ -478,13 +481,30 @@ export const updatePayrollSettings = async (req, res) => {
       lateDeductionEnabled,
       lateDeductionMode,
       lateDeductionRate,
+      freeLateOccurrencesPerMonth,
       shortfallDeductionEnabled,
       overtimeEnabled,
+      overtimeRequiresApproval,
       overtimeMinMinutes,
+      lunchBreakDeductionEnabled,
+      casualBreakDeductionEnabled,
       breakDelayDeductionEnabled,
       breakDelayRuleType,
       breakDelayIntervalMinutes,
       breakDelayIntervalAmount,
+      pfEnabled,
+      pfEstablishmentCode,
+      pfEstablishmentName,
+      pfRegistrationStatus,
+      pfApplyWageCeiling,
+      pfWageCeiling,
+      pfEmployeeRate,
+      pfEmployerEpfRate,
+      pfEmployerEpsRate,
+      pfEdliRate,
+      pfAdminChargeRate,
+      pfEffectiveDate,
+      effectiveFrom,
       leavePolicy,
     } = req.body;
 
@@ -594,9 +614,12 @@ export const updatePayrollSettings = async (req, res) => {
       updates.dailyBasisType = dailyBasisType;
     }
 
+    if (approvedLeaveDeductionEnabled !== undefined) {
+      updates.approvedLeaveDeductionEnabled = Boolean(approvedLeaveDeductionEnabled);
+    }
     if (lateDeductionEnabled !== undefined) updates.lateDeductionEnabled = Boolean(lateDeductionEnabled);
     if (lateDeductionMode !== undefined) {
-      if (!['fixed_per_late', 'per_minute', 'hourly_rate'].includes(lateDeductionMode)) {
+      if (!['hourly_occurrence', 'fixed_per_late', 'per_minute', 'hourly_rate'].includes(lateDeductionMode)) {
         return res.status(400).json({ message: 'Invalid late deduction mode' });
       }
       updates.lateDeductionMode = lateDeductionMode;
@@ -606,16 +629,22 @@ export const updatePayrollSettings = async (req, res) => {
       if (isNaN(lr) || lr < 0) return res.status(400).json({ message: 'Late deduction rate cannot be negative' });
       updates.lateDeductionRate = lr;
     }
+    if (freeLateOccurrencesPerMonth !== undefined) {
+      updates.freeLateOccurrencesPerMonth = Math.max(0, Number(freeLateOccurrencesPerMonth) || 0);
+    }
     if (shortfallDeductionEnabled !== undefined) updates.shortfallDeductionEnabled = Boolean(shortfallDeductionEnabled);
     if (overtimeEnabled !== undefined) updates.overtimeEnabled = Boolean(overtimeEnabled);
+    if (overtimeRequiresApproval !== undefined) updates.overtimeRequiresApproval = Boolean(overtimeRequiresApproval);
     if (overtimeMinMinutes !== undefined) {
       const om = Number(overtimeMinMinutes);
       if (isNaN(om) || om < 0 || om > 480) return res.status(400).json({ message: 'Invalid minimum overtime minutes' });
       updates.overtimeMinMinutes = om;
     }
+    if (lunchBreakDeductionEnabled !== undefined) updates.lunchBreakDeductionEnabled = Boolean(lunchBreakDeductionEnabled);
+    if (casualBreakDeductionEnabled !== undefined) updates.casualBreakDeductionEnabled = Boolean(casualBreakDeductionEnabled);
     if (breakDelayDeductionEnabled !== undefined) updates.breakDelayDeductionEnabled = Boolean(breakDelayDeductionEnabled);
     if (breakDelayRuleType !== undefined) {
-      if (!['per_interval_flat', 'salary_minute_rate'].includes(breakDelayRuleType)) {
+      if (!['five_min_block', 'per_interval_flat', 'salary_minute_rate'].includes(breakDelayRuleType)) {
         return res.status(400).json({ message: 'Invalid break delay rule type' });
       }
       updates.breakDelayRuleType = breakDelayRuleType;
@@ -630,6 +659,22 @@ export const updatePayrollSettings = async (req, res) => {
       if (isNaN(ba) || ba < 0) return res.status(400).json({ message: 'Break delay deduction amount cannot be negative' });
       updates.breakDelayIntervalAmount = ba;
     }
+    if (pfEnabled !== undefined) updates.pfEnabled = Boolean(pfEnabled);
+    if (pfEstablishmentCode !== undefined) updates.pfEstablishmentCode = String(pfEstablishmentCode).trim();
+    if (pfEstablishmentName !== undefined) updates.pfEstablishmentName = String(pfEstablishmentName).trim();
+    if (pfRegistrationStatus !== undefined && ['not_registered', 'existing_code', 'guided_registration'].includes(pfRegistrationStatus)) {
+      updates.pfRegistrationStatus = pfRegistrationStatus;
+    }
+    if (pfApplyWageCeiling !== undefined) updates.pfApplyWageCeiling = Boolean(pfApplyWageCeiling);
+    if (pfWageCeiling !== undefined) updates.pfWageCeiling = Math.max(0, Number(pfWageCeiling) || 0);
+    if (pfEmployeeRate !== undefined) updates.pfEmployeeRate = Math.max(0, Math.min(100, Number(pfEmployeeRate) || 0));
+    if (pfEmployerEpfRate !== undefined) updates.pfEmployerEpfRate = Math.max(0, Math.min(100, Number(pfEmployerEpfRate) || 0));
+    if (pfEmployerEpsRate !== undefined) updates.pfEmployerEpsRate = Math.max(0, Math.min(100, Number(pfEmployerEpsRate) || 0));
+    if (pfEdliRate !== undefined) updates.pfEdliRate = Math.max(0, Math.min(100, Number(pfEdliRate) || 0));
+    if (pfAdminChargeRate !== undefined) updates.pfAdminChargeRate = Math.max(0, Math.min(100, Number(pfAdminChargeRate) || 0));
+    if (pfEffectiveDate !== undefined) updates.pfEffectiveDate = String(pfEffectiveDate).trim();
+    const resolvedEffectiveFrom = effectiveFrom ? String(effectiveFrom).trim().slice(0, 10) : getTodayIsoStr();
+    updates.effectiveFrom = resolvedEffectiveFrom;
 
     updates.updatedBy = req.user.userId;
 
@@ -648,7 +693,9 @@ export const updatePayrollSettings = async (req, res) => {
       if (leavePolicy.casualLeave) compUpdate['leavePolicy.casualLeave'] = leavePolicy.casualLeave;
       if (leavePolicy.sickLeave) compUpdate['leavePolicy.sickLeave'] = leavePolicy.sickLeave;
       if (leavePolicy.earnedLeave) compUpdate['leavePolicy.earnedLeave'] = leavePolicy.earnedLeave;
-      if (leavePolicy.unpaidLeave) compUpdate['leavePolicy.unpaidLeave'] = leavePolicy.unpaidLeave;
+      if (leavePolicy.unpaidLeave) compUpdate['leavePolicy.unpaidLeave'] = { ...leavePolicy.unpaidLeave, enabled: true };
+      if (leavePolicy.carryForwardEnabled !== undefined) compUpdate['leavePolicy.carryForwardEnabled'] = Boolean(leavePolicy.carryForwardEnabled);
+      if (leavePolicy.maxCarryForwardBalance !== undefined) compUpdate['leavePolicy.maxCarryForwardBalance'] = Math.max(0, Number(leavePolicy.maxCarryForwardBalance));
       const comp = await Company.findByIdAndUpdate(companyId, { $set: compUpdate }, { new: true }).lean();
       updatedCompanyLeavePolicy = mergeLeavePolicy(comp?.leavePolicy);
     } else {
@@ -659,7 +706,7 @@ export const updatePayrollSettings = async (req, res) => {
     await PayrollPolicyHistory.create({
       companyId,
       policyVersion: settings.policyVersion || 1,
-      effectiveFrom: getTodayIsoStr(),
+      effectiveFrom: resolvedEffectiveFrom,
       settingsSnapshot: settings,
       leavePolicySnapshot: updatedCompanyLeavePolicy,
       updatedBy: req.user.userId,
@@ -1899,10 +1946,20 @@ export const getEmployeePayslip = async (req, res) => {
         shortfallDeduction: view.hourlyShortfallDeduction || 0,
         lateDeduction: view.lateDeduction || 0,
         breakDeduction: view.totalBreakDeduction || 0,
+        lunchBreakDeduction: view.lunchBreakDeduction || 0,
+        casualBreakDeduction: view.casualBreakDeduction || 0,
         approvedLeaveDeduction: view.approvedLeaveDeduction || 0,
         unapprovedLeaveDeduction: view.unapprovedLeaveDeduction || 0,
         manualDeduction: view.manualDeduction || 0,
+        employeePfContribution: view.employeePfContribution || 0,
         totalDeductions: view.totalDeductions || 0,
+      },
+      pfSummary: {
+        isPfApplicable: Boolean(view.isPfApplicable),
+        pfWages: view.pfWages || 0,
+        employeePfContribution: view.employeePfContribution || 0,
+        employerEpfContribution: view.employerEpfContribution || 0,
+        employerEpsContribution: view.employerEpsContribution || 0,
       },
       paymentSummary: {
         netPayable: view.netPayable ?? view.totalAmount ?? 0,
@@ -2017,7 +2074,7 @@ export const addPayrollAdjustment = async (req, res) => {
       return res.status(403).json({ message: 'Only company admins or owners can add adjustments' });
     }
 
-    const { userId, month, type, amount, reason } = req.body;
+    const { userId, month, type, amount, reason, effectiveDate, idempotencyKey } = req.body;
     if (!userId) {
       return res.status(400).json({ message: 'Employee userId is required' });
     }
@@ -2029,7 +2086,14 @@ export const addPayrollAdjustment = async (req, res) => {
       return res.status(400).json({ message: 'Amount must be a positive number' });
     }
 
-    const adjMonth = (month || getCurrentMonthStr()).trim();
+    if (idempotencyKey) {
+      const dupAdj = await PayrollAdjustment.findOne({ companyId, idempotencyKey: String(idempotencyKey).trim() }).lean();
+      if (dupAdj) {
+        return res.status(200).json({ message: 'Adjustment already recorded', adjustment: dupAdj, idempotentHit: true });
+      }
+    }
+
+    const adjMonth = (month || (effectiveDate ? String(effectiveDate).slice(0, 7) : '') || getCurrentMonthStr()).trim();
     const user = await findCompanyUser(companyId, userId);
     if (!user) {
       return res.status(404).json({ message: 'Employee not found in this company' });
@@ -2050,6 +2114,8 @@ export const addPayrollAdjustment = async (req, res) => {
       type,
       amount: round2(numericAmount),
       reason: reason ? String(reason).trim() : '',
+      effectiveDate: effectiveDate ? String(effectiveDate).trim().slice(0, 10) : getTodayIsoStr(),
+      ...(idempotencyKey ? { idempotencyKey: String(idempotencyKey).trim() } : {}),
       addedBy: req.user.userId,
       addedByName: req.user.name || req.user.username || req.user.userId,
     });
@@ -2895,6 +2961,567 @@ export const sendPayrollReport = async (req, res) => {
         periodLabel: report.periodLabel,
       },
     });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * GET /api/payroll/year-dashboard?year=YYYY
+ * Returns 12 months (Jan-Dec) for the requested year with dynamic status:
+ * Upcoming | In Progress | Calculated | Partially Paid | Paid | Closed
+ * Never creates completed payroll records for future months.
+ */
+export const getYearDashboard = async (req, res) => {
+  try {
+    const companyId = requireCompanyId(req, res);
+    if (!companyId) return;
+    if (!isCompanyAdmin(req.user)) {
+      return res.status(403).json({ message: 'Admin access required' });
+    }
+
+    const now = new Date();
+    const targetYear = Math.max(2020, Math.min(2100, parseInt(req.query.year, 10) || now.getFullYear()));
+    const currMonth = getCurrentMonthStr();
+    const MONTH_NAMES = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ];
+
+    const [activeStaffCount, yearPayrolls, yearTxs] = await Promise.all([
+      User.countDocuments({
+        companyId,
+        status: 'active',
+        role: { $in: ['staff', 'intern', 'freelancer', 'admin'] },
+      }),
+      Payroll.find({
+        companyId,
+        month: { $regex: `^${targetYear}-` },
+      }).lean(),
+      PaymentTransaction.find({
+        companyId,
+        month: { $regex: `^${targetYear}-` },
+        status: 'completed',
+      }).lean(),
+    ]);
+
+    const payrollsByMonth = new Map();
+    for (const p of yearPayrolls) {
+      if (!payrollsByMonth.has(p.month)) payrollsByMonth.set(p.month, []);
+      payrollsByMonth.get(p.month).push(p);
+    }
+
+    const txsByMonth = new Map();
+    for (const tx of yearTxs) {
+      if (!txsByMonth.has(tx.month)) txsByMonth.set(tx.month, []);
+      txsByMonth.get(tx.month).push(tx);
+    }
+
+    const months = [];
+    for (let m = 1; m <= 12; m++) {
+      const monthStr = `${targetYear}-${String(m).padStart(2, '0')}`;
+      const docs = payrollsByMonth.get(monthStr) || [];
+      const mTxs = txsByMonth.get(monthStr) || [];
+
+      const totalNetPayable = round2(docs.reduce((s, d) => s + (Number(d.netPayable ?? d.totalAmount) || 0), 0));
+      const totalPaid = round2(mTxs.reduce((s, tx) => s + (Number(tx.amount) || 0), 0));
+      const totalPending = Math.max(0, round2(totalNetPayable - totalPaid));
+
+      let status = 'Upcoming';
+      if (monthStr > currMonth) {
+        status = 'Upcoming';
+      } else if (docs.length > 0 && docs.every((d) => d.isClosed)) {
+        if (totalPaid > 0 && totalPending <= 0.01) status = 'Paid';
+        else if (totalPaid > 0) status = 'Partially Paid';
+        else status = 'Closed';
+      } else if (totalPaid > 0 && totalPending <= 0.01 && docs.length > 0) {
+        status = 'Paid';
+      } else if (totalPaid > 0) {
+        status = 'Partially Paid';
+      } else if (docs.length > 0 && docs.some((d) => d.status === 'finalized')) {
+        status = 'Calculated';
+      } else if (monthStr === currMonth) {
+        status = 'In Progress';
+      } else {
+        status = docs.length > 0 ? 'Calculated' : 'In Progress';
+      }
+
+      months.push({
+        year: targetYear,
+        monthNumber: m,
+        month: monthStr,
+        monthName: MONTH_NAMES[m - 1],
+        status,
+        employeeCount: docs.length > 0 ? docs.length : activeStaffCount,
+        totalNetPayable,
+        totalPaid,
+        totalPending,
+        isFuture: monthStr > currMonth,
+        isCurrent: monthStr === currMonth,
+      });
+    }
+
+    res.status(200).json({
+      year: targetYear,
+      currentMonth: currMonth,
+      months,
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * GET /api/payroll/policy-history
+ * Lists previous company payroll policy versions & effective dates.
+ */
+export const getPolicyHistory = async (req, res) => {
+  try {
+    const companyId = requireCompanyId(req, res);
+    if (!companyId) return;
+    if (!isCompanyAdmin(req.user)) {
+      return res.status(403).json({ message: 'Admin access required' });
+    }
+    const history = await PayrollPolicyHistory.find({ companyId })
+      .sort({ effectiveFrom: -1, policyVersion: -1, createdAt: -1 })
+      .limit(50)
+      .lean();
+    res.status(200).json({ history });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * POST /api/payroll/overtime/approve
+ * Approves verified extra working hours on an Attendance record.
+ */
+export const approveOvertime = async (req, res) => {
+  try {
+    const companyId = requireCompanyId(req, res);
+    if (!companyId) return;
+    if (!isCompanyAdmin(req.user)) {
+      return res.status(403).json({ message: 'Only company admins or owners can approve overtime' });
+    }
+    const { attendanceId, userId, date, approvedHours, approved = true } = req.body;
+    const filter = attendanceId
+      ? { companyId, $or: [{ id: attendanceId }, ...(mongoose.isValidObjectId(attendanceId) ? [{ _id: attendanceId }] : [])] }
+      : { companyId, userId, date: String(date || '').split('T')[0] };
+
+    const att = await Attendance.findOneAndUpdate(
+      filter,
+      {
+        $set: {
+          overtimeApproved: Boolean(approved),
+          overtimeApprovedHours: Math.max(0, Number(approvedHours) || 0),
+          overtimeApprovedBy: req.user.userId,
+          overtimeApprovedAt: new Date().toISOString(),
+        },
+      },
+      { new: true }
+    );
+    if (!att) {
+      return res.status(404).json({ message: 'Attendance record not found for overtime approval' });
+    }
+    emitToCompany('payroll:change', companyId, { action: 'overtime_approved', userId: att.userId, date: att.date });
+    res.status(200).json({ message: 'Overtime status updated', attendance: att });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * PUT /api/payroll/pf/employee/:userId
+ * Updates employee PF enrollment details (UAN, eligibility, wage basis).
+ */
+export const updateEmployeePf = async (req, res) => {
+  try {
+    const companyId = requireCompanyId(req, res);
+    if (!companyId) return;
+    if (!isCompanyAdmin(req.user)) {
+      return res.status(403).json({ message: 'Admin access required' });
+    }
+    const user = await findCompanyUser(companyId, req.params.userId);
+    if (!user) return res.status(404).json({ message: 'Employee not found' });
+
+    const updates = {};
+    if (req.body.uan !== undefined) updates.uan = String(req.body.uan).trim();
+    if (req.body.pfEligible !== undefined) updates.pfEligible = Boolean(req.body.pfEligible);
+    if (req.body.pfOptedIn !== undefined) updates.pfOptedIn = Boolean(req.body.pfOptedIn);
+    if (req.body.pfWageBasis !== undefined) updates.pfWageBasis = Math.max(0, Number(req.body.pfWageBasis) || 0);
+    if (req.body.basicSalaryPct !== undefined) updates.basicSalaryPct = Math.max(1, Math.min(100, Number(req.body.basicSalaryPct) || 50));
+
+    const updated = await User.findByIdAndUpdate(user._id, { $set: updates }, { new: true })
+      .select('userId StaffId name uan pfEligible pfOptedIn pfWageBasis basicSalaryPct')
+      .lean();
+    res.status(200).json({ message: 'Employee PF details updated', employee: updated });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * GET /api/payroll/pf/summary?month=YYYY-MM
+ * Returns monthly EPF summary, ECR preview, and filing history.
+ */
+export const getPfSummary = async (req, res) => {
+  try {
+    const companyId = requireCompanyId(req, res);
+    if (!companyId) return;
+    if (!isCompanyAdmin(req.user)) {
+      return res.status(403).json({ message: 'Admin access required' });
+    }
+
+    const month = String(req.query.month || getCurrentMonthStr()).trim();
+    const { settings, leavePolicy } = await resolvePolicyForMonth(companyId, month);
+    const employees = await User.find({
+      companyId,
+      status: 'active',
+      role: { $in: ['staff', 'intern', 'freelancer', 'admin'] },
+    }).select('userId StaffId name username salary joiningDate uan pfEligible pfOptedIn pfWageBasis basicSalaryPct').lean();
+
+    const rows = [];
+    const ecrLines = [];
+    let totalPfWages = 0;
+    let totalEmployeePf = 0;
+    let totalEmployerEpf = 0;
+    let totalEmployerEps = 0;
+    let totalEdli = 0;
+    let totalAdminCharges = 0;
+
+    if (settings.pfEnabled) {
+      for (const emp of employees) {
+        const calc = calculateEmployeeMonthlyPayroll({
+          user: emp,
+          month,
+          settings,
+          leavePolicy,
+          attendanceLogs: [],
+          leaves: [],
+          holidays: [],
+          adjustments: [],
+        });
+        if (!calc.isPfApplicable) continue;
+        totalPfWages = round2(totalPfWages + calc.pfWages);
+        totalEmployeePf += calc.employeePfContribution;
+        totalEmployerEpf += calc.employerEpfContribution;
+        totalEmployerEps += calc.employerEpsContribution;
+        totalEdli += calc.employerEdliContribution;
+        totalAdminCharges += calc.pfAdminCharges;
+
+        rows.push({
+          userId: emp.userId,
+          staffId: emp.StaffId || emp.userId,
+          name: emp.name || emp.username,
+          uan: emp.uan || '',
+          pfWages: calc.pfWages,
+          employeePfContribution: calc.employeePfContribution,
+          employerEpfContribution: calc.employerEpfContribution,
+          employerEpsContribution: calc.employerEpsContribution,
+          employerEdliContribution: calc.employerEdliContribution,
+          pfAdminCharges: calc.pfAdminCharges,
+        });
+
+        // Standard EPFO ECR line format (#~# separator)
+        if (emp.uan) {
+          ecrLines.push([
+            emp.uan,
+            emp.name || emp.username,
+            Math.round(calc.baseSalary || 0),
+            Math.round(calc.pfWages),
+            Math.round(calc.pfWages),
+            Math.round(calc.pfWages),
+            calc.employeePfContribution,
+            calc.employerEpsContribution,
+            calc.employerEpfContribution,
+            0,
+            0,
+          ].join('#~#'));
+        }
+      }
+    }
+
+    const [filing, history] = await Promise.all([
+      PfFilingRecord.findOne({ companyId, month }).lean(),
+      PfFilingRecord.find({ companyId }).sort({ month: -1 }).limit(24).lean(),
+    ]);
+
+    res.status(200).json({
+      month,
+      pfEnabled: Boolean(settings.pfEnabled),
+      establishmentCode: settings.pfEstablishmentCode || '',
+      establishmentName: settings.pfEstablishmentName || '',
+      registrationStatus: settings.pfRegistrationStatus || 'not_registered',
+      employees: rows,
+      totals: {
+        totalEmployees: rows.length,
+        totalPfWages,
+        totalEmployeePf,
+        totalEmployerEpf,
+        totalEmployerEps,
+        totalEdli,
+        totalAdminCharges,
+      },
+      ecrPreview: ecrLines.join('\n'),
+      filing,
+      history,
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * POST /api/payroll/pf/ecr
+ * Generates and stores monthly ECR data for verified PF-enrolled employees.
+ */
+export const generatePfEcr = async (req, res) => {
+  try {
+    const companyId = requireCompanyId(req, res);
+    if (!companyId) return;
+    if (!isCompanyAdmin(req.user)) {
+      return res.status(403).json({ message: 'Admin access required' });
+    }
+    const month = String(req.body.month || getCurrentMonthStr()).trim();
+    const settings = await PayrollSetting.findOne({ companyId }).lean();
+    if (!settings?.pfEnabled) {
+      return res.status(400).json({ message: 'Provident Fund is not enabled for this company.' });
+    }
+    if (!settings.pfEstablishmentCode) {
+      return res.status(400).json({ message: 'EPFO Establishment Code is required before generating ECR.' });
+    }
+
+    const employees = await User.find({
+      companyId,
+      status: 'active',
+      role: { $in: ['staff', 'intern', 'freelancer', 'admin'] },
+    }).select('userId StaffId name username salary uan pfEligible pfOptedIn pfWageBasis basicSalaryPct').lean();
+
+    const ecrLines = [];
+    let totalPfWages = 0;
+    let totalEmployeePf = 0;
+    let totalEmployerEpf = 0;
+    let totalEmployerEps = 0;
+    let totalEdli = 0;
+    let totalAdminCharges = 0;
+    let count = 0;
+
+    for (const emp of employees) {
+      const calc = calculateEmployeeMonthlyPayroll({ user: emp, month, settings });
+      if (!calc.isPfApplicable) continue;
+      count++;
+      totalPfWages = round2(totalPfWages + calc.pfWages);
+      totalEmployeePf += calc.employeePfContribution;
+      totalEmployerEpf += calc.employerEpfContribution;
+      totalEmployerEps += calc.employerEpsContribution;
+      totalEdli += calc.employerEdliContribution;
+      totalAdminCharges += calc.pfAdminCharges;
+      if (emp.uan) {
+        ecrLines.push([
+          emp.uan, emp.name || emp.username, Math.round(calc.baseSalary || 0),
+          Math.round(calc.pfWages), Math.round(calc.pfWages), Math.round(calc.pfWages),
+          calc.employeePfContribution, calc.employerEpsContribution, calc.employerEpfContribution, 0, 0,
+        ].join('#~#'));
+      }
+    }
+
+    const record = await PfFilingRecord.findOneAndUpdate(
+      { companyId, month },
+      {
+        $set: {
+          establishmentCode: settings.pfEstablishmentCode,
+          status: 'ecr_generated',
+          totalEmployees: count,
+          totalPfWages,
+          totalEmployeePf,
+          totalEmployerEpf,
+          totalEmployerEps,
+          totalEdli,
+          totalAdminCharges,
+          ecrContent: ecrLines.join('\n'),
+          filedBy: req.user.userId,
+        },
+      },
+      { new: true, upsert: true }
+    );
+    res.status(200).json({ message: 'Monthly ECR generated successfully', filing: record });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * PUT /api/payroll/pf/challan
+ * Records verified EPFO TRRN / Challan payment details.
+ */
+export const updatePfChallan = async (req, res) => {
+  try {
+    const companyId = requireCompanyId(req, res);
+    if (!companyId) return;
+    if (!isCompanyAdmin(req.user)) {
+      return res.status(403).json({ message: 'Admin access required' });
+    }
+    const { month, challanNumber, trrn, paymentDate } = req.body;
+    if (!month || (!challanNumber && !trrn)) {
+      return res.status(400).json({ message: 'Month and verified Challan Number or TRRN are required.' });
+    }
+    const record = await PfFilingRecord.findOneAndUpdate(
+      { companyId, month: String(month).trim() },
+      {
+        $set: {
+          challanNumber: String(challanNumber || '').trim(),
+          trrn: String(trrn || '').trim(),
+          paymentDate: String(paymentDate || getTodayIsoStr()).trim(),
+          status: 'challan_paid',
+          filedBy: req.user.userId,
+        },
+      },
+      { new: true, upsert: true }
+    );
+    res.status(200).json({ message: 'PF Challan filing updated', filing: record });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * Idempotent Daily Payroll Snapshot Processing:
+ * Runs after a company's checkOutTime cutoff to persist DailyPayrollSnapshot records
+ * without duplicating deductions or altering finalized months.
+ */
+export const runDailyPayrollProcessing = async ({ companyId = null, targetDate = null } = {}) => {
+  try {
+    const now = new Date();
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const todayStr = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+    const dateStr = targetDate ? String(targetDate).trim().split('T')[0] : todayStr;
+    if (dateStr > todayStr) return { date: dateStr, processedCount: 0, skippedFuture: true };
+
+    const month = dateStr.slice(0, 7);
+    const currentMins = (now.getHours() * 60) + now.getMinutes();
+    const companies = companyId
+      ? await Company.find({ _id: companyId }).select('_id').lean()
+      : await Company.find({ status: { $ne: 'blocked' } }).select('_id').lean();
+
+    let processedCount = 0;
+    for (const comp of companies) {
+      const cId = comp._id;
+      const { settings, leavePolicy } = await resolvePolicyForMonth(cId, month);
+      const [coH, coM] = String(settings?.checkOutTime || '18:30').split(':').map((n) => parseInt(n, 10));
+      const cutoffMins = ((isNaN(coH) ? 18 : coH) * 60) + (isNaN(coM) ? 30 : coM);
+
+      // Never finalize today's daily payroll before day-end cutoff
+      if (dateStr === todayStr && currentMins < cutoffMins) {
+        continue;
+      }
+
+      const employees = await User.find({
+        companyId: cId,
+        status: 'active',
+        role: { $in: ['staff', 'intern', 'freelancer', 'admin'] },
+      }).select('userId StaffId name username salary joiningDate uan pfEligible pfOptedIn pfWageBasis basicSalaryPct').lean();
+      if (!employees.length) continue;
+
+      const [atts, leaves, holidays] = await Promise.all([
+        Attendance.find({ companyId: cId, date: { $regex: `^${month}` } }).lean(),
+        Leave.find({ companyId: cId, startDate: { $lte: `${month}-31` }, endDate: { $gte: `${month}-01` } }).lean(),
+        Holiday.find({ companyId: cId, date: { $regex: `^${month}` }, isEvent: { $ne: true } }).lean(),
+      ]);
+
+      for (const emp of employees) {
+        // Preserve finalized/closed months
+        const existingMonthly = await Payroll.findOne({
+          companyId: cId,
+          userId: emp.userId,
+          month,
+          status: 'finalized',
+        }).select('_id').lean();
+        if (existingMonthly) continue;
+
+        const cIds = getUserCandidateIds(emp);
+        const empAtts = atts.filter((a) => cIds.includes(a.userId));
+        const empLeaves = leaves.filter((l) => cIds.includes(l.userId));
+        const calc = calculateEmployeeMonthlyPayroll({
+          user: emp,
+          month,
+          settings,
+          leavePolicy,
+          attendanceLogs: empAtts,
+          leaves: empLeaves,
+          holidays,
+          adjustments: [],
+          referenceDate: dateStr < todayStr ? dateStr : null,
+        });
+
+        const dayItem = (calc.dailyBreakdown || []).find((d) => d.date === dateStr);
+        if (!dayItem) continue;
+
+        const dayDed = round2(
+          (dayItem.shortfallDeduction || 0) +
+          (dayItem.lateDeduction || 0) +
+          (dayItem.breakDeduction || 0) +
+          (dayItem.leaveDeduction || 0)
+        );
+        const dayAdd = round2(dayItem.overtimeAddition || 0);
+
+        await DailyPayrollSnapshot.findOneAndUpdate(
+          { companyId: cId, userId: emp.userId, date: dateStr },
+          {
+            $set: {
+              employeeName: emp.name || emp.username || emp.userId,
+              month,
+              policyVersion: settings.policyVersion || 1,
+              attendanceStatus: dayItem.attendanceStatus,
+              checkIn: dayItem.checkIn || null,
+              checkOut: dayItem.checkOut || null,
+              dailySalaryBasis: calc.dailySalaryBasis || 0,
+              hourlySalaryBasis: calc.hourlySalary || 0,
+              perMinuteSalaryBasis: round2((calc.hourlySalary || 0) / 60),
+              isPresent: Boolean(dayItem.isPresent),
+              isLate: dayItem.attendanceStatus === 'late',
+              lateMinutes: dayItem.lateMinutes || 0,
+              lateDeduction: dayItem.lateDeduction || 0,
+              isApprovedLeave: Boolean(dayItem.isApprovedLeave),
+              approvedLeaveType: dayItem.leaveType || null,
+              approvedUnpaidLeaveDeduction: dayItem.isApprovedLeave ? (dayItem.leaveDeduction || 0) : 0,
+              isUnapprovedAbsence: Boolean(dayItem.isUnapprovedLeave),
+              unapprovedAbsenceDeduction: dayItem.isUnapprovedLeave ? (dayItem.leaveDeduction || 0) : 0,
+              lunchBreakExcessMinutes: dayItem.breakDelayMinutes || 0,
+              casualBreakExcessMinutes: dayItem.casualBreakDelayMinutes || 0,
+              overtimeApprovedHours: dayItem.overtimeHours || 0,
+              overtimeAddition: dayAdd,
+              shortfallDeduction: dayItem.shortfallDeduction || 0,
+              grossDayAddition: dayAdd,
+              totalDayDeduction: dayDed,
+              netDayDelta: round2(dayAdd - dayDed),
+              reason: dayItem.explanation || dayItem.notes || '',
+              finalizedAt: new Date(),
+            },
+          },
+          { upsert: true, new: true }
+        );
+        processedCount++;
+      }
+    }
+    return { date: dateStr, processedCount };
+  } catch (err) {
+    console.error('runDailyPayrollProcessing error:', err.message);
+    return { error: err.message };
+  }
+};
+
+export const triggerDailyPayrollProcessing = async (req, res) => {
+  try {
+    const companyId = requireCompanyId(req, res);
+    if (!companyId) return;
+    if (!isCompanyAdmin(req.user)) {
+      return res.status(403).json({ message: 'Admin access required' });
+    }
+    const result = await runDailyPayrollProcessing({
+      companyId,
+      targetDate: req.body?.date || null,
+    });
+    res.status(200).json({ message: 'Daily payroll processing completed', ...result });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

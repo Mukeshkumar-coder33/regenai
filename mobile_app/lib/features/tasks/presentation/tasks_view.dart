@@ -1,5 +1,6 @@
 import '../../notifications/data/notification_model.dart';
 import '../../notifications/data/notification_service.dart';
+import '../../notifications/data/notification_store.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -1119,6 +1120,18 @@ class _TasksViewState extends State<TasksView> {
     );
   }
 
+  void _dismissExtensionNotificationsForTask(String taskId) {
+    final matching = NotificationStore.instance.items.where((n) {
+      final metaTaskId = n.metadata['taskId']?.toString() ?? '';
+      final noteType = n.metadata['noteType']?.toString() ?? '';
+      return metaTaskId == taskId &&
+          (noteType == 'extra_time' || noteType == 'extension_request');
+    }).toList();
+    for (final n in matching) {
+      NotificationStore.instance.deleteNotification(n.id);
+    }
+  }
+
   Future<void> _handleReviewExtension(
     TaskModel task,
     bool accept,
@@ -1137,6 +1150,7 @@ class _TasksViewState extends State<TasksView> {
             ? 'Deadline extended by company manager'
             : 'Extension rejected by company manager',
       );
+      _dismissExtensionNotificationsForTask(task.id);
       if (mounted) {
         setState(() {
           final idx = _tasks.indexWhere((t) => t.id == task.id);
@@ -3974,7 +3988,10 @@ class _TasksViewState extends State<TasksView> {
                 const SizedBox(height: 18),
 
                 // Action Buttons
-                if (isExtraTime && _canManage && task != null) ...[
+                if (isExtraTime &&
+                    _canManage &&
+                    task != null &&
+                    (task.extensionRequest?.isPending ?? false)) ...[
                   Row(
                     children: [
                       Expanded(
@@ -3993,10 +4010,9 @@ class _TasksViewState extends State<TasksView> {
                                     'Deadline extended as requested by employee',
                               );
                               if (notif != null) {
-                                _notificationService
-                                    .markAsRead(notif.id, mongoId: notif.mongoId)
-                                    .catchError((_) => false);
+                                NotificationStore.instance.deleteNotification(notif.id);
                               }
+                              _dismissExtensionNotificationsForTask(task.id);
                               _loadInitialData();
                               messenger.showSnackBar(
                                 SnackBar(
@@ -4048,10 +4064,9 @@ class _TasksViewState extends State<TasksView> {
                                 companyResponse: 'Deadline extension declined',
                               );
                               if (notif != null) {
-                                _notificationService
-                                    .markAsRead(notif.id, mongoId: notif.mongoId)
-                                    .catchError((_) => false);
+                                NotificationStore.instance.deleteNotification(notif.id);
                               }
+                              _dismissExtensionNotificationsForTask(task.id);
                               _loadInitialData();
                               messenger.showSnackBar(
                                 const SnackBar(
@@ -4136,6 +4151,7 @@ class _TasksViewState extends State<TasksView> {
             ? 'Deadline extended as requested by employee'
             : 'Extension request rejected by manager',
       );
+      _dismissExtensionNotificationsForTask(task.id);
       if (mounted) {
         setState(() {
           final idx = _tasks.indexWhere((t) => t.id == task.id);

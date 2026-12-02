@@ -98,6 +98,7 @@ class LeaveService {
   Future<List<LeaveModel>> getAllLeaves({
     String? status,
     String? type,
+    String? date,
     int? page,
     int? limit,
   }) async {
@@ -108,6 +109,9 @@ class LeaveService {
     }
     if (type != null && type.isNotEmpty && type.toLowerCase() != 'all') {
       queryParams['type'] = type.toLowerCase();
+    }
+    if (date != null && date.isNotEmpty) {
+      queryParams['date'] = date;
     }
     if (page != null) queryParams['page'] = page.toString();
     if (limit != null) queryParams['limit'] = limit.toString();
@@ -177,6 +181,7 @@ class LeaveService {
     String? reason,
     String? userId,
     int? workingDays,
+    Map<String, int>? allocations,
   }) async {
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/leaves');
@@ -192,6 +197,9 @@ class LeaveService {
     }
     if (workingDays != null) {
       payload['workingDays'] = workingDays;
+    }
+    if (allocations != null) {
+      payload['allocations'] = allocations;
     }
 
     try {

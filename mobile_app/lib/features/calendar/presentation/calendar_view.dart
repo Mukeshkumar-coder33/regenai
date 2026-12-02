@@ -41,6 +41,137 @@ class CalendarView extends StatefulWidget {
     this.user,
   });
 
+  @visibleForTesting
+  static DateTime? parseLocalDateOnly(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final dateOnlyMatch = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(trimmed);
+    if (dateOnlyMatch != null) {
+      return DateTime(
+        int.parse(dateOnlyMatch.group(1)!),
+        int.parse(dateOnlyMatch.group(2)!),
+        int.parse(dateOnlyMatch.group(3)!),
+      );
+    }
+    final parsed = DateTime.tryParse(trimmed);
+    if (parsed == null) return null;
+    final local = parsed.isUtc ? parsed.toLocal() : parsed;
+    return DateTime(local.year, local.month, local.day);
+  }
+
+  @visibleForTesting
+  static bool isDateInLeaveRange(DateTime date, String startDate, String endDate) {
+    final target = DateTime(date.year, date.month, date.day);
+    final s = parseLocalDateOnly(startDate);
+    if (s == null) return false;
+    final e = parseLocalDateOnly(endDate) ?? s;
+    return !target.isBefore(s) && !target.isAfter(e);
+  }
+
+  /// Resolves employee calendar day status with strict priority:
+  /// 1. Weekly Off -> 2. Approved Leave -> 3. Present/Late -> 4. Absent.
+  @visibleForTesting
+  static ({
+    bool isPresent,
+    bool isLate,
+    bool isAbsent,
+    bool isApprovedLeave,
+    Color? primaryColor,
+  }) resolveDayStatus({
+    required DateTime dayDate,
+    required DateTime startMonthDate,
+    required DateTime today,
+    required bool isNonWorking,
+    required bool isHoliday,
+    required List<LeaveModel> leaves,
+    required AttendanceModel? att,
+  }) {
+    if (isNonWorking || isHoliday) {
+      return (
+        isPresent: false,
+        isLate: false,
+        isAbsent: false,
+        isApprovedLeave: false,
+        primaryColor: const Color(0xFF475569),
+      );
+    }
+
+    final hasApprovedLeave = leaves.any((l) => l.isApproved);
+    if (hasApprovedLeave) {
+      return (
+        isPresent: false,
+        isLate: false,
+        isAbsent: false,
+        isApprovedLeave: true,
+        primaryColor: const Color(0xFF2563EB),
+      );
+    }
+
+    if (leaves.isNotEmpty) {
+      return (
+        isPresent: false,
+        isLate: false,
+        isAbsent: true,
+        isApprovedLeave: false,
+        primaryColor: const Color(0xFFEF4444),
+      );
+    }
+
+    if (att != null) {
+      final st = att.status.toLowerCase();
+      if (att.isLate || st == 'late') {
+        return (
+          isPresent: false,
+          isLate: true,
+          isAbsent: false,
+          isApprovedLeave: false,
+          primaryColor: const Color(0xFFF97316),
+        );
+      }
+      if (st == 'absent') {
+        return (
+          isPresent: false,
+          isLate: false,
+          isAbsent: true,
+          isApprovedLeave: false,
+          primaryColor: const Color(0xFFEF4444),
+        );
+      }
+      if (att.isPresent ||
+          att.isHalfDay ||
+          st == 'present' ||
+          att.status == '0' ||
+          st == 'half_day' ||
+          (att.checkIn != null && att.checkIn!.isNotEmpty)) {
+        return (
+          isPresent: true,
+          isLate: false,
+          isAbsent: false,
+          isApprovedLeave: false,
+          primaryColor: null,
+        );
+      }
+    }
+
+    if (!isHoliday && !dayDate.isBefore(startMonthDate) && !dayDate.isAfter(today)) {
+      return (
+        isPresent: false,
+        isLate: false,
+        isAbsent: true,
+        isApprovedLeave: false,
+        primaryColor: const Color(0xFFEF4444),
+      );
+    }
+
+    return (
+      isPresent: false,
+      isLate: false,
+      isAbsent: false,
+      isApprovedLeave: false,
+      primaryColor: null,
+    );
+  }
+
   @override
   State<CalendarView> createState() => _CalendarViewState();
 }
@@ -359,53 +490,67 @@ class _CalendarViewState extends State<CalendarView> {
     }).toList();
   }
 
-  CalendarEventModel? _getCompanyEventOnDate(DateTime date) {
+  List<CalendarEventModel> _getCompanyEventsOnDate(DateTime date) {
     final targetStr =
         '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+    final seen = <String>{};
+    final out = <CalendarEventModel>[];
     for (final e in _companyEvents) {
-      if (e.dateTime.year == date.year &&
-          e.dateTime.month == date.month &&
-          e.dateTime.day == date.day) {
-        return e;
-      }
-      final eStr = e.dateTime.toIso8601String();
-      if (eStr.startsWith(targetStr)) {
-        return e;
+      final matches = (e.dateTime.year == date.year &&
+              e.dateTime.month == date.month &&
+              e.dateTime.day == date.day) ||
+          e.dateTime.toIso8601String().startsWith(targetStr);
+      if (matches && seen.add(e.id)) {
+        out.add(e);
       }
     }
-    return null;
+    return out;
   }
 
-  CalendarEventModel? _getHolidayOnDate(DateTime date) {
+  List<CalendarEventModel> _getHolidaysOnDate(DateTime date) {
     final targetStr =
         '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+    final seen = <String>{};
+    final out = <CalendarEventModel>[];
     for (final h in _holidays) {
-      if (h.dateTime.year == date.year &&
-          h.dateTime.month == date.month &&
-          h.dateTime.day == date.day) {
-        return h;
-      }
-      final hStr = h.dateTime.toIso8601String();
-      if (hStr.startsWith(targetStr)) {
-        return h;
+      final matches = (h.dateTime.year == date.year &&
+              h.dateTime.month == date.month &&
+              h.dateTime.day == date.day) ||
+          h.dateTime.toIso8601String().startsWith(targetStr);
+      if (matches && seen.add(h.id)) {
+        out.add(h);
       }
     }
     for (final raw in _rawHolidays) {
-      if (!raw.isEvent && (raw.date == targetStr || raw.date.startsWith(targetStr))) {
-        return CalendarEventModel(
-          id: raw.id,
-          title: raw.name,
-          dateTime: DateTime(date.year, date.month, date.day),
-          time: 'All Day • Official Holiday',
-          category: 'Holiday',
-          description: raw.description,
-          companyId: raw.companyId,
-          roleAccess: 'all',
-          salaryDeduction: raw.salaryDeduction,
+      if (!raw.isEvent &&
+          (raw.date == targetStr || raw.date.startsWith(targetStr)) &&
+          seen.add(raw.id)) {
+        out.add(
+          CalendarEventModel(
+            id: raw.id,
+            title: raw.name,
+            dateTime: DateTime(date.year, date.month, date.day),
+            time: 'All Day • Official Holiday',
+            category: 'Holiday',
+            description: raw.description,
+            companyId: raw.companyId,
+            roleAccess: 'all',
+            salaryDeduction: raw.salaryDeduction,
+          ),
         );
       }
     }
-    return null;
+    return out;
+  }
+
+  String _formatPolicyTime(String hhmm) {
+    final parts = hhmm.trim().split(':');
+    if (parts.length < 2) return hhmm;
+    final h = int.tryParse(parts[0]) ?? 9;
+    final m = int.tryParse(parts[1]) ?? 0;
+    final suffix = h >= 12 ? 'PM' : 'AM';
+    final h12 = h == 0 ? 12 : (h > 12 ? h - 12 : h);
+    return '${h12.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')} $suffix';
   }
 
   AttendanceModel? _getAttendanceOnDate(DateTime date) {
@@ -448,16 +593,9 @@ class _CalendarViewState extends State<CalendarView> {
   }
 
   List<LeaveModel> _getLeavesOnDate(DateTime date) {
-    return _leaves.where((l) {
-      final start = DateTime.tryParse(l.startDate);
-      final end = DateTime.tryParse(l.endDate);
-      if (start == null) return false;
-      final target = DateTime(date.year, date.month, date.day);
-      final s = DateTime(start.year, start.month, start.day);
-      final e = end != null ? DateTime(end.year, end.month, end.day) : s;
-      return (target.isAfter(s) || target.isAtSameMomentAs(s)) &&
-          (target.isBefore(e) || target.isAtSameMomentAs(e));
-    }).toList();
+    return _leaves
+        .where((l) => CalendarView.isDateInLeaveRange(date, l.startDate, l.endDate))
+        .toList();
   }
 
   @override
@@ -675,10 +813,6 @@ class _CalendarViewState extends State<CalendarView> {
 
               final now = DateTime.now();
               final today = DateTime(now.year, now.month, now.day);
-              final isToday = dayDate.year == today.year &&
-                  dayDate.month == today.month &&
-                  dayDate.day == today.day;
-              final isPast = dayDate.isBefore(today);
               final isNonWorking = _isNonWorkingDay(dayDate);
 
               // 1. Birthday Check
@@ -686,75 +820,63 @@ class _CalendarViewState extends State<CalendarView> {
               final hasBirthday = birthdayEmployees.isNotEmpty;
 
               // 2. Company Event Check
-              final event = _getCompanyEventOnDate(dayDate);
-              final isEvent = event != null;
+              final events = _getCompanyEventsOnDate(dayDate);
+              final isEvent = events.isNotEmpty;
 
               // 3. Holiday Check
-              final holiday = _getHolidayOnDate(dayDate);
-              final isHoliday = holiday != null;
+              final holidays = _getHolidaysOnDate(dayDate);
+              final isHoliday = holidays.isNotEmpty;
 
-              // 4. Leave Check (both approved and unapproved leaves are considered absent in employee calendar)
+              // 4. Leave & Attendance Priority:
+              // 1) Weekly Off -> 2) Approved Leave -> 3) Present -> 4) Absent
               final leaves = _getLeavesOnDate(dayDate);
-              final hasLeave = leaves.isNotEmpty;
-
-              // 5. Attendance Check
               final att = _getAttendanceOnDate(dayDate);
-              bool isLate = false;
-              bool isAbsent = false;
+              final dayStatus = CalendarView.resolveDayStatus(
+                dayDate: dayDate,
+                startMonthDate: _startMonthDate,
+                today: today,
+                isNonWorking: isNonWorking,
+                isHoliday: isHoliday,
+                leaves: leaves,
+                att: att,
+              );
+              final isLate = dayStatus.isLate;
+              final isAbsent = dayStatus.isAbsent;
+              final Color? attendanceColor =
+                  (isNonWorking || isHoliday) ? null : dayStatus.primaryColor;
 
-              if (hasLeave) {
-                // In employee calendar, both approved and unapproved leaves are considered absent
-                isAbsent = true;
-              } else if (att != null) {
-                if (att.isLate || att.status.toLowerCase() == 'late') {
-                  isLate = true;
-                } else if (att.status.toLowerCase() == 'absent') {
-                  isAbsent = true;
-                }
-              } else if (!isNonWorking && !isHoliday) {
-                if (!dayDate.isBefore(_startMonthDate)) {
-                  if (isPast || isToday) {
-                    isAbsent = true;
-                  }
-                }
+              // Mixed / Multi-Event Color Collection
+              final List<Color> dayColors = [];
+              if (attendanceColor != null) dayColors.add(attendanceColor);
+              if (hasBirthday) {
+                dayColors.add(const Color(0xFFF59E0B)); // Gold
               }
-
-              // Attendance Color: DO NOT give color for present in employee calendar!
-              // Only absent, late, event, holiday, birthday show color.
-              Color? attendanceColor;
-              if (isAbsent) {
-                attendanceColor = const Color(0xFFEF4444); // Red
-              } else if (isLate) {
-                attendanceColor = const Color(0xFFF97316); // Amber/Orange
+              if (isEvent) {
+                dayColors.add(const Color(0xFF7C3AED)); // Violet
               }
-              // Present is deliberately uncolored in employee calendar per user request
-
-              // Special Day Color
-              Color? specialDayColor;
-              final hasApprovedUpcomingLeave = leaves.any((l) => l.isApproved && !dayDate.isBefore(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day)));
-              if (hasApprovedUpcomingLeave) {
-                specialDayColor = const Color(0xFF2563EB); // Golden Blue for approved upcoming leaves
-              } else if (hasBirthday) {
-                specialDayColor = const Color(0xFFF59E0B); // Gold
-              } else if (isEvent) {
-                specialDayColor = const Color(0xFF7C3AED); // Violet
-              } else if (isHoliday) {
-                specialDayColor = const Color(0xFF1E293B); // Dark Slate
+              if (isHoliday) {
+                dayColors.add(const Color(0xFF475569)); // Same as Weekly Off
               }
-
-              final bool isDualColor = attendanceColor != null && specialDayColor != null;
 
               BoxDecoration cellDecoration;
               Color textColor = CeladonColors.textPrimary;
 
-              if (isDualColor) {
-                // Dual Color: Split diagonal half-and-half gradient between attendance status (late/absent) and event/birthday/holiday
+              if (dayColors.length > 1) {
+                final stops = <double>[];
+                final gradColors = <Color>[];
+                final step = 1.0 / dayColors.length;
+                for (int idx = 0; idx < dayColors.length; idx++) {
+                  stops.add(idx * step);
+                  stops.add((idx + 1) * step);
+                  gradColors.add(dayColors[idx]);
+                  gradColors.add(dayColors[idx]);
+                }
                 cellDecoration = BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
-                    stops: const [0.5, 0.5],
-                    colors: [attendanceColor, specialDayColor],
+                    stops: stops,
+                    colors: gradColors,
                   ),
                   borderRadius: BorderRadius.circular(6),
                   border: Border.all(
@@ -763,17 +885,17 @@ class _CalendarViewState extends State<CalendarView> {
                   ),
                   boxShadow: [
                     BoxShadow(
-                      color: attendanceColor.withValues(alpha: 0.35),
+                      color: dayColors.first.withValues(alpha: 0.35),
                       blurRadius: 6,
                       offset: const Offset(0, 2),
                     ),
                   ],
                 );
                 textColor = Colors.white;
-              } else if (attendanceColor != null) {
-                // Pure Attendance Color (Absent Red, Late Orange)
+              } else if (dayColors.length == 1) {
+                final singleColor = dayColors.first;
                 cellDecoration = BoxDecoration(
-                  color: attendanceColor,
+                  color: singleColor,
                   borderRadius: BorderRadius.circular(6),
                   border: Border.all(
                     color: isSelected ? Colors.white : Colors.transparent,
@@ -781,25 +903,7 @@ class _CalendarViewState extends State<CalendarView> {
                   ),
                   boxShadow: [
                     BoxShadow(
-                      color: attendanceColor.withValues(alpha: 0.35),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                );
-                textColor = Colors.white;
-              } else if (specialDayColor != null) {
-                // Pure Special Day Color (Birthday Gold, Event Violet, Holiday Dark Grey)
-                cellDecoration = BoxDecoration(
-                  color: specialDayColor,
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: isSelected ? CeladonColors.primary : Colors.transparent,
-                    width: isSelected ? 2.5 : 1.0,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: specialDayColor.withValues(alpha: 0.35),
+                      color: singleColor.withValues(alpha: 0.35),
                       blurRadius: 6,
                       offset: const Offset(0, 2),
                     ),
@@ -807,16 +911,16 @@ class _CalendarViewState extends State<CalendarView> {
                 );
                 textColor = Colors.white;
               } else if (isNonWorking) {
-                // Weekly off / Saturday & Sunday per company work policy
+                // Weekly rest day per company work policy (Dark Grey)
                 cellDecoration = BoxDecoration(
-                  color: CeladonColors.holidayLight,
+                  color: const Color(0xFF475569),
                   borderRadius: BorderRadius.circular(6),
                   border: Border.all(
-                    color: isSelected ? CeladonColors.primary : CeladonColors.holidayBorder,
+                    color: isSelected ? CeladonColors.primary : const Color(0xFF334155),
                     width: isSelected ? 2.0 : 1.0,
                   ),
                 );
-                textColor = CeladonColors.holidayGrey;
+                textColor = Colors.white;
               } else {
                 // Regular Working Day (including Present)
                 cellDecoration = BoxDecoration(
@@ -855,7 +959,7 @@ class _CalendarViewState extends State<CalendarView> {
                             fontSize: 12,
                             fontWeight: (isSelected ||
                                     attendanceColor != null ||
-                                    specialDayColor != null)
+                                    dayColors.isNotEmpty)
                                 ? FontWeight.w800
                                 : FontWeight.w500,
                             color: textColor,
@@ -909,9 +1013,8 @@ class _CalendarViewState extends State<CalendarView> {
               _buildLegendDot(const Color(0xFFEF4444), 'Absent'),
               _buildLegendDot(const Color(0xFFF97316), 'Late'),
               _buildLegendDot(const Color(0xFF7C3AED), 'Event ★'),
-              _buildLegendDot(const Color(0xFF1E293B), 'Holiday'),
               _buildLegendDot(const Color(0xFFF59E0B), 'Birthday 🎂'),
-              _buildLegendDot(CeladonColors.holidayBorder, 'Weekly Off'),
+              _buildLegendDot(const Color(0xFF475569), 'Weekly Off'),
             ],
           ),
         ],
@@ -947,8 +1050,8 @@ class _CalendarViewState extends State<CalendarView> {
   /// Day Details Section right beneath the Calendar Card
   Widget _buildSelectedDayDetailsCard() {
     final att = _getAttendanceOnDate(_selectedDate);
-    final event = _getCompanyEventOnDate(_selectedDate);
-    final holiday = _getHolidayOnDate(_selectedDate);
+    final events = _getCompanyEventsOnDate(_selectedDate);
+    final holidays = _getHolidaysOnDate(_selectedDate);
     final birthdays = _getBirthdayEmployees(_selectedDate);
     final tasks = _getTasksOnDate(_selectedDate);
     final leaves = _getLeavesOnDate(_selectedDate);
@@ -959,36 +1062,21 @@ class _CalendarViewState extends State<CalendarView> {
     final isToday = _selectedDate.year == today.year &&
         _selectedDate.month == today.month &&
         _selectedDate.day == today.day;
-    final isPast = _selectedDate.isBefore(today);
     final isNonWorking = _isNonWorkingDay(_selectedDate);
 
-    bool isLate = false;
-    bool isPresent = false;
-    bool isAbsent = false;
-
-    if (hasLeave) {
-      // In employee calendar, both approved and unapproved leaves are considered absent
-      isAbsent = true;
-    } else if (att != null) {
-      if (att.isLate || att.status.toLowerCase() == 'late') {
-        isLate = true;
-      } else if (att.status.toLowerCase() == 'absent') {
-        isAbsent = true;
-      } else if (att.isPresent ||
-          att.isHalfDay ||
-          att.status.toLowerCase() == 'present' ||
-          att.status == '0' ||
-          att.status.toLowerCase() == 'half_day' ||
-          (att.checkIn != null && att.checkIn!.isNotEmpty)) {
-        isPresent = true;
-      }
-    } else if (!isNonWorking && holiday == null) {
-      if (!_selectedDate.isBefore(_startMonthDate)) {
-        if (isPast || isToday) {
-          isAbsent = true;
-        }
-      }
-    }
+    final dayStatus = CalendarView.resolveDayStatus(
+      dayDate: _selectedDate,
+      startMonthDate: _startMonthDate,
+      today: today,
+      isNonWorking: isNonWorking,
+      isHoliday: holidays.isNotEmpty,
+      leaves: leaves,
+      att: att,
+    );
+    final isLate = dayStatus.isLate;
+    final isPresent = dayStatus.isPresent;
+    final isAbsent = dayStatus.isAbsent;
+    final hasApprovedLeave = dayStatus.isApprovedLeave;
 
     return Container(
       decoration: BoxDecoration(
@@ -1047,6 +1135,8 @@ class _CalendarViewState extends State<CalendarView> {
                           _buildStatusChip('TODAY', CeladonColors.primary, Colors.white),
                         if (isNonWorking)
                           _buildStatusChip('WEEKLY OFF', CeladonColors.holidayGrey, Colors.white),
+                        if (!isNonWorking && hasApprovedLeave)
+                          _buildStatusChip('APPROVED LEAVE', const Color(0xFF2563EB), Colors.white),
                         if (isAbsent)
                           _buildStatusChip(hasLeave ? 'ABSENT (LEAVE)' : 'ABSENT', const Color(0xFFEF4444), Colors.white),
                         if (isLate)
@@ -1059,10 +1149,10 @@ class _CalendarViewState extends State<CalendarView> {
                           ),
                         if (isPresent)
                           _buildStatusChip('PRESENT', const Color(0xFF1B5E4B), Colors.white),
-                        if (event != null)
+                        if (events.isNotEmpty)
                           _buildStatusChip('EVENT ★', const Color(0xFF7C3AED), Colors.white),
-                        if (holiday != null)
-                          _buildStatusChip('HOLIDAY', const Color(0xFF1E293B), Colors.white),
+                        if (holidays.isNotEmpty)
+                          _buildStatusChip('HOLIDAY', const Color(0xFF475569), Colors.white),
                         if (birthdays.isNotEmpty)
                           _buildStatusChip('BIRTHDAY 🎂', const Color(0xFFF59E0B), Colors.white),
                       ],
@@ -1102,53 +1192,57 @@ class _CalendarViewState extends State<CalendarView> {
             const SizedBox(height: 12),
           ],
 
-          // 2. Company Event Detail Card
-          if (event != null) ...[
-            _buildDetailCard(
-              icon: Icons.event_available_rounded,
-              header: 'Company Event ★',
-              headerColor: const Color(0xFF7C3AED),
-              title: event.title,
-              subtitle: event.description != null && event.description!.isNotEmpty
-                  ? event.description!
-                  : 'Official company event • Working Day',
-              tag: event.time,
-              onTap: () {
-                CalendarItemDetailDialog.show(
-                  context,
-                  title: event.title,
-                  description: event.description,
-                  date: event.dateTime.toIso8601String(),
-                  isEvent: true,
-                  salaryDeduction: event.salaryDeduction,
-                );
-              },
-            ),
-            const SizedBox(height: 12),
+          // 2. Company Event Detail Cards (All events on date)
+          if (events.isNotEmpty) ...[
+            ...events.map((ev) => Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: _buildDetailCard(
+                    icon: Icons.event_available_rounded,
+                    header: 'Company Event ★',
+                    headerColor: const Color(0xFF7C3AED),
+                    title: ev.title,
+                    subtitle: ev.description != null && ev.description!.isNotEmpty
+                        ? ev.description!
+                        : 'Official company event • Working Day',
+                    tag: ev.time,
+                    onTap: () {
+                      CalendarItemDetailDialog.show(
+                        context,
+                        title: ev.title,
+                        description: ev.description,
+                        date: ev.dateTime.toIso8601String(),
+                        isEvent: true,
+                        salaryDeduction: ev.salaryDeduction,
+                      );
+                    },
+                  ),
+                )),
           ],
 
-          // 3. Official Holiday Detail Card
-          if (holiday != null) ...[
-            _buildDetailCard(
-              icon: Icons.beach_access_rounded,
-              header: 'Official Holiday',
-              headerColor: const Color(0xFF1E293B),
-              title: holiday.title,
-              subtitle: holiday.description != null && holiday.description!.isNotEmpty
-                  ? holiday.description!
-                  : 'Official non-working company holiday',
-              tag: 'Public Holiday',
-              onTap: () {
-                CalendarItemDetailDialog.show(
-                  context,
-                  title: holiday.title,
-                  description: holiday.description,
-                  date: holiday.dateTime.toIso8601String(),
-                  isEvent: false,
-                );
-              },
-            ),
-            const SizedBox(height: 12),
+          // 3. Official Holiday Detail Cards (All holidays on date)
+          if (holidays.isNotEmpty) ...[
+            ...holidays.map((hol) => Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: _buildDetailCard(
+                    icon: Icons.beach_access_rounded,
+                    header: 'Official Holiday',
+                    headerColor: const Color(0xFF475569),
+                    title: hol.title,
+                    subtitle: hol.description != null && hol.description!.isNotEmpty
+                        ? hol.description!
+                        : 'Official non-working company holiday',
+                    tag: 'Public Holiday',
+                    onTap: () {
+                      CalendarItemDetailDialog.show(
+                        context,
+                        title: hol.title,
+                        description: hol.description,
+                        date: hol.dateTime.toIso8601String(),
+                        isEvent: false,
+                      );
+                    },
+                  ),
+                )),
           ],
 
           // 4. Team Birthday Celebration Card
@@ -1199,12 +1293,12 @@ class _CalendarViewState extends State<CalendarView> {
           ],
 
           // 7. Empty State when nothing is recorded
-          if (att == null && event == null && holiday == null && birthdays.isEmpty && tasks.isEmpty && leaves.isEmpty)
+          if (att == null && events.isEmpty && holidays.isEmpty && birthdays.isEmpty && tasks.isEmpty && leaves.isEmpty)
             _buildInfoCard(
               icon: Icons.calendar_today_rounded,
               color: CeladonColors.textMuted,
               title: 'Standard Working Day',
-              subtitle: 'Regular office hours apply (09:00 AM - 06:00 PM). No events or special logs scheduled.',
+              subtitle: 'Regular office hours apply (${_formatPolicyTime(_workSchedule.checkInTime)} - ${_formatPolicyTime(_workSchedule.checkOutTime)}). No events or special logs scheduled.',
             ),
         ],
       ),

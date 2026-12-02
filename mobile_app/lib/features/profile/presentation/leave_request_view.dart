@@ -1,5 +1,7 @@
 import 'dart:math';
+
 import 'package:flutter/material.dart';
+
 import '../../../core/storage/session_storage.dart';
 import '../../../core/theme/celadon_colors.dart';
 import '../../../core/widgets/regen_page_header.dart';
@@ -43,6 +45,8 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
 
   // History Filter & Pagination
   int _selectedFilterIndex = 0; // 0=All, 1=Pending, 2=Approved, 3=Rejected
+  int _casualAlloc = 0;
+  int _sickAlloc = 0;
   int _currentPage = 1;
   static const int _pageSize = 5;
 
@@ -55,9 +59,15 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
   @override
   void didUpdateWidget(covariant LeaveRequestView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final oldUid = oldWidget.user?.userId.isNotEmpty == true ? oldWidget.user!.userId : oldWidget.user?.id;
-    final newUid = widget.user?.userId.isNotEmpty == true ? widget.user!.userId : widget.user?.id;
-    if (oldUid != newUid || oldWidget.user?.role != widget.user?.role || oldWidget.user?.token != widget.user?.token) {
+    final oldUid = oldWidget.user?.userId.isNotEmpty == true
+        ? oldWidget.user!.userId
+        : oldWidget.user?.id;
+    final newUid = widget.user?.userId.isNotEmpty == true
+        ? widget.user!.userId
+        : widget.user?.id;
+    if (oldUid != newUid ||
+        oldWidget.user?.role != widget.user?.role ||
+        oldWidget.user?.token != widget.user?.token) {
       _loadAllData();
     }
   }
@@ -73,7 +83,9 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
     final user = widget.user ?? await SessionStorage.getUserSession();
     _currentUser = user;
 
-    final myId = user?.userId.isNotEmpty == true ? user!.userId : (user?.id ?? '');
+    final myId = user?.userId.isNotEmpty == true
+        ? user!.userId
+        : (user?.id ?? '');
 
     try {
       final results = await Future.wait([
@@ -93,13 +105,20 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
           _holidays = results[4] as List<HolidayModel>;
 
           // Adjust selected type if currently selected is disabled
-          final isCasual = _policy.casualLeave.enabled && _balance.casual.enabled;
+          final isCasual =
+              _policy.casualLeave.enabled && _balance.casual.enabled;
           final isSick = _policy.sickLeave.enabled && _balance.sick.enabled;
           if (_selectedLeaveType == 'casual' && !isCasual) {
             _selectedLeaveType = isSick ? 'sick' : 'unpaid';
           } else if (_selectedLeaveType == 'sick' && !isSick) {
             _selectedLeaveType = isCasual ? 'casual' : 'unpaid';
+          } else if (_selectedLeaveType == 'combined' &&
+              (!isCasual || !isSick)) {
+            _selectedLeaveType = isCasual
+                ? 'casual'
+                : (isSick ? 'sick' : 'unpaid');
           }
+          _syncCombinedAllocations(_calculateWorkingDays(_startDate, _endDate));
           _isLoading = false;
         });
       }
@@ -116,7 +135,8 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
     final holidayDates = _holidays.map((h) => h.date.split('T').first).toSet();
     while (!cur.isAfter(endDay)) {
       final isOff = _workSchedule.isWeeklyOff(cur);
-      final isoStr = "${cur.year}-${cur.month.toString().padLeft(2, '0')}-${cur.day.toString().padLeft(2, '0')}";
+      final isoStr =
+          "${cur.year}-${cur.month.toString().padLeft(2, '0')}-${cur.day.toString().padLeft(2, '0')}";
       final isHoliday = holidayDates.contains(isoStr);
       if (!isOff && !isHoliday) {
         count++;
@@ -145,6 +165,21 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
     return '($days-day schedule; excludes $offNames & holidays)';
   }
 
+  void _syncCombinedAllocations(int workingDays) {
+    final maxCasual = _balance.casual.remaining.floor();
+    final maxSick = _balance.sick.remaining.floor();
+    if (workingDays <= 0) {
+      _casualAlloc = 0;
+      _sickAlloc = 0;
+      return;
+    }
+    final c = workingDays <= maxCasual ? workingDays : maxCasual;
+    final rem = workingDays - c;
+    final s = rem <= maxSick ? rem : maxSick;
+    _casualAlloc = c;
+    _sickAlloc = s;
+  }
+
   Future<void> _handleSubmit() async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -152,7 +187,9 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
     if (workingDays <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Selected range has 0 working days according to company work policy (${_workSchedule.workingDaysPerWeek} days/week).'),
+          content: Text(
+            'Selected range has 0 working days according to company work policy (${_workSchedule.workingDaysPerWeek} days/week).',
+          ),
           backgroundColor: CeladonColors.error,
         ),
       );
@@ -160,10 +197,13 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
     }
 
     // Check balance for paid leave categories
-    if (_selectedLeaveType == 'casual' && workingDays > _balance.casual.remaining) {
+    if (_selectedLeaveType == 'casual' &&
+        workingDays > _balance.casual.remaining) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Insufficient Casual Leave balance. You need $workingDays days, but have ${_balance.casual.remaining} remaining.'),
+          content: Text(
+            'Insufficient Casual Leave balance. You need $workingDays days, but have ${_balance.casual.remaining} remaining.',
+          ),
           backgroundColor: CeladonColors.error,
         ),
       );
@@ -172,17 +212,46 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
     if (_selectedLeaveType == 'sick' && workingDays > _balance.sick.remaining) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Insufficient Sick Leave balance. You need $workingDays days, but have ${_balance.sick.remaining} remaining.'),
+          content: Text(
+            'Insufficient Sick Leave balance. You need $workingDays days, but have ${_balance.sick.remaining} remaining.',
+          ),
           backgroundColor: CeladonColors.error,
         ),
       );
       return;
     }
+    if (_selectedLeaveType == 'combined') {
+      if (_casualAlloc > _balance.casual.remaining ||
+          _sickAlloc > _balance.sick.remaining) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Allocated Casual or Sick days exceed your available balance.',
+            ),
+            backgroundColor: CeladonColors.error,
+          ),
+        );
+        return;
+      }
+      if (_casualAlloc + _sickAlloc != workingDays) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Please allocate all $workingDays working day(s) between Casual and Sick Leave (currently ${_casualAlloc + _sickAlloc}).',
+            ),
+            backgroundColor: CeladonColors.error,
+          ),
+        );
+        return;
+      }
+    }
 
     setState(() => _isSubmitting = true);
 
-    final sStr = "${_startDate.year}-${_startDate.month.toString().padLeft(2, '0')}-${_startDate.day.toString().padLeft(2, '0')}";
-    final eStr = "${_endDate.year}-${_endDate.month.toString().padLeft(2, '0')}-${_endDate.day.toString().padLeft(2, '0')}";
+    final sStr =
+        "${_startDate.year}-${_startDate.month.toString().padLeft(2, '0')}-${_startDate.day.toString().padLeft(2, '0')}";
+    final eStr =
+        "${_endDate.year}-${_endDate.month.toString().padLeft(2, '0')}-${_endDate.day.toString().padLeft(2, '0')}";
 
     try {
       final created = await _leaveService.applyLeave(
@@ -190,8 +259,13 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
         startDate: sStr,
         endDate: eStr,
         workingDays: workingDays,
+        allocations: _selectedLeaveType == 'combined'
+            ? {'casual': _casualAlloc, 'sick': _sickAlloc}
+            : null,
         reason: _reasonController.text.trim(),
-        userId: _currentUser?.userId.isNotEmpty == true ? _currentUser!.userId : _currentUser?.id,
+        userId: _currentUser?.userId.isNotEmpty == true
+            ? _currentUser!.userId
+            : _currentUser?.id,
       );
 
       if (mounted) {
@@ -203,7 +277,9 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
 
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Leave request submitted successfully for company owner review.'),
+            content: Text(
+              'Leave request submitted successfully for company owner review.',
+            ),
             backgroundColor: CeladonColors.primary,
           ),
         );
@@ -213,7 +289,10 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
       if (mounted) {
         setState(() => _isSubmitting = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to submit leave: $e'), backgroundColor: Colors.red),
+          SnackBar(
+            content: Text('Failed to submit leave: $e'),
+            backgroundColor: Colors.red,
+          ),
         );
       }
     }
@@ -223,11 +302,14 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
   Widget build(BuildContext context) {
     const primaryGreen = CeladonColors.primary;
     final workingDays = _calculateWorkingDays(_startDate, _endDate);
-    final todayStr = DateTime.now().toIso8601String().split('T').first;
+    final nowLocal = DateTime.now();
+    final todayStr =
+        "${nowLocal.year}-${nowLocal.month.toString().padLeft(2, '0')}-${nowLocal.day.toString().padLeft(2, '0')}";
 
     // Filter upcoming approved leaves
     final upcomingLeaves = _leaves.where((l) {
-      return l.isApproved && l.endDate.compareTo(todayStr) >= 0;
+      return l.isApproved &&
+          l.endDate.split('T').first.compareTo(todayStr) >= 0;
     }).toList();
 
     // Filter history leaves
@@ -241,7 +323,10 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
     final totalPages = max(1, (filteredHistory.length / _pageSize).ceil());
     final effectivePage = min(_currentPage, totalPages);
     final startIndex = (effectivePage - 1) * _pageSize;
-    final pageLeaves = filteredHistory.skip(startIndex).take(_pageSize).toList();
+    final pageLeaves = filteredHistory
+        .skip(startIndex)
+        .take(_pageSize)
+        .toList();
 
     return Scaffold(
       backgroundColor: CeladonColors.background,
@@ -293,17 +378,29 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
 
                 // 6. History Leave List with Pagination
                 if (_isLoading)
-                  const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator(color: primaryGreen)))
+                  const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: CircularProgressIndicator(color: primaryGreen),
+                    ),
+                  )
                 else if (filteredHistory.isEmpty)
                   Container(
                     padding: const EdgeInsets.symmetric(vertical: 36),
                     alignment: Alignment.center,
-                    child: const Text('No leave applications in this filter.', style: TextStyle(color: CeladonColors.textMuted)),
+                    child: const Text(
+                      'No leave applications in this filter.',
+                      style: TextStyle(color: CeladonColors.textMuted),
+                    ),
                   )
                 else ...[
                   ...pageLeaves.map((l) => _buildLeaveHistoryCard(l)),
                   const SizedBox(height: 12),
-                  _buildPaginationControls(filteredHistory.length, effectivePage, totalPages),
+                  _buildPaginationControls(
+                    filteredHistory.length,
+                    effectivePage,
+                    totalPages,
+                  ),
                 ],
 
                 const SizedBox(height: 30),
@@ -321,32 +418,38 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
   Widget _buildLeaveBalanceSection() {
     final cards = <Widget>[];
 
-    final bool showCasual = _policy.casualLeave.enabled && _balance.casual.enabled;
+    final bool showCasual =
+        _policy.casualLeave.enabled && _balance.casual.enabled;
     final bool showSick = _policy.sickLeave.enabled && _balance.sick.enabled;
-    final bool showUnpaid = _policy.unpaidLeave.enabled && _balance.unpaid.enabled;
+    final bool showUnpaid =
+        _policy.unpaidLeave.enabled && _balance.unpaid.enabled;
 
     if (showCasual) {
-      cards.add(_buildSingleBalanceCard(
-        title: 'Casual Leave',
-        tag: 'Paid Leave',
-        tagColor: CeladonColors.primary,
-        entitlement: _balance.casual.entitlement,
-        carriedForward: _balance.casual.carriedForward,
-        used: _balance.casual.used,
-        remaining: _balance.casual.remaining,
-      ));
+      cards.add(
+        _buildSingleBalanceCard(
+          title: 'Casual Leave',
+          tag: 'Paid Leave',
+          tagColor: CeladonColors.primary,
+          entitlement: _balance.casual.entitlement,
+          carriedForward: _balance.casual.carriedForward,
+          used: _balance.casual.used,
+          remaining: _balance.casual.remaining,
+        ),
+      );
     }
 
     if (showSick) {
-      cards.add(_buildSingleBalanceCard(
-        title: 'Sick Leave',
-        tag: 'Paid Leave',
-        tagColor: const Color(0xFF0D9488),
-        entitlement: _balance.sick.entitlement,
-        carriedForward: _balance.sick.carriedForward,
-        used: _balance.sick.used,
-        remaining: _balance.sick.remaining,
-      ));
+      cards.add(
+        _buildSingleBalanceCard(
+          title: 'Sick Leave',
+          tag: 'Paid Leave',
+          tagColor: const Color(0xFF0D9488),
+          entitlement: _balance.sick.entitlement,
+          carriedForward: _balance.sick.carriedForward,
+          used: _balance.sick.used,
+          remaining: _balance.sick.remaining,
+        ),
+      );
     }
 
     if (showUnpaid) {
@@ -370,10 +473,14 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
-            children: cards.map((c) => Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: c,
-            )).toList(),
+            children: cards
+                .map(
+                  (c) => Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: c,
+                  ),
+                )
+                .toList(),
           ),
         ),
       ],
@@ -397,7 +504,11 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: CeladonColors.border),
         boxShadow: const [
-          BoxShadow(color: Color(0x06000000), blurRadius: 8, offset: Offset(0, 2)),
+          BoxShadow(
+            color: Color(0x06000000),
+            blurRadius: 8,
+            offset: Offset(0, 2),
+          ),
         ],
       ),
       child: Column(
@@ -450,7 +561,11 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
               const SizedBox(width: 6),
               const Text(
                 'days remaining',
-                style: TextStyle(fontSize: 11.5, color: CeladonColors.textMuted, fontWeight: FontWeight.w600),
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: CeladonColors.textMuted,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ],
           ),
@@ -463,11 +578,23 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
             ),
             child: Row(
               children: [
-                Expanded(child: _buildMiniStat('Entitled', '${entitlement.toStringAsFixed(1)}/mo')),
+                Expanded(
+                  child: _buildMiniStat(
+                    'Entitled',
+                    '${entitlement.toStringAsFixed(1)}/mo',
+                  ),
+                ),
                 const SizedBox(width: 4),
-                Expanded(child: _buildMiniStat('Carried', carriedForward.toStringAsFixed(1))),
+                Expanded(
+                  child: _buildMiniStat(
+                    'Carried',
+                    carriedForward.toStringAsFixed(1),
+                  ),
+                ),
                 const SizedBox(width: 4),
-                Expanded(child: _buildMiniStat('Used', used.toStringAsFixed(1))),
+                Expanded(
+                  child: _buildMiniStat('Used', used.toStringAsFixed(1)),
+                ),
               ],
             ),
           ),
@@ -485,7 +612,11 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: CeladonColors.border),
         boxShadow: const [
-          BoxShadow(color: Color(0x06000000), blurRadius: 8, offset: Offset(0, 2)),
+          BoxShadow(
+            color: Color(0x06000000),
+            blurRadius: 8,
+            offset: Offset(0, 2),
+          ),
         ],
       ),
       child: Column(
@@ -512,7 +643,7 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: const Text(
-                  'Working-Day Based',
+                  'Always Available',
                   style: TextStyle(
                     fontSize: 9.5,
                     fontWeight: FontWeight.w800,
@@ -538,7 +669,11 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
               const SizedBox(width: 6),
               const Text(
                 'days taken',
-                style: TextStyle(fontSize: 11.5, color: CeladonColors.textMuted, fontWeight: FontWeight.w600),
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: CeladonColors.textMuted,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ],
           ),
@@ -552,8 +687,6 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
             child: Row(
               children: [
                 Expanded(child: _buildMiniStat('Entitlement', 'Unlimited')),
-                const SizedBox(width: 4),
-                Expanded(child: _buildMiniStat('Deduction', '${_balance.unpaid.approvedDeductionRate.toInt()}%')),
                 const SizedBox(width: 4),
                 Expanded(child: _buildMiniStat('Approval', 'Required')),
               ],
@@ -571,14 +704,22 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
       children: [
         Text(
           label,
-          style: const TextStyle(fontSize: 10, color: CeladonColors.textMuted, fontWeight: FontWeight.w600),
+          style: const TextStyle(
+            fontSize: 10,
+            color: CeladonColors.textMuted,
+            fontWeight: FontWeight.w600,
+          ),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
         const SizedBox(height: 2),
         Text(
           val,
-          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: CeladonColors.textPrimary),
+          style: const TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w800,
+            color: CeladonColors.textPrimary,
+          ),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
@@ -606,7 +747,11 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
         children: [
           Row(
             children: [
-              const Icon(Icons.calendar_month_rounded, color: goldenBlue, size: 20),
+              const Icon(
+                Icons.calendar_month_rounded,
+                color: goldenBlue,
+                size: 20,
+              ),
               const SizedBox(width: 8),
               const Expanded(
                 child: Text(
@@ -638,68 +783,77 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
             ],
           ),
           const SizedBox(height: 12),
-          ...upcoming.map((l) => Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: goldenBlueBorder),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: goldenBlue.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(Icons.flight_takeoff_rounded, color: goldenBlue, size: 18),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        l.displayType,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFF1E3A8A),
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${l.startDate}  →  ${l.endDate}  (${l.workingDays} working days)',
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          color: CeladonColors.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFDEF7EC),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: const Text(
-                    'APPROVED',
-                    style: TextStyle(
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF087A4B),
+          ...upcoming.map(
+            (l) => Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: goldenBlueBorder),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: goldenBlue.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(
+                      Icons.flight_takeoff_rounded,
+                      color: goldenBlue,
+                      size: 18,
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          l.displayType,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF1E3A8A),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${l.startDate}  →  ${l.endDate}  (${l.workingDays} working days)',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: CeladonColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFDEF7EC),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Text(
+                      'APPROVED',
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF087A4B),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          )),
+          ),
         ],
       ),
     );
@@ -711,26 +865,57 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
   Widget _buildApplicationFormCard(int workingDays) {
     const primaryGreen = CeladonColors.primary;
 
-    // Filter available leave types
+    // Filter available leave types dynamically per company policy
+    final isCasual = _policy.casualLeave.enabled && _balance.casual.enabled;
+    final isSick = _policy.sickLeave.enabled && _balance.sick.enabled;
     final availableTypes = <DropdownMenuItem<String>>[];
-    if (_policy.casualLeave.enabled && _balance.casual.enabled) {
-      availableTypes.add(const DropdownMenuItem(
-        value: 'casual',
-        child: Text('Casual Leave (Paid)', overflow: TextOverflow.ellipsis, maxLines: 1),
-      ));
+    if (isCasual) {
+      availableTypes.add(
+        const DropdownMenuItem(
+          value: 'casual',
+          child: Text(
+            'Casual Leave (Paid)',
+            overflow: TextOverflow.ellipsis,
+            maxLines: 1,
+          ),
+        ),
+      );
     }
-    if (_policy.sickLeave.enabled && _balance.sick.enabled) {
-      availableTypes.add(const DropdownMenuItem(
-        value: 'sick',
-        child: Text('Sick Leave (Paid)', overflow: TextOverflow.ellipsis, maxLines: 1),
-      ));
+    if (isSick) {
+      availableTypes.add(
+        const DropdownMenuItem(
+          value: 'sick',
+          child: Text(
+            'Sick Leave (Paid)',
+            overflow: TextOverflow.ellipsis,
+            maxLines: 1,
+          ),
+        ),
+      );
     }
-    if (_policy.unpaidLeave.enabled && _balance.unpaid.enabled) {
-      availableTypes.add(const DropdownMenuItem(
+    if (isCasual && isSick) {
+      availableTypes.add(
+        const DropdownMenuItem(
+          value: 'combined',
+          child: Text(
+            'Casual + Sick Leave (Paid)',
+            overflow: TextOverflow.ellipsis,
+            maxLines: 1,
+          ),
+        ),
+      );
+    }
+    // Unpaid leave is always available
+    availableTypes.add(
+      const DropdownMenuItem(
         value: 'unpaid',
-        child: Text('Unpaid Leave (Loss of Pay)', overflow: TextOverflow.ellipsis, maxLines: 1),
-      ));
-    }
+        child: Text(
+          'Unpaid Leave',
+          overflow: TextOverflow.ellipsis,
+          maxLines: 1,
+        ),
+      ),
+    );
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -739,7 +924,11 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: CeladonColors.borderLight),
         boxShadow: const [
-          BoxShadow(color: Color(0x06000000), blurRadius: 8, offset: Offset(0, 2)),
+          BoxShadow(
+            color: Color(0x06000000),
+            blurRadius: 8,
+            offset: Offset(0, 2),
+          ),
         ],
       ),
       child: Form(
@@ -749,27 +938,40 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
           children: [
             const Text(
               'Apply for Leave',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: CeladonColors.primary),
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: CeladonColors.primary,
+              ),
             ),
             const SizedBox(height: 4),
             const Text(
-              'Select leave category and dates. Salary deductions apply on working-day basis for unpaid leave.',
+              'Select available leave type and date range for company owner approval.',
               style: TextStyle(fontSize: 11.5, color: CeladonColors.textMuted),
             ),
             const SizedBox(height: 14),
 
             // Leave Type
             DropdownButtonFormField<String>(
+              key: ValueKey('leave_type_$_selectedLeaveType'),
               isExpanded: true,
-              initialValue: availableTypes.any((t) => t.value == _selectedLeaveType)
+              initialValue:
+                  availableTypes.any((t) => t.value == _selectedLeaveType)
                   ? _selectedLeaveType
-                  : (availableTypes.isNotEmpty ? availableTypes.first.value : 'unpaid'),
+                  : (availableTypes.isNotEmpty
+                        ? availableTypes.first.value
+                        : 'unpaid'),
               decoration: InputDecoration(
                 labelText: 'Leave Type *',
                 filled: true,
                 fillColor: const Color(0xFFF8FAF9),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
               selectedItemBuilder: (BuildContext context) {
                 return availableTypes.map((item) {
@@ -788,9 +990,131 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
               },
               items: availableTypes,
               onChanged: (v) {
-                if (v != null) setState(() => _selectedLeaveType = v);
+                if (v != null) {
+                  setState(() {
+                    _selectedLeaveType = v;
+                    if (v == 'combined') {
+                      _syncCombinedAllocations(workingDays);
+                    }
+                  });
+                }
               },
             ),
+            if (_selectedLeaveType == 'combined') ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAF9),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: CeladonColors.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Allocate $workingDays working day(s) across Casual & Sick Leave',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: CeladonColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Casual (max ${_balance.casual.remaining.toStringAsFixed(1)})',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Row(
+                          children: [
+                            IconButton(
+                              icon: const Icon(
+                                Icons.remove_circle_outline_rounded,
+                                size: 20,
+                                color: CeladonColors.primary,
+                              ),
+                              onPressed: _casualAlloc > 0
+                                  ? () => setState(() => _casualAlloc--)
+                                  : null,
+                            ),
+                            Text(
+                              '$_casualAlloc',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(
+                                Icons.add_circle_outline_rounded,
+                                size: 20,
+                                color: CeladonColors.primary,
+                              ),
+                              onPressed:
+                                  (_casualAlloc <
+                                          _balance.casual.remaining.floor() &&
+                                      _casualAlloc + _sickAlloc < workingDays)
+                                  ? () => setState(() => _casualAlloc++)
+                                  : null,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Sick (max ${_balance.sick.remaining.toStringAsFixed(1)})',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Row(
+                          children: [
+                            IconButton(
+                              icon: const Icon(
+                                Icons.remove_circle_outline_rounded,
+                                size: 20,
+                                color: CeladonColors.primary,
+                              ),
+                              onPressed: _sickAlloc > 0
+                                  ? () => setState(() => _sickAlloc--)
+                                  : null,
+                            ),
+                            Text(
+                              '$_sickAlloc',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(
+                                Icons.add_circle_outline_rounded,
+                                size: 20,
+                                color: CeladonColors.primary,
+                              ),
+                              onPressed:
+                                  (_sickAlloc <
+                                          _balance.sick.remaining.floor() &&
+                                      _casualAlloc + _sickAlloc < workingDays)
+                                  ? () => setState(() => _sickAlloc++)
+                                  : null,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
 
             // Date Pickers Row
@@ -800,30 +1124,59 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Start Date', style: TextStyle(fontSize: 11, color: CeladonColors.textMuted, fontWeight: FontWeight.w600)),
+                      const Text(
+                        'Start Date',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: CeladonColors.textMuted,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                       const SizedBox(height: 4),
                       OutlinedButton.icon(
-                        icon: const Icon(Icons.calendar_today_rounded, size: 14, color: CeladonColors.primary),
+                        icon: const Icon(
+                          Icons.calendar_today_rounded,
+                          size: 14,
+                          color: CeladonColors.primary,
+                        ),
                         label: Text(
                           "${_startDate.year}-${_startDate.month.toString().padLeft(2, '0')}-${_startDate.day.toString().padLeft(2, '0')}",
-                          style: const TextStyle(fontSize: 11.5, color: CeladonColors.textPrimary, fontWeight: FontWeight.w600),
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: CeladonColors.textPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                         style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 12,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
                         ),
                         onPressed: () async {
                           final picked = await showDatePicker(
                             context: context,
                             initialDate: _startDate,
-                            firstDate: DateTime.now().subtract(const Duration(days: 7)),
-                            lastDate: DateTime.now().add(const Duration(days: 365)),
+                            firstDate: DateTime.now().subtract(
+                              const Duration(days: 7),
+                            ),
+                            lastDate: DateTime.now().add(
+                              const Duration(days: 365),
+                            ),
                           );
                           if (picked != null) {
                             setState(() {
                               _startDate = picked;
                               if (_endDate.isBefore(_startDate)) {
                                 _endDate = _startDate;
+                              }
+                              if (_selectedLeaveType == 'combined') {
+                                _syncCombinedAllocations(
+                                  _calculateWorkingDays(_startDate, _endDate),
+                                );
                               }
                             });
                           }
@@ -837,26 +1190,59 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('End Date', style: TextStyle(fontSize: 11, color: CeladonColors.textMuted, fontWeight: FontWeight.w600)),
+                      const Text(
+                        'End Date',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: CeladonColors.textMuted,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                       const SizedBox(height: 4),
                       OutlinedButton.icon(
-                        icon: const Icon(Icons.calendar_today_rounded, size: 14, color: CeladonColors.primary),
+                        icon: const Icon(
+                          Icons.calendar_today_rounded,
+                          size: 14,
+                          color: CeladonColors.primary,
+                        ),
                         label: Text(
                           "${_endDate.year}-${_endDate.month.toString().padLeft(2, '0')}-${_endDate.day.toString().padLeft(2, '0')}",
-                          style: const TextStyle(fontSize: 11.5, color: CeladonColors.textPrimary, fontWeight: FontWeight.w600),
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: CeladonColors.textPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                         style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 12,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
                         ),
                         onPressed: () async {
                           final picked = await showDatePicker(
                             context: context,
-                            initialDate: _endDate.isBefore(_startDate) ? _startDate : _endDate,
+                            initialDate: _endDate.isBefore(_startDate)
+                                ? _startDate
+                                : _endDate,
                             firstDate: _startDate,
-                            lastDate: DateTime.now().add(const Duration(days: 365)),
+                            lastDate: DateTime.now().add(
+                              const Duration(days: 365),
+                            ),
                           );
-                          if (picked != null) setState(() => _endDate = picked);
+                          if (picked != null) {
+                            setState(() {
+                              _endDate = picked;
+                              if (_selectedLeaveType == 'combined') {
+                                _syncCombinedAllocations(
+                                  _calculateWorkingDays(_startDate, _endDate),
+                                );
+                              }
+                            });
+                          }
                         },
                       ),
                     ],
@@ -876,12 +1262,20 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.info_outline_rounded, size: 14, color: CeladonColors.primary),
+                  const Icon(
+                    Icons.info_outline_rounded,
+                    size: 14,
+                    color: CeladonColors.primary,
+                  ),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
                       'Working Days: $workingDays day(s) ${_getWorkingDaysPolicyDescription()}',
-                      style: const TextStyle(fontSize: 11, color: CeladonColors.textSecondary, fontWeight: FontWeight.w600),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: CeladonColors.textSecondary,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ],
@@ -895,13 +1289,17 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
               maxLines: 2,
               decoration: InputDecoration(
                 labelText: 'Reason for Leave *',
-                hintText: 'Provide brief explanation for company owner approval...',
+                hintText:
+                    'Provide brief explanation for company owner approval...',
                 filled: true,
                 fillColor: const Color(0xFFF8FAF9),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
               validator: (val) {
-                if (val == null || val.trim().isEmpty) return 'Please specify a reason';
+                if (val == null || val.trim().isEmpty)
+                  return 'Please specify a reason';
                 return null;
               },
             ),
@@ -913,11 +1311,26 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
                 backgroundColor: primaryGreen,
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
               child: _isSubmitting
-                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                  : const Text('Submit Leave Application', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2,
+                      ),
+                    )
+                  : const Text(
+                      'Submit Leave Application',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5,
+                      ),
+                    ),
             ),
           ],
         ),
@@ -934,11 +1347,19 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
       children: [
         const Text(
           'Leave Request History',
-          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: CeladonColors.textPrimary),
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w800,
+            color: CeladonColors.textPrimary,
+          ),
         ),
         Text(
           '$count records',
-          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: CeladonColors.textMuted),
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: CeladonColors.textMuted,
+          ),
         ),
       ],
     );
@@ -997,7 +1418,13 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: CeladonColors.borderLight),
-        boxShadow: const [BoxShadow(color: Color(0x04000000), blurRadius: 6, offset: Offset(0, 2))],
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x04000000),
+            blurRadius: 6,
+            offset: Offset(0, 2),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1007,17 +1434,28 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
               Expanded(
                 child: Text(
                   leave.displayType.toUpperCase(),
-                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: CeladonColors.textPrimary),
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: CeladonColors.textPrimary,
+                  ),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
               const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(color: statusBg, borderRadius: BorderRadius.circular(8)),
+                decoration: BoxDecoration(
+                  color: statusBg,
+                  borderRadius: BorderRadius.circular(8),
+                ),
                 child: Text(
                   leave.displayStatus.toUpperCase(),
-                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: statusColor),
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: statusColor,
+                  ),
                 ),
               ),
             ],
@@ -1025,12 +1463,20 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
           const SizedBox(height: 8),
           Row(
             children: [
-              const Icon(Icons.date_range_rounded, size: 14, color: CeladonColors.primary),
+              const Icon(
+                Icons.date_range_rounded,
+                size: 14,
+                color: CeladonColors.primary,
+              ),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
                   '${leave.startDate}  →  ${leave.endDate} (${leave.workingDays} working days)',
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: CeladonColors.textSecondary),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: CeladonColors.textSecondary,
+                  ),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -1040,14 +1486,21 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
             const SizedBox(height: 6),
             Text(
               'Reason: ${leave.reason}',
-              style: const TextStyle(fontSize: 11.5, color: CeladonColors.textMuted),
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: CeladonColors.textMuted,
+              ),
             ),
           ],
           if (leave.remarks != null && leave.remarks!.isNotEmpty) ...[
             const SizedBox(height: 4),
             Text(
               'Remarks: ${leave.remarks}',
-              style: const TextStyle(fontSize: 11, color: CeladonColors.error, fontWeight: FontWeight.w600),
+              style: const TextStyle(
+                fontSize: 11,
+                color: CeladonColors.error,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ],
         ],
@@ -1061,18 +1514,26 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
       children: [
         Text(
           'Page $page of $totalPages ($totalItems total)',
-          style: const TextStyle(fontSize: 11.5, color: CeladonColors.textMuted, fontWeight: FontWeight.w600),
+          style: const TextStyle(
+            fontSize: 11.5,
+            color: CeladonColors.textMuted,
+            fontWeight: FontWeight.w600,
+          ),
         ),
         Row(
           children: [
             IconButton(
               icon: const Icon(Icons.chevron_left_rounded),
-              onPressed: page > 1 ? () => setState(() => _currentPage = page - 1) : null,
+              onPressed: page > 1
+                  ? () => setState(() => _currentPage = page - 1)
+                  : null,
               tooltip: 'Previous Page',
             ),
             IconButton(
               icon: const Icon(Icons.chevron_right_rounded),
-              onPressed: page < totalPages ? () => setState(() => _currentPage = page + 1) : null,
+              onPressed: page < totalPages
+                  ? () => setState(() => _currentPage = page + 1)
+                  : null,
               tooltip: 'Next Page',
             ),
           ],

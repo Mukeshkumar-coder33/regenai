@@ -21,6 +21,8 @@ class LeaveModel {
   final String? employeeName;
   final String? department;
   final num? balanceAtRequest;
+  final int casualAllocated;
+  final int sickAllocated;
 
   const LeaveModel({
     required this.id,
@@ -42,9 +44,12 @@ class LeaveModel {
     this.employeeName,
     this.department,
     this.balanceAtRequest,
+    this.casualAllocated = 0,
+    this.sickAllocated = 0,
   });
 
   factory LeaveModel.fromJson(Map<String, dynamic> json) {
+    final alloc = json['allocations'] as Map<String, dynamic>?;
     return LeaveModel(
       id: (json['id'] ?? json['_id'] ?? '').toString(),
       companyId: json['companyId']?.toString(),
@@ -55,7 +60,13 @@ class LeaveModel {
       workingDays: (json['workingDays'] as num?)?.toInt() ?? 1,
       reason: json['reason']?.toString(),
       status: (json['status'] ?? 'pending').toString(),
-      createdAt: (json['createdAt'] ?? json['appliedDate'] ?? json['appliedAt'] ?? json['date'] ?? '').toString(),
+      createdAt:
+          (json['createdAt'] ??
+                  json['appliedDate'] ??
+                  json['appliedAt'] ??
+                  json['date'] ??
+                  '')
+              .toString(),
       appliedAt: (json['appliedAt'] ?? json['createdAt'] ?? '').toString(),
       approvedBy: json['approvedBy']?.toString(),
       approvedByName: json['approvedByName']?.toString(),
@@ -65,12 +76,17 @@ class LeaveModel {
       employeeName: json['employeeName']?.toString(),
       department: json['department']?.toString(),
       balanceAtRequest: json['balanceAtRequest'] as num?,
+      casualAllocated: (alloc?['casual'] as num?)?.toInt() ?? 0,
+      sickAllocated: (alloc?['sick'] as num?)?.toInt() ?? 0,
     );
   }
 
   bool get isApproved => status.toLowerCase() == 'approved';
   bool get isPending => status.toLowerCase() == 'pending';
-  bool get isRejected => status.toLowerCase() == 'rejected' || status.toLowerCase() == 'not_approved' || status.toLowerCase() == 'not approved';
+  bool get isRejected =>
+      status.toLowerCase() == 'rejected' ||
+      status.toLowerCase() == 'not_approved' ||
+      status.toLowerCase() == 'not approved';
   bool get isNotApproved => isRejected;
 
   String get displayStatus {
@@ -80,11 +96,18 @@ class LeaveModel {
   }
 
   bool coversDate(String targetDate) {
-    if (startDate.isEmpty || endDate.isEmpty || targetDate.isEmpty) return false;
-    return startDate.compareTo(targetDate) <= 0 && endDate.compareTo(targetDate) >= 0;
+    if (startDate.isEmpty || endDate.isEmpty || targetDate.isEmpty)
+      return false;
+    final s = startDate.split('T').first;
+    final e = endDate.split('T').first;
+    final t = targetDate.split('T').first;
+    return s.compareTo(t) <= 0 && e.compareTo(t) >= 0;
   }
 
   String get displayType {
+    if (type == 'combined') {
+      return 'Casual ($casualAllocated) + Sick ($sickAllocated)';
+    }
     if (type.isEmpty) return 'Leave';
     return '${type[0].toUpperCase()}${type.substring(1)} Leave';
   }
@@ -92,12 +115,16 @@ class LeaveModel {
 
 /// Leave Policy Model representing company leave configuration
 class LeavePolicyModel {
+  final bool carryForwardEnabled;
+  final double maxCarryForwardBalance;
   final LeaveTypePolicy casualLeave;
   final LeaveTypePolicy sickLeave;
   final LeaveTypePolicy earnedLeave;
   final UnpaidLeavePolicy unpaidLeave;
 
   const LeavePolicyModel({
+    this.carryForwardEnabled = true,
+    this.maxCarryForwardBalance = 4.0,
     required this.casualLeave,
     required this.sickLeave,
     this.earnedLeave = const LeaveTypePolicy(maxCarryForward: 24.0),
@@ -105,29 +132,49 @@ class LeavePolicyModel {
   });
 
   factory LeavePolicyModel.fromJson(Map<String, dynamic> json) {
+    final casual = LeaveTypePolicy.fromJson(
+      (json['casualLeave'] as Map<String, dynamic>?) ?? {},
+    );
+    final sick = LeaveTypePolicy.fromJson(
+      (json['sickLeave'] as Map<String, dynamic>?) ?? {},
+    );
+    final carryEnabled = json['carryForwardEnabled'] != null
+        ? json['carryForwardEnabled'] == true
+        : casual.carryForward;
+    final maxCap =
+        (json['maxCarryForwardBalance'] as num?)?.toDouble() ??
+        casual.maxCarryForward;
     return LeavePolicyModel(
-      casualLeave: LeaveTypePolicy.fromJson((json['casualLeave'] as Map<String, dynamic>?) ?? {}),
-      sickLeave: LeaveTypePolicy.fromJson((json['sickLeave'] as Map<String, dynamic>?) ?? {}),
-      earnedLeave: LeaveTypePolicy.fromJson((json['earnedLeave'] as Map<String, dynamic>?) ?? {}),
-      unpaidLeave: UnpaidLeavePolicy.fromJson((json['unpaidLeave'] as Map<String, dynamic>?) ?? {}),
+      carryForwardEnabled: carryEnabled,
+      maxCarryForwardBalance: maxCap,
+      casualLeave: casual,
+      sickLeave: sick,
+      earnedLeave: LeaveTypePolicy.fromJson(
+        (json['earnedLeave'] as Map<String, dynamic>?) ?? {},
+      ),
+      unpaidLeave: UnpaidLeavePolicy.fromJson(
+        (json['unpaidLeave'] as Map<String, dynamic>?) ?? {},
+      ),
     );
   }
 
   factory LeavePolicyModel.defaultPolicy() {
     return const LeavePolicyModel(
+      carryForwardEnabled: true,
+      maxCarryForwardBalance: 4.0,
       casualLeave: LeaveTypePolicy(
         enabled: true,
         monthlyEntitlement: 1.0,
         carryForward: true,
-        maxCarryForward: 12.0,
+        maxCarryForward: 4.0,
         requiresApproval: true,
         unapprovedDeductionRate: 100.0,
       ),
       sickLeave: LeaveTypePolicy(
         enabled: true,
         monthlyEntitlement: 1.0,
-        carryForward: false,
-        maxCarryForward: 6.0,
+        carryForward: true,
+        maxCarryForward: 4.0,
         requiresApproval: true,
         unapprovedDeductionRate: 100.0,
       ),
@@ -149,6 +196,8 @@ class LeavePolicyModel {
   }
 
   Map<String, dynamic> toJson() => {
+    'carryForwardEnabled': carryForwardEnabled,
+    'maxCarryForwardBalance': maxCarryForwardBalance,
     'casualLeave': casualLeave.toJson(),
     'sickLeave': sickLeave.toJson(),
     'earnedLeave': earnedLeave.toJson(),
@@ -176,11 +225,13 @@ class LeaveTypePolicy {
   factory LeaveTypePolicy.fromJson(Map<String, dynamic> json) {
     return LeaveTypePolicy(
       enabled: json['enabled'] != false,
-      monthlyEntitlement: (json['monthlyEntitlement'] as num?)?.toDouble() ?? 1.0,
+      monthlyEntitlement:
+          (json['monthlyEntitlement'] as num?)?.toDouble() ?? 1.0,
       carryForward: json['carryForward'] == true,
       maxCarryForward: (json['maxCarryForward'] as num?)?.toDouble() ?? 12.0,
       requiresApproval: json['requiresApproval'] != false,
-      unapprovedDeductionRate: (json['unapprovedDeductionRate'] as num?)?.toDouble() ?? 100.0,
+      unapprovedDeductionRate:
+          (json['unapprovedDeductionRate'] as num?)?.toDouble() ?? 100.0,
     );
   }
 
@@ -210,8 +261,10 @@ class UnpaidLeavePolicy {
   factory UnpaidLeavePolicy.fromJson(Map<String, dynamic> json) {
     return UnpaidLeavePolicy(
       enabled: json['enabled'] != false,
-      approvedDeductionRate: (json['approvedDeductionRate'] as num?)?.toDouble() ?? 100.0,
-      unapprovedDeductionRate: (json['unapprovedDeductionRate'] as num?)?.toDouble() ?? 100.0,
+      approvedDeductionRate:
+          (json['approvedDeductionRate'] as num?)?.toDouble() ?? 100.0,
+      unapprovedDeductionRate:
+          (json['unapprovedDeductionRate'] as num?)?.toDouble() ?? 100.0,
       sameDeductionRate: json['sameDeductionRate'] != false,
     );
   }
@@ -226,29 +279,70 @@ class UnpaidLeavePolicy {
 
 /// Leave Balance Model for individual employee
 class LeaveBalanceModel {
+  final bool carryForwardEnabled;
+  final double maxCarryForwardBalance;
+  final double totalPaidRemaining;
   final LeaveBalanceCategory casual;
   final LeaveBalanceCategory sick;
   final UnpaidBalanceCategory unpaid;
 
   const LeaveBalanceModel({
+    this.carryForwardEnabled = true,
+    this.maxCarryForwardBalance = 4.0,
+    this.totalPaidRemaining = 2.0,
     required this.casual,
     required this.sick,
     required this.unpaid,
   });
 
   factory LeaveBalanceModel.fromJson(Map<String, dynamic> json) {
+    final casual = LeaveBalanceCategory.fromJson(
+      (json['casual'] as Map<String, dynamic>?) ?? {},
+    );
+    final sick = LeaveBalanceCategory.fromJson(
+      (json['sick'] as Map<String, dynamic>?) ?? {},
+    );
     return LeaveBalanceModel(
-      casual: LeaveBalanceCategory.fromJson((json['casual'] as Map<String, dynamic>?) ?? {}),
-      sick: LeaveBalanceCategory.fromJson((json['sick'] as Map<String, dynamic>?) ?? {}),
-      unpaid: UnpaidBalanceCategory.fromJson((json['unpaid'] as Map<String, dynamic>?) ?? {}),
+      carryForwardEnabled: json['carryForwardEnabled'] != false,
+      maxCarryForwardBalance:
+          (json['maxCarryForwardBalance'] as num?)?.toDouble() ?? 4.0,
+      totalPaidRemaining:
+          (json['totalPaidRemaining'] as num?)?.toDouble() ??
+          ((casual.enabled ? casual.remaining : 0.0) +
+              (sick.enabled ? sick.remaining : 0.0)),
+      casual: casual,
+      sick: sick,
+      unpaid: UnpaidBalanceCategory.fromJson(
+        (json['unpaid'] as Map<String, dynamic>?) ?? {},
+      ),
     );
   }
 
   factory LeaveBalanceModel.initial() {
     return const LeaveBalanceModel(
-      casual: LeaveBalanceCategory(enabled: true, entitlement: 1, carriedForward: 0, used: 0, remaining: 1),
-      sick: LeaveBalanceCategory(enabled: true, entitlement: 1, carriedForward: 0, used: 0, remaining: 1),
-      unpaid: UnpaidBalanceCategory(enabled: true, used: 0, approvedDeductionRate: 100, unapprovedDeductionRate: 100),
+      carryForwardEnabled: true,
+      maxCarryForwardBalance: 4.0,
+      totalPaidRemaining: 2.0,
+      casual: LeaveBalanceCategory(
+        enabled: true,
+        entitlement: 1,
+        carriedForward: 0,
+        used: 0,
+        remaining: 1,
+      ),
+      sick: LeaveBalanceCategory(
+        enabled: true,
+        entitlement: 1,
+        carriedForward: 0,
+        used: 0,
+        remaining: 1,
+      ),
+      unpaid: UnpaidBalanceCategory(
+        enabled: true,
+        used: 0,
+        approvedDeductionRate: 100,
+        unapprovedDeductionRate: 100,
+      ),
     );
   }
 }
@@ -280,7 +374,8 @@ class LeaveBalanceCategory {
       used: (json['used'] as num?)?.toDouble() ?? 0.0,
       remaining: (json['remaining'] as num?)?.toDouble() ?? 0.0,
       requiresApproval: json['requiresApproval'] != false,
-      unapprovedDeductionRate: (json['unapprovedDeductionRate'] as num?)?.toDouble() ?? 100.0,
+      unapprovedDeductionRate:
+          (json['unapprovedDeductionRate'] as num?)?.toDouble() ?? 100.0,
     );
   }
 }
@@ -304,8 +399,10 @@ class UnpaidBalanceCategory {
     return UnpaidBalanceCategory(
       enabled: json['enabled'] != false,
       used: (json['used'] as num?)?.toDouble() ?? 0.0,
-      approvedDeductionRate: (json['approvedDeductionRate'] as num?)?.toDouble() ?? 100.0,
-      unapprovedDeductionRate: (json['unapprovedDeductionRate'] as num?)?.toDouble() ?? 100.0,
+      approvedDeductionRate:
+          (json['approvedDeductionRate'] as num?)?.toDouble() ?? 100.0,
+      unapprovedDeductionRate:
+          (json['unapprovedDeductionRate'] as num?)?.toDouble() ?? 100.0,
       sameDeductionRate: json['sameDeductionRate'] != false,
     );
   }

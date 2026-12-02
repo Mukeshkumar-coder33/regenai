@@ -28,6 +28,11 @@ const attendanceSchema = new mongoose.Schema({
   activeBreakType: { type: String, enum: ['none', 'official', 'casual'], default: 'none' },
   totalBreakDelayMinutes: { type: Number, default: 0 },
   breakDeduction: { type: Number, default: 0 },
+  // Verified Overtime / Extra Working Hours approval
+  overtimeApproved: { type: Boolean, default: false },
+  overtimeApprovedHours: { type: Number, default: 0 },
+  overtimeApprovedBy: { type: String },
+  overtimeApprovedAt: { type: String },
   locationCoords: {
     latitude: { type: Number },
     longitude: { type: Number },

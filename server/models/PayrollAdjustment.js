@@ -39,6 +39,23 @@ const payrollAdjustmentSchema = new mongoose.Schema({
     default: '',
     trim: true,
   },
+  effectiveDate: {
+    type: String,
+    default: '',
+    trim: true,
+  },
+  idempotencyKey: {
+    type: String,
+    trim: true,
+  },
+  isCorrection: {
+    type: Boolean,
+    default: false,
+  },
+  correctionOfId: {
+    type: String,
+    trim: true,
+  },
   addedBy: {
     type: String,
     required: true,
@@ -49,5 +66,9 @@ const payrollAdjustmentSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 payrollAdjustmentSchema.index({ companyId: 1, month: -1, userId: 1 });
+payrollAdjustmentSchema.index(
+  { companyId: 1, idempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string', $ne: '' } } }
+);
 
 export default mongoose.model('PayrollAdjustment', payrollAdjustmentSchema);

@@ -33,8 +33,12 @@ class _TeamDirectoryViewState extends State<TeamDirectoryView> {
     setState(() => _isLoading = true);
     try {
       final users = await _dashboardService.getUsers();
+      final employeesOnly = users.where((u) {
+        final r = u.role.toLowerCase().trim();
+        return r != 'owner' && r != 'param';
+      }).toList();
       final members =
-          users.map((u) {
+          employeesOnly.map((u) {
             final displayName = u.name.isNotEmpty ? u.name : u.username;
             final initial = displayName.isNotEmpty
                 ? displayName[0].toUpperCase()

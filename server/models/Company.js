@@ -24,6 +24,8 @@ const companySchema = new mongoose.Schema({
   ownerName: { type: String, trim: true }, // Full personal name of company owner
   status: { type: String, enum: ['active', 'blocked'], default: 'active' },
   leavePolicy: {
+    carryForwardEnabled: { type: Boolean, default: true },
+    maxCarryForwardBalance: { type: Number, default: 4 },
     casualLeave: {
       enabled: { type: Boolean, default: true },
       monthlyEntitlement: { type: Number, default: 1 },

@@ -38,7 +38,7 @@ export const addScrumNote = async (req, res) => {
     try {
       if (note.companyId) {
         const authorName = note.userName || note.employeeName || req.user?.name || req.user?.username || 'Team member';
-        const snippet = String(note.title || note.note || note.content || note.description || 'Standup update').trim().slice(0, 120);
+        const snippet = String(note.taskDetails || note.title || note.note || note.content || note.description || 'Standup update').trim().slice(0, 120);
         const admins = await User.find({
           companyId: note.companyId,
           role: { $in: ['owner', 'admin'] },

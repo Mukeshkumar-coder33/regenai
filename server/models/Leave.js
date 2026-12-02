@@ -5,7 +5,11 @@ const leaveSchema = new mongoose.Schema({
   companyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Company', index: true },
   userId: { type: String, required: true },
   displayId: { type: String },
-  type: { type: String, enum: ['casual', 'sick', 'earned', 'unpaid'], default: 'casual' },
+  type: { type: String, enum: ['casual', 'sick', 'earned', 'unpaid', 'combined'], default: 'casual' },
+  allocations: {
+    casual: { type: Number, default: 0 },
+    sick: { type: Number, default: 0 }
+  },
   startDate: { type: String, required: true },
   endDate: { type: String, required: true },
   workingDays: { type: Number, default: 1 },
@@ -25,5 +29,6 @@ const leaveSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 leaveSchema.index({ companyId: 1, userId: 1, startDate: 1 });
+leaveSchema.index({ companyId: 1, status: 1, startDate: 1, endDate: 1 });
 
 export default mongoose.model('Leave', leaveSchema);

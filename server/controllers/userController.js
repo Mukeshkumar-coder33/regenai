@@ -208,8 +208,12 @@ export const getAllUsers = async (req, res) => {
         filter.status = req.query.status;
       }
     } else {
-      // Company admins and staff (and Super Admin switched to EMS app) only see users in their own company
+      // Company admins and staff (and Super Admin switched to EMS app) only see employees in their own company
+      // Exclude company owner and superadmin ('param') from employee listings unless explicitly requested
       filter = { companyId: req.companyId, status: { $ne: 'inactive' } };
+      if (!req.query.includeOwners) {
+        filter.role = { $nin: ['owner', 'param'] };
+      }
       if (req.query.includeInactive === 'true') {
         delete filter.status;
       }

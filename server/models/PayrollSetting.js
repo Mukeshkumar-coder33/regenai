@@ -58,9 +58,13 @@ const payrollSettingSchema = new mongoose.Schema({
     min: 0,
     max: 500,
   },
+  approvedLeaveDeductionEnabled: {
+    type: Boolean,
+    default: true,
+  },
   approvedLeaveDeductionPct: {
     type: Number,
-    default: 25,
+    default: 100,
     min: 0,
     max: 100,
   },
@@ -97,12 +101,17 @@ const payrollSettingSchema = new mongoose.Schema({
   },
   lateDeductionMode: {
     type: String,
-    enum: ['fixed_per_late', 'per_minute', 'hourly_rate'],
-    default: 'hourly_rate',
+    enum: ['hourly_occurrence', 'fixed_per_late', 'per_minute', 'hourly_rate'],
+    default: 'hourly_occurrence',
   },
   lateDeductionRate: {
     type: Number,
     default: 100,
+    min: 0,
+  },
+  freeLateOccurrencesPerMonth: {
+    type: Number,
+    default: 0,
     min: 0,
   },
   shortfallDeductionEnabled: {
@@ -113,11 +122,23 @@ const payrollSettingSchema = new mongoose.Schema({
     type: Boolean,
     default: true,
   },
+  overtimeRequiresApproval: {
+    type: Boolean,
+    default: true,
+  },
   overtimeMinMinutes: {
     type: Number,
     default: 0,
     min: 0,
     max: 480,
+  },
+  lunchBreakDeductionEnabled: {
+    type: Boolean,
+    default: true,
+  },
+  casualBreakDeductionEnabled: {
+    type: Boolean,
+    default: true,
   },
   breakDelayDeductionEnabled: {
     type: Boolean,
@@ -125,12 +146,12 @@ const payrollSettingSchema = new mongoose.Schema({
   },
   breakDelayRuleType: {
     type: String,
-    enum: ['per_interval_flat', 'salary_minute_rate'],
-    default: 'per_interval_flat',
+    enum: ['five_min_block', 'salary_minute_rate', 'per_interval_flat'],
+    default: 'five_min_block',
   },
   breakDelayIntervalMinutes: {
     type: Number,
-    default: 10,
+    default: 5,
     min: 1,
     max: 120,
   },
@@ -138,6 +159,75 @@ const payrollSettingSchema = new mongoose.Schema({
     type: Number,
     default: 1,
     min: 0,
+  },
+  // Optional Provident Fund (EPF) Configuration
+  pfEnabled: {
+    type: Boolean,
+    default: false,
+  },
+  pfEstablishmentCode: {
+    type: String,
+    default: '',
+    trim: true,
+  },
+  pfEstablishmentName: {
+    type: String,
+    default: '',
+    trim: true,
+  },
+  pfRegistrationStatus: {
+    type: String,
+    enum: ['not_registered', 'existing_code', 'guided_registration'],
+    default: 'not_registered',
+  },
+  pfApplyWageCeiling: {
+    type: Boolean,
+    default: true,
+  },
+  pfWageCeiling: {
+    type: Number,
+    default: 15000,
+    min: 0,
+  },
+  pfEmployeeRate: {
+    type: Number,
+    default: 12,
+    min: 0,
+    max: 100,
+  },
+  pfEmployerEpfRate: {
+    type: Number,
+    default: 3.67,
+    min: 0,
+    max: 100,
+  },
+  pfEmployerEpsRate: {
+    type: Number,
+    default: 8.33,
+    min: 0,
+    max: 100,
+  },
+  pfEdliRate: {
+    type: Number,
+    default: 0.5,
+    min: 0,
+    max: 100,
+  },
+  pfAdminChargeRate: {
+    type: Number,
+    default: 0.5,
+    min: 0,
+    max: 100,
+  },
+  pfEffectiveDate: {
+    type: String,
+    default: '',
+    trim: true,
+  },
+  effectiveFrom: {
+    type: String,
+    default: '',
+    trim: true,
   },
   policyVersion: {
     type: Number,

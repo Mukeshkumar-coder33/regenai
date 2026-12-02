@@ -21,34 +21,43 @@ export function generatePayslipPdfBuffer(payslip) {
     lines.push({ text: sanitizeAscii(text), size, bold, gap });
   };
 
-  addLine(`${payslip.companyName || 'ReGen Workspace'} - OFFICIAL PAYSLIP`, 14, true, 20);
+  addLine(`${payslip.companyName || 'ReGen Workspace'} - OFFICIAL PAYSLIP`, 14, true, 18);
+  if (payslip.companyAddress) {
+    addLine(`${payslip.companyAddress}`, 8.5, false, 12);
+  }
   addLine(`Payslip No: ${payslip.payslipNumber || '-'}   |   Pay Period: ${payslip.month || '-'}`, 9, false, 14);
-  addLine(`Generated At: ${new Date(payslip.generatedAt || Date.now()).toISOString().slice(0, 10)}   |   Status: ${String(payslip.paymentStatus || 'unpaid').toUpperCase()}`, 9, false, 18);
+  addLine(`Generated At: ${new Date(payslip.generatedAt || Date.now()).toISOString().slice(0, 10)}   |   Status: ${String(payslip.paymentStatus || 'unpaid').toUpperCase()}`, 9, false, 16);
 
   addLine('--------------------------------------------------------------------------', 9, false, 12);
-  addLine(`Employee: ${payslip.employee?.name || '-'} (${payslip.employee?.staffId || payslip.employee?.userId || '-'})`, 10, true, 14);
+  addLine(`Employee: ${payslip.employee?.name || '-'} (ID: ${payslip.employee?.staffId || payslip.employee?.userId || '-'})`, 10, true, 14);
   addLine(`Department: ${payslip.employee?.department || '-'}   |   Designation: ${payslip.employee?.designation || '-'}`, 9, false, 16);
 
   addLine('--------------------------------------------------------------------------', 9, false, 12);
   addLine('ATTENDANCE & LEAVE SUMMARY', 10, true, 14);
   const att = payslip.attendanceSummary || {};
   addLine(`Present Days: ${att.presentDays || 0} / ${att.scheduledWorkingDays || 0}   |   Actual Hours: ${att.actualWorkingHours || 0}h / ${att.scheduledWorkingHours || 0}h`, 9, false, 13);
-  addLine(`Approved Leaves: ${att.approvedLeaveDays || 0}d   |   Unapproved Leaves: ${att.unapprovedLeaveDays || 0}d   |   Holidays: ${att.holidayDays || 0}d`, 9, false, 13);
+  addLine(`Approved Leaves: ${att.approvedLeaveDays || 0}d   |   Unapproved Absences: ${att.unapprovedLeaveDays || 0}d   |   Holidays: ${att.holidayDays || 0}d`, 9, false, 13);
   addLine(`Overtime Hours: ${att.overtimeHours || 0}h   |   Shortfall Hours: ${att.shortfallHours || 0}h   |   Break Delay: ${att.totalBreakDelayMinutes || 0}m`, 9, false, 16);
 
   addLine('--------------------------------------------------------------------------', 9, false, 12);
   addLine('EARNINGS & DEDUCTIONS', 10, true, 14);
   const e = payslip.earnings || {};
   const d = payslip.deductions || {};
+  const pf = payslip.pfSummary || {};
   addLine(`Base Monthly Salary:                 ${formatMoney(e.baseSalary)}`, 9.5, false, 13);
   addLine(`Overtime Earnings:                 + ${formatMoney(e.overtimeAddition)}`, 9.5, false, 13);
   addLine(`Bonuses:                           + ${formatMoney(e.bonus)}`, 9.5, false, 13);
   addLine(`Shortfall Deduction:               - ${formatMoney(d.shortfallDeduction)}`, 9.5, false, 13);
   addLine(`Late Arrival Deduction:            - ${formatMoney(d.lateDeduction)}`, 9.5, false, 13);
   addLine(`Break Delay Deduction:             - ${formatMoney(d.breakDeduction)}`, 9.5, false, 13);
-  addLine(`Approved Leave Deduction:          - ${formatMoney(d.approvedLeaveDeduction)}`, 9.5, false, 13);
-  addLine(`Unapproved Leave Deduction:        - ${formatMoney(d.unapprovedLeaveDeduction)}`, 9.5, false, 13);
-  addLine(`Manual Deductions:                 - ${formatMoney(d.manualDeduction)}`, 9.5, false, 15);
+  addLine(`Approved Unpaid Leave Deduction:   - ${formatMoney(d.approvedLeaveDeduction)}`, 9.5, false, 13);
+  addLine(`Unapproved Absence Deduction:      - ${formatMoney(d.unapprovedLeaveDeduction)}`, 9.5, false, 13);
+  addLine(`Manual Deductions:                 - ${formatMoney(d.manualDeduction)}`, 9.5, false, 13);
+  if (pf.isPfApplicable || (d.employeePfContribution || 0) > 0) {
+    addLine(`Employee PF Contribution:          - ${formatMoney(d.employeePfContribution)}`, 9.5, false, 13);
+    addLine(`Employer PF/EPS (Company Info):      ${formatMoney((pf.employerEpfContribution || 0) + (pf.employerEpsContribution || 0))}`, 9, false, 13);
+  }
+  addLine('', 9, false, 4);
 
   addLine('--------------------------------------------------------------------------', 9, false, 12);
   const p = payslip.paymentSummary || {};

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+
 import 'company_payroll_view.dart';
 import 'company_reports_view.dart';
 
@@ -120,14 +121,20 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
   late final AuthService _authService;
   final AttendanceService _attendanceService = AttendanceService();
 
-  int _selectedBottomTab =
-      0; // Active bottom nav slot index (0..4)
-  static List<String> get _defaultCompanySlots =>
-      RoleMenuRegistry.companyPages.where((p) => p.isDefaultBottomNav).map((p) => p.id).toList();
+  int _selectedBottomTab = 0; // Active bottom nav slot index (0..4)
+  static List<String> get _defaultCompanySlots => RoleMenuRegistry.companyPages
+      .where((p) => p.isDefaultBottomNav)
+      .map((p) => p.id)
+      .toList();
   List<String> _bottomNavSlots = List<String>.from(
-      RoleMenuRegistry.companyPages.where((p) => p.isDefaultBottomNav).map((p) => p.id));
-  final List<GlobalKey> _bottomNavSlotKeys =
-      List.generate(5, (_) => GlobalKey());
+    RoleMenuRegistry.companyPages
+        .where((p) => p.isDefaultBottomNav)
+        .map((p) => p.id),
+  );
+  final List<GlobalKey> _bottomNavSlotKeys = List.generate(
+    5,
+    (_) => GlobalKey(),
+  );
   String? _overridePageId;
   bool _companyMessengerInChat = false;
 
@@ -268,9 +275,15 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
   @override
   void didUpdateWidget(covariant CompanyDashboardView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final oldUid = oldWidget.user.userId.isNotEmpty ? oldWidget.user.userId : oldWidget.user.id;
-    final newUid = widget.user.userId.isNotEmpty ? widget.user.userId : widget.user.id;
-    if (oldUid != newUid || oldWidget.user.role != widget.user.role || oldWidget.user.token != widget.user.token) {
+    final oldUid = oldWidget.user.userId.isNotEmpty
+        ? oldWidget.user.userId
+        : oldWidget.user.id;
+    final newUid = widget.user.userId.isNotEmpty
+        ? widget.user.userId
+        : widget.user.id;
+    if (oldUid != newUid ||
+        oldWidget.user.role != widget.user.role ||
+        oldWidget.user.token != widget.user.token) {
       _dashboardService = widget.dashboardService ?? DashboardService();
       _authService = widget.authService ?? AuthService();
       _initRealtimeCommunication(widget.user);
@@ -368,7 +381,10 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
             );
             NotificationStore.instance.setFromList(notifs);
             if (mounted) {
-              setState(() => _notifications = NotificationStore.instance.items.toList());
+              setState(
+                () =>
+                    _notifications = NotificationStore.instance.items.toList(),
+              );
             }
           } catch (_) {}
         }
@@ -485,7 +501,8 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                 fontSize: 13,
               ),
               decoration: InputDecoration(
-                hintText: 'e.g. Critical project deadline, please reschedule...',
+                hintText:
+                    'e.g. Critical project deadline, please reschedule...',
                 hintStyle: const TextStyle(
                   color: CeladonColors.textMuted,
                   fontSize: 12,
@@ -676,9 +693,9 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
 
   bool get _isCurrentYear => _selectedYear == DateTime.now().year;
 
-  // Active employees in selectedYear (joined on or before selectedYear)
+  // Active employees in selectedYear (joined on or before selectedYear, excluding owner/admin)
   List<UserModel> get _employeesInSelectedYear {
-    final staff = _users;
+    final staff = _allNonAdminEmployees;
     final list = staff
         .where((u) => u.joinedDate.year <= _selectedYear)
         .toList();
@@ -687,9 +704,9 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
 
   int get _totalStaffInYear => _employeesInSelectedYear.length;
 
-  // Joined strictly in selectedYear
+  // Joined strictly in selectedYear (excluding owner/admin)
   int get _joinedInSelectedYear {
-    final staff = _users;
+    final staff = _allNonAdminEmployees;
     return staff.where((u) => u.joinedDate.year == _selectedYear).length;
   }
 
@@ -863,34 +880,40 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
     return _holidays.any((h) => h.date == dStr || h.date.startsWith(dStr));
   }
 
-  HolidayModel? _getHolidayOnDate(DateTime date) {
+  List<HolidayModel> _getHolidaysOnDate(DateTime date) {
     final dStr =
         '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
-    try {
-      return _holidays.firstWhere(
-        (h) => h.date == dStr || h.date.startsWith(dStr),
-      );
-    } catch (_) {
-      return null;
+    final seenIds = <String>{};
+    final result = <HolidayModel>[];
+    for (final h in _holidays) {
+      if (h.date == dStr || h.date.startsWith(dStr)) {
+        final key = h.id.isNotEmpty ? h.id : '${h.name}_${h.date}';
+        if (seenIds.add(key)) {
+          result.add(h);
+        }
+      }
     }
+    return result;
   }
 
   bool _isCompanyEvent(DateTime date) {
-    final dStr =
-        '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
-    return _companyEvents.any((e) => e.date == dStr || e.date.startsWith(dStr));
+    return _getCompanyEventsOnDate(date).isNotEmpty;
   }
 
-  CompanyEventModel? _getCompanyEventOnDate(DateTime date) {
+  List<CompanyEventModel> _getCompanyEventsOnDate(DateTime date) {
     final dStr =
         '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
-    try {
-      return _companyEvents.firstWhere(
-        (e) => e.date == dStr || e.date.startsWith(dStr),
-      );
-    } catch (_) {
-      return null;
+    final seenIds = <String>{};
+    final result = <CompanyEventModel>[];
+    for (final e in _companyEvents) {
+      if (e.date == dStr || e.date.startsWith(dStr)) {
+        final key = e.id.isNotEmpty ? e.id : '${e.name}_${e.date}';
+        if (seenIds.add(key)) {
+          result.add(e);
+        }
+      }
     }
+    return result;
   }
 
   bool _isNonWorkingOrLeave(DateTime date) {
@@ -960,23 +983,23 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
         return !_isAttendanceLate(a, _workSchedule);
       }).length;
       final leaveCount = _leaves.where((l) {
-        if (!l.isApproved || !l.coversDate(dateStr)) return false;
+        if (!_isQualifyingApprovedLeave(l) || !l.coversDate(dateStr))
+          return false;
         if (_allNonAdminEmployees.isEmpty) return true;
         final uid = l.userId.toLowerCase();
         return nonAdminIds.contains(uid) || nonAdminUsernames.contains(uid);
       }).length;
 
       // Real Data: "search for that data on that date . if data was not there that is future then dont give any data."
-      // If date is future OR if dayLogs is empty (no attendance recorded yet), absentCount is 0 and rate is 0%.
+      // Do not mark absent early in the day before the company's checkOutTime cutoff.
       final bool hasRealAttendance = dayLogs.isNotEmpty;
+      final bool beforeCutoff = _isTodayBeforeWorkCutoff(date);
       final int absentCount;
-      if (isFuture || isLeaveOrOff || !hasRealAttendance) {
+      if (isFuture || isLeaveOrOff || !hasRealAttendance || beforeCutoff) {
         absentCount = 0;
       } else {
-        absentCount = (totalStaff - presentCount - leaveCount).clamp(
-          0,
-          totalStaff,
-        );
+        absentCount = (totalStaff - presentCount - lateCount - leaveCount)
+            .clamp(0, totalStaff);
       }
       final rate = (isFuture || isLeaveOrOff || !hasRealAttendance)
           ? 0.0
@@ -1085,7 +1108,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
       final attended = present + late;
 
       final weekLeaveCount = _leaves.where((l) {
-        if (!l.isApproved) return false;
+        if (!_isQualifyingApprovedLeave(l)) return false;
         if (_allNonAdminEmployees.isNotEmpty) {
           final uid = l.userId.toLowerCase();
           if (!nonAdminIds.contains(uid) && !nonAdminUsernames.contains(uid)) {
@@ -1177,10 +1200,23 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
         ? _companyStartingMonth
         : 1;
 
+    final nonAdminIds = _allNonAdminEmployees
+        .map((u) => u.userId.toLowerCase())
+        .toSet();
+    final nonAdminUsernames = _allNonAdminEmployees
+        .map((u) => u.username.toLowerCase())
+        .toSet();
+
     for (int m = startMonth; m <= 12; m++) {
       final mPrefix = '$_selectedYear-${m.toString().padLeft(2, '0')}';
       final mLogs = _attendance.where((a) {
         if (!a.date.startsWith(mPrefix)) return false;
+        if (_allNonAdminEmployees.isNotEmpty) {
+          final uid = a.userId.toLowerCase();
+          if (!nonAdminIds.contains(uid) && !nonAdminUsernames.contains(uid)) {
+            return false;
+          }
+        }
         final st = a.status.toLowerCase();
         return st == 'present' || st == 'late' || st == 'half_day';
       }).toList();
@@ -1214,20 +1250,43 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
     return result;
   }
 
+  bool _isTodayBeforeWorkCutoff(DateTime date) {
+    final now = DateTime.now();
+    if (date.year != now.year ||
+        date.month != now.month ||
+        date.day != now.day) {
+      return false;
+    }
+    final parts = _workSchedule.checkOutTime.trim().split(':');
+    final h = int.tryParse(parts.isNotEmpty ? parts[0] : '') ?? 18;
+    final m = int.tryParse(parts.length > 1 ? parts[1] : '') ?? 30;
+    final cutoffMins = (h * 60) + m;
+    final nowMins = (now.hour * 60) + now.minute;
+    return nowMins < cutoffMins;
+  }
+
+  bool _isQualifyingApprovedLeave(LeaveModel l) {
+    return l.isApproved;
+  }
+
   List<double> get _currentTrendRates {
     if (_selectedTrendFilter == 'Week') {
       return _weekTrendDays.map((d) => d['rate'] as double).toList();
-    } else {
-      return _yearTrendMonths.map((m) => m['rate'] as double).toList();
     }
+    if (_selectedTrendFilter == 'Month') {
+      return _monthTrendWeeks.map((w) => w['rate'] as double).toList();
+    }
+    return _yearTrendMonths.map((m) => m['rate'] as double).toList();
   }
 
   List<String> get _currentTrendLabels {
     if (_selectedTrendFilter == 'Week') {
       return _weekTrendDays.map((d) => d['dayName'] as String).toList();
-    } else {
-      return _yearTrendMonths.map((m) => m['name'] as String).toList();
     }
+    if (_selectedTrendFilter == 'Month') {
+      return _monthTrendWeeks.map((w) => w['name'] as String).toList();
+    }
+    return _yearTrendMonths.map((m) => m['name'] as String).toList();
   }
 
   void _showTrendFilterPicker() {
@@ -1585,36 +1644,37 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
       },
       child: Scaffold(
         key: _scaffoldKey,
-          backgroundColor: CeladonColors.background,
-          drawer: _buildCompanyDrawer(),
-          body: SafeArea(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Top Common Executive Header (☰, Logo, Bell, Avatar)
-                if (_activeCompanyPageId == 'home')
-                  _buildTopAppBar(),
+        backgroundColor: CeladonColors.background,
+        drawer: _buildCompanyDrawer(),
+        body: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Top Common Executive Header (☰, Logo, Bell, Avatar)
+              if (_activeCompanyPageId == 'home') _buildTopAppBar(),
 
-                // Tab Content Body
-                Expanded(
-                  child: _isLoading
-                      ? _buildLoadingState()
-                      : _errorMessage != null
-                      ? _buildErrorState()
-                      : RefreshIndicator(
-                          onRefresh: _loadCompanyData,
-                          color: CeladonColors.primary,
-                          child: _buildCurrentTabContent(),
-                        ),
-                ),
-              ],
-            ),
+              // Tab Content Body
+              Expanded(
+                child: _isLoading
+                    ? _buildLoadingState()
+                    : _errorMessage != null
+                    ? _buildErrorState()
+                    : RefreshIndicator(
+                        onRefresh: _loadCompanyData,
+                        color: CeladonColors.primary,
+                        child: _buildCurrentTabContent(),
+                      ),
+              ),
+            ],
           ),
-          bottomNavigationBar: (_overridePageId != null ||
-                  (_activeCompanyPageId == 'messenger' && _companyMessengerInChat))
-              ? null
-              : _buildCompanyBottomNav(),
         ),
+        bottomNavigationBar:
+            (_overridePageId != null ||
+                (_activeCompanyPageId == 'messenger' &&
+                    _companyMessengerInChat))
+            ? null
+            : _buildCompanyBottomNav(),
+      ),
     );
   }
 
@@ -1626,9 +1686,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
         _company?.name ?? widget.user.companyName ?? 'Company Workspace';
     final displayName = widget.user.name.isNotEmpty
         ? widget.user.name
-        : (widget.user.username.isNotEmpty
-              ? widget.user.username
-              : 'Owner');
+        : (widget.user.username.isNotEmpty ? widget.user.username : 'Owner');
     final activeStaff = _attendance.length;
     final totalStaff = _allNonAdminEmployees.length;
     final pendingLeavesCount = _leaves.where((l) => l.isPending).length;
@@ -1814,96 +1872,106 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                         ...RoleMenuRegistry.companyPages
                             .where((p) => p.id != 'home' && p.id != 'profile')
                             .map((item) {
-                          String title = item.label;
-                          String subtitle = item.subtitle ?? '';
-                          VoidCallback onTap = () {
-                            Navigator.of(context).pop();
-                            _navigateToCompanyPage(item.id);
-                          };
+                              String title = item.label;
+                              String subtitle = item.subtitle ?? '';
+                              VoidCallback onTap = () {
+                                Navigator.of(context).pop();
+                                _navigateToCompanyPage(item.id);
+                              };
 
-                          if (item.id == 'employees') {
-                            title = 'Employee Management';
-                            subtitle = '$totalStaff registered team members';
-                          } else if (item.id == 'calender') {
-                            title = 'Calender';
-                            subtitle = '$activeStaff logs recorded';
-                          } else if (item.id == 'tasks') {
-                            title = 'Tasks';
-                            subtitle = '$_activeTasksCount open tasks in progress';
-                            onTap = () {
-                              Navigator.of(context).pop();
-                              final slotIdx = _bottomNavSlots.indexOf('tasks');
-                              if (slotIdx != -1) {
-                                _navigateToCompanyPage('tasks');
-                              } else {
-                                Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) => TasksView(
-                                      user: widget.user,
-                                      onBack: () => Navigator.of(context).pop(),
-                                    ),
-                                  ),
-                                );
+                              if (item.id == 'employees') {
+                                title = 'Employee Management';
+                                subtitle =
+                                    '$totalStaff registered team members';
+                              } else if (item.id == 'calender') {
+                                title = 'Calender';
+                                subtitle = '$activeStaff logs recorded';
+                              } else if (item.id == 'tasks') {
+                                title = 'Tasks';
+                                subtitle =
+                                    '$_activeTasksCount open tasks in progress';
+                                onTap = () {
+                                  Navigator.of(context).pop();
+                                  final slotIdx = _bottomNavSlots.indexOf(
+                                    'tasks',
+                                  );
+                                  if (slotIdx != -1) {
+                                    _navigateToCompanyPage('tasks');
+                                  } else {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => TasksView(
+                                          user: widget.user,
+                                          onBack: () =>
+                                              Navigator.of(context).pop(),
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                };
+                              } else if (item.id == 'messenger') {
+                                title = 'Messenger';
+                                subtitle = 'Team chat & direct messages';
+                                onTap = () {
+                                  Navigator.of(context).pop();
+                                  final slotIdx = _bottomNavSlots.indexOf(
+                                    'messenger',
+                                  );
+                                  if (slotIdx != -1) {
+                                    _navigateToCompanyPage('messenger');
+                                  } else {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => MessengerView(
+                                          user: widget.user,
+                                          onBack: () =>
+                                              Navigator.of(context).pop(),
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                };
+                              } else if (item.id == 'leave') {
+                                title = 'Leaves & Holidays';
+                                subtitle = pendingLeavesCount > 0
+                                    ? '$pendingLeavesCount pending • Review approvals'
+                                    : 'Review leave approvals & company holidays';
+                              } else if (item.id == 'payroll') {
+                                title = 'Payroll';
+                                subtitle =
+                                    'Automated payroll processing & slips';
+                                onTap = () {
+                                  Navigator.of(context).pop();
+                                  if (_bottomNavSlots.contains('payroll')) {
+                                    _navigateToCompanyPage('payroll');
+                                  } else {
+                                    _showPayrollSheet();
+                                  }
+                                };
+                              } else if (item.id == 'reports') {
+                                title = 'Reports';
+                                subtitle =
+                                    'Workforce analytics & monthly summary';
+                                onTap = () {
+                                  Navigator.of(context).pop();
+                                  if (_bottomNavSlots.contains('reports')) {
+                                    _navigateToCompanyPage('reports');
+                                  } else {
+                                    _showAttendanceReportSheet();
+                                  }
+                                };
+                              } else if (item.id == 'settings') {
+                                title = 'Settings';
+                                subtitle = 'Company profile & working hours configuration';
                               }
-                            };
-                          } else if (item.id == 'messenger') {
-                            title = 'Messenger';
-                            subtitle = 'Team chat & direct messages';
-                            onTap = () {
-                              Navigator.of(context).pop();
-                              final slotIdx = _bottomNavSlots.indexOf('messenger');
-                              if (slotIdx != -1) {
-                                _navigateToCompanyPage('messenger');
-                              } else {
-                                Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) => MessengerView(
-                                      user: widget.user,
-                                      onBack: () => Navigator.of(context).pop(),
-                                    ),
-                                  ),
-                                );
-                              }
-                            };
-                          } else if (item.id == 'leave') {
-                            title = 'Leaves & Holidays';
-                            subtitle = pendingLeavesCount > 0
-                                ? '$pendingLeavesCount pending • Review approvals'
-                                : 'Review leave approvals & company holidays';
-                          } else if (item.id == 'payroll') {
-                            title = 'Payroll';
-                            subtitle = 'Automated payroll processing & slips';
-                            onTap = () {
-                              Navigator.of(context).pop();
-                              if (_bottomNavSlots.contains('payroll')) {
-                                _navigateToCompanyPage('payroll');
-                              } else {
-                                _showPayrollSheet();
-                              }
-                            };
-                          } else if (item.id == 'reports') {
-                            title = 'Reports';
-                            subtitle = 'Workforce analytics & monthly summary';
-                            onTap = () {
-                              Navigator.of(context).pop();
-                              if (_bottomNavSlots.contains('reports')) {
-                                _navigateToCompanyPage('reports');
-                              } else {
-                                _showAttendanceReportSheet();
-                              }
-                            };
-                          } else if (item.id == 'settings') {
-                            title = 'Settings';
-                            subtitle = 'Company profile & working hours configuration';
-                          }
 
-                          return _buildCompanyMenuItem(
-                            icon: item.icon,
-                            title: title,
-                            subtitle: subtitle,
-                            onTap: onTap,
-                          );
-                        }),
+                              return _buildCompanyMenuItem(
+                                icon: item.icon,
+                                title: title,
+                                subtitle: subtitle,
+                                onTap: onTap,
+                              );
+                            }),
                         if (widget.user.canSwitchToSuperAdmin) ...[
                           const SizedBox(height: 10),
                           Padding(
@@ -2325,7 +2393,9 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
       case 'settings':
         return _buildProfileTab();
       case 'tasks':
-        final effectiveUid = widget.user.userId.isNotEmpty ? widget.user.userId : widget.user.id;
+        final effectiveUid = widget.user.userId.isNotEmpty
+            ? widget.user.userId
+            : widget.user.id;
         return TasksView(
           key: ValueKey('company_tasks_${effectiveUid}_${widget.user.role}'),
           user: widget.user,
@@ -2334,9 +2404,13 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
           onBack: () => _navigateToCompanyPage('home'),
         );
       case 'messenger':
-        final effectiveUid = widget.user.userId.isNotEmpty ? widget.user.userId : widget.user.id;
+        final effectiveUid = widget.user.userId.isNotEmpty
+            ? widget.user.userId
+            : widget.user.id;
         return MessengerView(
-          key: ValueKey('company_messenger_${effectiveUid}_${widget.user.role}'),
+          key: ValueKey(
+            'company_messenger_${effectiveUid}_${widget.user.role}',
+          ),
           user: widget.user,
           embedded: true,
           onOpenDrawer: () => _scaffoldKey.currentState?.openDrawer(),
@@ -3248,17 +3322,6 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                         letterSpacing: -0.5,
                       ),
                     ),
-                    if (subtitle.isNotEmpty)
-                      Opacity(
-                        opacity: 0.0,
-                        child: SizedBox(
-                          height: 0,
-                          child: Text(
-                            subtitle,
-                            style: const TextStyle(fontSize: 0),
-                          ),
-                        ),
-                      ),
                   ],
                 ),
               ),
@@ -3415,12 +3478,10 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                       selectedIndex: _selectedTrendFilter == 'Week'
                           ? _selectedWeekDayIndex
                           : (_selectedTrendFilter == 'Month'
-                                ? ((_selectedMonthIndex -
-                                          ((_selectedYear ==
-                                                  _companyStartingYear)
-                                              ? _companyStartingMonth
-                                              : 1))
-                                      .clamp(0, rates.length - 1))
+                                ? _selectedMonthWeekIndex.clamp(
+                                    0,
+                                    rates.isEmpty ? 0 : rates.length - 1,
+                                  )
                                 : null),
                     ),
                   ),
@@ -3485,15 +3546,15 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
     final leaveEmployees = <UserModel>[];
     final absentEmployees = <UserModel>[];
 
-    // Real dynamic data: "search for that data on that date . if data was not there that is future then dont give any data."
-    // Only past and current dates can have absences. Future dates never show mock absences.
-    final bool shouldCheckAbsent = !isFutureDate && !isLeaveOrOff;
+    // Only past dates (or today after checkOutTime cutoff) classify unapproved absence as Absent.
+    final bool shouldCheckAbsent =
+        !isFutureDate && !isLeaveOrOff && !_isTodayBeforeWorkCutoff(dateObj);
 
     for (final emp in employees) {
       final att = _getEmployeeAttendanceOnDate(emp, dateStr);
       final isOnLeave = _leaves.any(
         (l) =>
-            l.isApproved &&
+            _isQualifyingApprovedLeave(l) &&
             l.coversDate(dateStr) &&
             (l.userId == emp.userId ||
                 l.userId == emp.id ||
@@ -3502,7 +3563,13 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
 
       if (att != null) {
         final st = att.status.toLowerCase();
-        if (st == 'late') {
+        if (st == 'absent') {
+          if (isOnLeave) {
+            leaveEmployees.add(emp);
+          } else {
+            absentEmployees.add(emp);
+          }
+        } else if (st == 'late' || _isAttendanceLate(att, _workSchedule)) {
           lateEmployees.add(emp);
         } else {
           presentEmployees.add(emp);
@@ -3510,10 +3577,8 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
       } else if (isOnLeave) {
         leaveEmployees.add(emp);
       } else if (shouldCheckAbsent) {
-        // Real dynamic data: only dates with real attendance records can have absent staff
         absentEmployees.add(emp);
       } else if (isFutureDate && !isLeaveOrOff) {
-        // Upcoming shift scheduled for this employee
         presentEmployees.add(emp);
       }
     }
@@ -4394,7 +4459,19 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
               timingInfo = 'Half Day shift';
             }
           } else if (_selectedTrendStatusTab == 'leave') {
-            timingInfo = 'Approved time off';
+            final empId = emp.userId.isNotEmpty ? emp.userId : emp.id;
+            final approvedMatch = _leaves.where(
+              (l) =>
+                  l.isApproved &&
+                  (dateStr.isEmpty || l.coversDate(dateStr)) &&
+                  (l.userId == emp.userId ||
+                      l.userId == emp.id ||
+                      l.userId == emp.username),
+            );
+            final leaveTypeLabel = approvedMatch.isNotEmpty
+                ? approvedMatch.first.displayType
+                : 'Approved Leave';
+            timingInfo = 'ID: $empId • $leaveTypeLabel';
           } else if (isFutureDate && _selectedTrendStatusTab == 'present') {
             timingInfo = 'Upcoming Shift: Starts ${_workSchedule.checkInTime}';
           } else if (_selectedTrendFilter == 'Month') {
@@ -4815,7 +4892,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
   // TAB 1: EMPLOYEES DIRECTORY (Image 1, Screen 3)
   // ---------------------------------------------------------
   Widget _buildEmployeesTab() {
-    List<UserModel> filtered = _users;
+    List<UserModel> filtered = _allNonAdminEmployees;
 
     // Search text filter
     if (_employeeSearchQuery.isNotEmpty) {
@@ -4853,13 +4930,10 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
           .toList();
     }
 
-    // Role filter matching website UsersModule.jsx
+    // Role filter matching website UsersModule.jsx (owner excluded from employee list)
     if (_selectedEmployeeRoleFilter != 'all') {
       filtered = filtered.where((u) {
         final r = u.role.toLowerCase().trim();
-        if (_selectedEmployeeRoleFilter == 'owner') {
-          return r == 'owner' || r == 'param';
-        }
         return r == _selectedEmployeeRoleFilter;
       }).toList();
     }
@@ -4894,37 +4968,37 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                 padding: const EdgeInsets.symmetric(
                   horizontal: 14,
                   vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: CeladonColors.primary,
-                    borderRadius: BorderRadius.circular(10),
-                    boxShadow: [
-                      BoxShadow(
-                        color: CeladonColors.primary.withValues(alpha: 0.25),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
+                ),
+                decoration: BoxDecoration(
+                  color: CeladonColors.primary,
+                  borderRadius: BorderRadius.circular(10),
+                  boxShadow: [
+                    BoxShadow(
+                      color: CeladonColors.primary.withValues(alpha: 0.25),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: const [
+                    Icon(Icons.add_rounded, size: 16, color: Colors.white),
+                    SizedBox(width: 4),
+                    Text(
+                      'Add Employee',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                        letterSpacing: 0.1,
                       ),
-                    ],
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: const [
-                      Icon(Icons.add_rounded, size: 16, color: Colors.white),
-                      SizedBox(width: 4),
-                      Text(
-                        'Add Employee',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                          letterSpacing: 0.1,
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
+          ),
           const SizedBox(height: 14),
 
           // Search Bar & Filter Button (Exact Match to User Image 2)
@@ -6325,7 +6399,10 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                 children: [
                   IconButton(
                     padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                    constraints: const BoxConstraints(
+                      minWidth: 36,
+                      minHeight: 36,
+                    ),
                     icon: const Icon(
                       Icons.arrow_back_rounded,
                       color: CeladonColors.textPrimary,
@@ -6780,68 +6857,76 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
 
               final birthdayEmployees = _getBirthdayEmployees(dayDate);
               final hasBirthday = birthdayEmployees.isNotEmpty;
-              final event = _getCompanyEventOnDate(dayDate);
-              final isEvent = event != null;
-              final holiday = _getHolidayOnDate(dayDate);
-              final isHoliday = holiday != null;
+              final events = _getCompanyEventsOnDate(dayDate);
+              final isEvent = events.isNotEmpty;
+              final holidays = _getHolidaysOnDate(dayDate);
+              final isHoliday = holidays.isNotEmpty;
               final isLeaveOrOff = _isNonWorkingOrLeave(dayDate);
 
+              final List<Color> dayColors = [
+                if (hasBirthday) const Color(0xFFF59E0B),
+                if (isEvent) const Color(0xFF7C3AED),
+                if (isHoliday) const Color(0xFF475569),
+              ];
+
               Color bgColor = Colors.transparent;
+              Gradient? bgGradient;
               Color borderColor = Colors.transparent;
               Color textColor = CeladonColors.textPrimary;
               List<BoxShadow>? shadows;
               VoidCallback? onTapAction;
 
-              if (hasBirthday) {
-                // Gold color for employee birthday (tap to view employee details)
-                bgColor = const Color(0xFFF59E0B);
-                borderColor = const Color(0xFFFBBF24);
+              if (dayColors.isNotEmpty) {
+                if (dayColors.length > 1) {
+                  bgGradient = LinearGradient(
+                    colors: dayColors,
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  );
+                } else {
+                  bgColor = dayColors.first;
+                }
+                borderColor = dayColors.first;
                 textColor = Colors.white;
                 shadows = [
                   BoxShadow(
-                    color: const Color(0xFFF59E0B).withValues(alpha: 0.5),
-                    blurRadius: 8,
-                  ),
-                ];
-                onTapAction = () =>
-                    _showBirthdayEmployeesDialog(dayDate, birthdayEmployees);
-              } else if (isEvent) {
-                // Pinned Violet color for company event (tap displays professional details)
-                bgColor = const Color(0xFF7C3AED);
-                borderColor = const Color(0xFF8B5CF6);
-                textColor = Colors.white;
-                shadows = [
-                  BoxShadow(
-                    color: const Color(0xFF7C3AED).withValues(alpha: 0.45),
+                    color: dayColors.first.withValues(alpha: 0.4),
                     blurRadius: 8,
                     offset: const Offset(0, 2),
                   ),
                 ];
-                onTapAction = () {
-                  setState(() => _selectedCalendarDate = dayDate);
-                  _showEventDetailsDialog(event);
-                };
-              } else if (isHoliday) {
-                // Pinned Dark Grey color for added company holiday (tap displays professional details)
-                bgColor = CeladonColors.holidayDark;
-                borderColor = const Color(0xFF1E293B);
-                textColor = Colors.white;
-                shadows = [
-                  BoxShadow(
-                    color: CeladonColors.holidayDark.withValues(alpha: 0.35),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ];
-                onTapAction = () {
-                  setState(() => _selectedCalendarDate = dayDate);
-                  _showHolidayDetailsDialog(holiday);
-                };
+
+                final totalItems =
+                    birthdayEmployees.length + events.length + holidays.length;
+                if (totalItems > 1) {
+                  onTapAction = () {
+                    setState(() => _selectedCalendarDate = dayDate);
+                    _showDayCalendarItemsDialog(
+                      dayDate,
+                      birthdayEmployees,
+                      events,
+                      holidays,
+                    );
+                  };
+                } else if (hasBirthday) {
+                  onTapAction = () =>
+                      _showBirthdayEmployeesDialog(dayDate, birthdayEmployees);
+                } else if (isEvent) {
+                  onTapAction = () {
+                    setState(() => _selectedCalendarDate = dayDate);
+                    _showEventDetailsDialog(events.first);
+                  };
+                } else {
+                  onTapAction = () {
+                    setState(() => _selectedCalendarDate = dayDate);
+                    _showHolidayDetailsDialog(holidays.first);
+                  };
+                }
               } else if (isLeaveOrOff) {
-                // Soft slate grey for weekly non-working days (unclickable: locked)
-                bgColor = CeladonColors.holidayLight;
-                borderColor = CeladonColors.holidayBorder;
-                textColor = CeladonColors.holidayGrey;
+                // Dark slate grey for weekly non-working days (unclickable: locked)
+                bgColor = const Color(0xFF475569);
+                borderColor = const Color(0xFF334155);
+                textColor = Colors.white;
                 onTapAction = null;
               } else {
                 // Regular working day
@@ -6869,7 +6954,8 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                 onTap: onTapAction,
                 child: Container(
                   decoration: BoxDecoration(
-                    color: bgColor,
+                    color: bgGradient == null ? bgColor : null,
+                    gradient: bgGradient,
                     borderRadius: BorderRadius.circular(
                       6,
                     ), // Square shape in calendar
@@ -6901,29 +6987,36 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                             color: textColor,
                           ),
                         ),
-                        if (hasBirthday)
-                          const Text(
-                            '🎂',
-                            style: TextStyle(fontSize: 8, height: 0.8),
-                          )
-                        else if (isEvent)
-                          const Text(
-                            '★',
-                            style: TextStyle(
-                              fontSize: 8,
-                              height: 0.8,
-                              color: Colors.white,
-                            ),
-                          )
-                        else if (isHoliday)
-                          Container(
-                            margin: const EdgeInsets.only(top: 1.5),
-                            width: 4.5,
-                            height: 4.5,
-                            decoration: const BoxDecoration(
-                              color: Colors.white,
-                              shape: BoxShape.circle,
-                            ),
+                        if (hasBirthday || isEvent || isHoliday)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              if (hasBirthday)
+                                const Text(
+                                  '🎂',
+                                  style: TextStyle(fontSize: 8, height: 0.8),
+                                ),
+                              if (isEvent)
+                                const Text(
+                                  '★',
+                                  style: TextStyle(
+                                    fontSize: 8,
+                                    height: 0.8,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              if (isHoliday && !hasBirthday && !isEvent)
+                                Container(
+                                  margin: const EdgeInsets.only(top: 1.5),
+                                  width: 4.5,
+                                  height: 4.5,
+                                  decoration: const BoxDecoration(
+                                    color: Colors.white,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                            ],
                           ),
                       ],
                     ),
@@ -6942,12 +7035,160 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
             children: [
               _buildCalendarLegendDot(CeladonColors.primary, 'Working Day'),
               _buildCalendarLegendDot(const Color(0xFF7C3AED), 'Event ★'),
-              _buildCalendarLegendDot(
-                CeladonColors.holidayDark,
-                'Holiday / Off',
-              ),
+              _buildCalendarLegendDot(const Color(0xFF475569), 'Weekly Off'),
               _buildCalendarLegendDot(const Color(0xFFF59E0B), 'Birthday 🎂'),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showDayCalendarItemsDialog(
+    DateTime date,
+    List<UserModel> birthdays,
+    List<CompanyEventModel> events,
+    List<HolidayModel> holidays,
+  ) {
+    final dateLabel =
+        '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: CeladonColors.cardBackground,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Text(
+          'Events on $dateLabel',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w800,
+            color: CeladonColors.textPrimary,
+          ),
+        ),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (holidays.isNotEmpty) ...[
+                  Text(
+                    'HOLIDAYS',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: CeladonColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  ...holidays.map(
+                    (h) => ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const CircleAvatar(
+                        radius: 12,
+                        backgroundColor: Color(0xFF475569),
+                        child: Icon(
+                          Icons.beach_access_rounded,
+                          size: 13,
+                          color: Colors.white,
+                        ),
+                      ),
+                      title: Text(
+                        h.name,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: (h.description ?? '').isNotEmpty
+                          ? Text(h.description!)
+                          : null,
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _showHolidayDetailsDialog(h);
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                if (events.isNotEmpty) ...[
+                  Text(
+                    'COMPANY EVENTS',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: CeladonColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  ...events.map(
+                    (e) => ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const CircleAvatar(
+                        radius: 12,
+                        backgroundColor: Color(0xFF7C3AED),
+                        child: Icon(
+                          Icons.star_rounded,
+                          size: 14,
+                          color: Colors.white,
+                        ),
+                      ),
+                      title: Text(
+                        e.name,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: e.description.isNotEmpty
+                          ? Text(e.description)
+                          : null,
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _showEventDetailsDialog(e);
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                if (birthdays.isNotEmpty) ...[
+                  Text(
+                    'BIRTHDAYS',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: CeladonColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  ...birthdays.map(
+                    (b) => ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const CircleAvatar(
+                        radius: 12,
+                        backgroundColor: Color(0xFFF59E0B),
+                        child: Text('🎂', style: TextStyle(fontSize: 11)),
+                      ),
+                      title: Text(
+                        b.name,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        (b.department ?? '').isNotEmpty
+                            ? b.department!
+                            : b.role,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
           ),
         ],
       ),
@@ -7708,7 +7949,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                                     );
                                 setState(() {
                                   _holidays.removeWhere(
-                                    (x) => x.date == dateStr,
+                                    (x) => x.id == holiday.id,
                                   );
                                   _holidays.add(holiday);
                                   _currentCalendarMonth = DateTime(
@@ -7788,9 +8029,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
       description: holiday.description,
       onDelete: () async {
         setState(() {
-          _holidays.removeWhere(
-            (h) => h.id == holiday.id || h.date == holiday.date,
-          );
+          _holidays.removeWhere((h) => h.id == holiday.id);
         });
         await _attendanceService.deleteHoliday(holiday.id);
         if (mounted) {
@@ -8122,7 +8361,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                                 );
                                 setState(() {
                                   _companyEvents.removeWhere(
-                                    (e) => e.date == dateStr,
+                                    (e) => e.id == event.id,
                                   );
                                   _companyEvents.add(event);
                                   _currentCalendarMonth = DateTime(
@@ -8203,9 +8442,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
       salaryDeduction: event.salaryDeduction,
       onDelete: () async {
         setState(() {
-          _companyEvents.removeWhere(
-            (e) => e.id == event.id || e.date == event.date,
-          );
+          _companyEvents.removeWhere((e) => e.id == event.id);
         });
         await _attendanceService.deleteHoliday(event.id);
         if (mounted) {
@@ -8223,7 +8460,9 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
   // ---------------------------------------------------------
   // TAB 3: LEAVE MANAGEMENT (Searchable by Employee across All Statuses)
   // ---------------------------------------------------------
-  int _selectedLeaveStatusFilter = 0; // 0=All, 1=Pending, 2=Approved, 3=Rejected
+  int _selectedLeaveStatusFilter =
+      0; // 0=All, 1=Pending, 2=Approved, 3=Rejected
+  DateTime? _selectedLeaveFilterDate;
 
   void _showLeavePolicySheet() async {
     final leaveService = LeaveService();
@@ -8238,24 +8477,10 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
 
     bool casualEnabled = currentPolicy.casualLeave.enabled;
     double casualMonthly = currentPolicy.casualLeave.monthlyEntitlement;
-    bool casualCarry = currentPolicy.casualLeave.carryForward;
-    double casualMaxCarry = currentPolicy.casualLeave.maxCarryForward;
-    bool casualRequiresApproval = currentPolicy.casualLeave.requiresApproval;
-    double casualUnapprovedDeduction = currentPolicy.casualLeave.unapprovedDeductionRate;
-
     bool sickEnabled = currentPolicy.sickLeave.enabled;
     double sickMonthly = currentPolicy.sickLeave.monthlyEntitlement;
-    bool sickCarry = currentPolicy.sickLeave.carryForward;
-    double sickMaxCarry = currentPolicy.sickLeave.maxCarryForward;
-    bool sickRequiresApproval = currentPolicy.sickLeave.requiresApproval;
-    double sickUnapprovedDeduction = currentPolicy.sickLeave.unapprovedDeductionRate;
-
-    bool unpaidEnabled = currentPolicy.unpaidLeave.enabled;
-    double unpaidApprovedDeduction = currentPolicy.unpaidLeave.approvedDeductionRate;
-    double unpaidUnapprovedDeduction = currentPolicy.unpaidLeave.unapprovedDeductionRate;
-    bool unpaidSameDeduction = currentPolicy.unpaidLeave.sameDeductionRate;
-
-    int activeTab = 0; // 0=Casual, 1=Sick, 2=Unpaid, 3=Summary
+    bool carryForwardEnabled = currentPolicy.carryForwardEnabled;
+    double maxCarryForwardBalance = currentPolicy.maxCarryForwardBalance;
 
     showModalBottomSheet(
       context: context,
@@ -8267,7 +8492,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
       builder: (ctx) => StatefulBuilder(
         builder: (context, setSheetState) {
           return SizedBox(
-            height: MediaQuery.of(context).size.height * 0.90,
+            height: MediaQuery.of(context).size.height * 0.88,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
               child: Column(
@@ -8312,7 +8537,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                     ],
                   ),
                   const Text(
-                    'Configure paid entitlements, carry-forward rules & salary deductions',
+                    'Configure Casual Leave, Sick Leave, monthly allowances & carry-forward rules',
                     style: TextStyle(
                       fontSize: 11.5,
                       color: CeladonColors.textMuted,
@@ -8320,107 +8545,250 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                   ),
                   const SizedBox(height: 14),
 
-                  // Policy section tabs
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        _buildSegmentChip('Casual Leave', 0, activeTab, (i) => setSheetState(() => activeTab = i)),
-                        const SizedBox(width: 8),
-                        _buildSegmentChip('Sick Leave', 1, activeTab, (i) => setSheetState(() => activeTab = i)),
-                        const SizedBox(width: 8),
-                        _buildSegmentChip('Unpaid & Deductions', 2, activeTab, (i) => setSheetState(() => activeTab = i)),
-                        const SizedBox(width: 8),
-                        _buildSegmentChip('Live Summary', 3, activeTab, (i) => setSheetState(() => activeTab = i)),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-
-                  // Tab content
                   Expanded(
                     child: SingleChildScrollView(
-                      child: activeTab == 0
-                          ? _buildLeaveTypePolicyEditor(
-                              typeName: 'Casual Leave',
-                              tag: 'Paid Leave',
-                              enabled: casualEnabled,
-                              monthly: casualMonthly,
-                              carry: casualCarry,
-                              maxCarry: casualMaxCarry,
-                              requiresApproval: casualRequiresApproval,
-                              unapprovedDeduction: casualUnapprovedDeduction,
-                              onChanged: ({enabled, monthly, carry, maxCarry, requiresApproval, unapprovedDeduction}) {
-                                setSheetState(() {
-                                  if (enabled != null) casualEnabled = enabled;
-                                  if (monthly != null) casualMonthly = monthly;
-                                  if (carry != null) casualCarry = carry;
-                                  if (maxCarry != null) casualMaxCarry = maxCarry;
-                                  if (requiresApproval != null) {
-                                    casualRequiresApproval = requiresApproval;
-                                    if (!requiresApproval) casualUnapprovedDeduction = 0.0;
-                                  }
-                                  if (unapprovedDeduction != null) casualUnapprovedDeduction = unapprovedDeduction;
-                                });
-                              },
-                            )
-                          : activeTab == 1
-                              ? _buildLeaveTypePolicyEditor(
-                                  typeName: 'Sick Leave',
-                                  tag: 'Paid Leave',
-                                  enabled: sickEnabled,
-                                  monthly: sickMonthly,
-                                  carry: sickCarry,
-                                  maxCarry: sickMaxCarry,
-                                  requiresApproval: sickRequiresApproval,
-                                  unapprovedDeduction: sickUnapprovedDeduction,
-                                  onChanged: ({enabled, monthly, carry, maxCarry, requiresApproval, unapprovedDeduction}) {
-                                    setSheetState(() {
-                                      if (enabled != null) sickEnabled = enabled;
-                                      if (monthly != null) sickMonthly = monthly;
-                                      if (carry != null) sickCarry = carry;
-                                      if (maxCarry != null) sickMaxCarry = maxCarry;
-                                      if (requiresApproval != null) {
-                                        sickRequiresApproval = requiresApproval;
-                                        if (!requiresApproval) sickUnapprovedDeduction = 0.0;
-                                      }
-                                      if (unapprovedDeduction != null) sickUnapprovedDeduction = unapprovedDeduction;
-                                    });
-                                  },
-                                )
-                              : activeTab == 2
-                                  ? _buildUnpaidPolicyEditor(
-                                      enabled: unpaidEnabled,
-                                      approvedDeduction: unpaidApprovedDeduction,
-                                      unapprovedDeduction: unpaidUnapprovedDeduction,
-                                      sameDeduction: unpaidSameDeduction,
-                                      onChanged: ({enabled, approvedDeduction, unapprovedDeduction, sameDeduction}) {
-                                        setSheetState(() {
-                                          if (enabled != null) unpaidEnabled = enabled;
-                                          if (approvedDeduction != null) unpaidApprovedDeduction = approvedDeduction;
-                                          if (unapprovedDeduction != null) unpaidUnapprovedDeduction = unapprovedDeduction;
-                                          if (sameDeduction != null) unpaidSameDeduction = sameDeduction;
-                                        });
-                                      },
-                                    )
-                                  : _buildLeavePolicySummaryView(
-                                      casualEnabled: casualEnabled,
-                                      casualMonthly: casualMonthly,
-                                      casualCarry: casualCarry,
-                                      casualMaxCarry: casualMaxCarry,
-                                      sickEnabled: sickEnabled,
-                                      sickMonthly: sickMonthly,
-                                      sickCarry: sickCarry,
-                                      sickMaxCarry: sickMaxCarry,
-                                      unpaidEnabled: unpaidEnabled,
-                                      unpaidApprovedRate: unpaidApprovedDeduction,
-                                      unpaidUnapprovedRate: unpaidSameDeduction ? unpaidApprovedDeduction : unpaidUnapprovedDeduction,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          // Paid leave info banner
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: CeladonColors.primaryLight.withValues(
+                                alpha: 0.45,
+                              ),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: CeladonColors.primary.withValues(
+                                  alpha: 0.25,
+                                ),
+                              ),
+                            ),
+                            child: const Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(
+                                  Icons.info_outline_rounded,
+                                  color: CeladonColors.primary,
+                                  size: 18,
+                                ),
+                                SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Enabled Casual Leave and Sick Leave do not result in salary deduction when taken within the employee\'s approved paid-leave balance.',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: CeladonColors.textPrimary,
+                                      height: 1.35,
                                     ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+
+                          // Casual Leave
+                          _buildSimplePaidLeaveCard(
+                            title: 'Casual Leave',
+                            enabled: casualEnabled,
+                            monthly: casualMonthly,
+                            onToggle: (val) =>
+                                setSheetState(() => casualEnabled = val),
+                            onMonthlyChanged: (val) =>
+                                setSheetState(() => casualMonthly = val),
+                          ),
+                          const SizedBox(height: 12),
+
+                          // Sick Leave
+                          _buildSimplePaidLeaveCard(
+                            title: 'Sick Leave',
+                            enabled: sickEnabled,
+                            monthly: sickMonthly,
+                            onToggle: (val) =>
+                                setSheetState(() => sickEnabled = val),
+                            onMonthlyChanged: (val) =>
+                                setSheetState(() => sickMonthly = val),
+                          ),
+                          const SizedBox(height: 12),
+
+                          // Carry-Forward Configuration
+                          Container(
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: CeladonColors.background,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: CeladonColors.border),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                SwitchListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: const Text(
+                                    'Carry Forward Unused Paid Leave',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 14,
+                                      color: CeladonColors.textPrimary,
+                                    ),
+                                  ),
+                                  subtitle: const Text(
+                                    'Unused monthly Casual & Sick leave carries forward up to the combined cap',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: CeladonColors.textMuted,
+                                    ),
+                                  ),
+                                  activeThumbColor: CeladonColors.primary,
+                                  value: carryForwardEnabled,
+                                  onChanged: (val) => setSheetState(
+                                    () => carryForwardEnabled = val,
+                                  ),
+                                ),
+                                if (carryForwardEnabled) ...[
+                                  const Divider(
+                                    height: 16,
+                                    color: CeladonColors.border,
+                                  ),
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      const Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              'Max Combined Balance',
+                                              style: TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 13,
+                                                color:
+                                                    CeladonColors.textPrimary,
+                                              ),
+                                            ),
+                                            SizedBox(height: 2),
+                                            Text(
+                                              'Total Casual + Sick balance will never exceed this cap',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                color: CeladonColors.textMuted,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      Row(
+                                        children: [
+                                          IconButton(
+                                            icon: const Icon(
+                                              Icons
+                                                  .remove_circle_outline_rounded,
+                                              color: CeladonColors.primary,
+                                              size: 22,
+                                            ),
+                                            onPressed:
+                                                maxCarryForwardBalance > 1
+                                                ? () => setSheetState(
+                                                    () =>
+                                                        maxCarryForwardBalance -=
+                                                            1,
+                                                  )
+                                                : null,
+                                          ),
+                                          Text(
+                                            '${maxCarryForwardBalance.toInt()} days',
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                              fontSize: 14,
+                                              color: CeladonColors.textPrimary,
+                                            ),
+                                          ),
+                                          IconButton(
+                                            icon: const Icon(
+                                              Icons.add_circle_outline_rounded,
+                                              color: CeladonColors.primary,
+                                              size: 22,
+                                            ),
+                                            onPressed: () => setSheetState(
+                                              () => maxCarryForwardBalance += 1,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+
+                          // Unpaid Leave (Always Available)
+                          Container(
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: CeladonColors.background,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: CeladonColors.border),
+                            ),
+                            child: Row(
+                              children: [
+                                const Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Unpaid Leave',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 14,
+                                          color: CeladonColors.textPrimary,
+                                        ),
+                                      ),
+                                      SizedBox(height: 2),
+                                      Text(
+                                        'Always available to employees and cannot be disabled',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: CeladonColors.textMuted,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: CeladonColors.primary.withValues(
+                                      alpha: 0.12,
+                                    ),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: const Text(
+                                    'Always On',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: CeladonColors.primary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
 
                   const SizedBox(height: 12),
-                  // Action buttons: Save & Cancel
                   Row(
                     children: [
                       Expanded(
@@ -8428,7 +8796,9 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                           onPressed: () => Navigator.pop(ctx),
                           style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
                           ),
                           child: const Text(
                             'Cancel',
@@ -8444,27 +8814,32 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                         child: ElevatedButton(
                           onPressed: () async {
                             final newPolicy = {
+                              'carryForwardEnabled': carryForwardEnabled,
+                              'maxCarryForwardBalance': maxCarryForwardBalance,
                               'casualLeave': {
                                 'enabled': casualEnabled,
                                 'monthlyEntitlement': casualMonthly,
-                                'carryForward': casualCarry,
-                                'maxCarryForward': casualMaxCarry,
-                                'requiresApproval': casualRequiresApproval,
-                                'unapprovedDeductionRate': casualUnapprovedDeduction,
+                                'carryForward': carryForwardEnabled,
+                                'maxCarryForward': maxCarryForwardBalance,
+                                'requiresApproval': true,
                               },
                               'sickLeave': {
                                 'enabled': sickEnabled,
                                 'monthlyEntitlement': sickMonthly,
-                                'carryForward': sickCarry,
-                                'maxCarryForward': sickMaxCarry,
-                                'requiresApproval': sickRequiresApproval,
-                                'unapprovedDeductionRate': sickUnapprovedDeduction,
+                                'carryForward': carryForwardEnabled,
+                                'maxCarryForward': maxCarryForwardBalance,
+                                'requiresApproval': true,
                               },
                               'unpaidLeave': {
-                                'enabled': unpaidEnabled,
-                                'approvedDeductionRate': unpaidApprovedDeduction,
-                                'unapprovedDeductionRate': unpaidSameDeduction ? unpaidApprovedDeduction : unpaidUnapprovedDeduction,
-                                'sameDeductionRate': unpaidSameDeduction,
+                                'enabled': true,
+                                'approvedDeductionRate': currentPolicy
+                                    .unpaidLeave
+                                    .approvedDeductionRate,
+                                'unapprovedDeductionRate': currentPolicy
+                                    .unpaidLeave
+                                    .unapprovedDeductionRate,
+                                'sameDeductionRate':
+                                    currentPolicy.unpaidLeave.sameDeductionRate,
                               },
                             };
                             final messenger = ScaffoldMessenger.of(context);
@@ -8476,7 +8851,9 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                                 messenger.showSnackBar(
                                   const SnackBar(
                                     backgroundColor: CeladonColors.primary,
-                                    content: Text('Company Leave Policy saved and activated successfully!'),
+                                    content: Text(
+                                      'Company Leave Policy saved and activated successfully!',
+                                    ),
                                   ),
                                 );
                                 _loadCompanyData();
@@ -8484,7 +8861,10 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                             } catch (e) {
                               if (mounted) {
                                 messenger.showSnackBar(
-                                  SnackBar(backgroundColor: Colors.red, content: Text('Error: $e')),
+                                  SnackBar(
+                                    backgroundColor: Colors.red,
+                                    content: Text('Error: $e'),
+                                  ),
                                 );
                               }
                             }
@@ -8493,10 +8873,15 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                             backgroundColor: CeladonColors.primary,
                             foregroundColor: Colors.white,
                             padding: const EdgeInsets.symmetric(vertical: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
                             elevation: 0,
                           ),
-                          child: const Text('Save Policy', style: TextStyle(fontWeight: FontWeight.w800)),
+                          child: const Text(
+                            'Save Policy',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
                         ),
                       ),
                     ],
@@ -8510,393 +8895,106 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
     );
   }
 
-  Widget _buildLeaveTypePolicyEditor({
-    required String typeName,
-    required String tag,
+  Widget _buildSimplePaidLeaveCard({
+    required String title,
     required bool enabled,
     required double monthly,
-    required bool carry,
-    required double maxCarry,
-    required bool requiresApproval,
-    required double unapprovedDeduction,
-    required Function({
-      bool? enabled,
-      double? monthly,
-      bool? carry,
-      double? maxCarry,
-      bool? requiresApproval,
-      double? unapprovedDeduction,
-    }) onChanged,
-  }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // Enable switch tile
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(
-            'Enable $typeName',
-            style: const TextStyle(fontWeight: FontWeight.w800, color: CeladonColors.textPrimary, fontSize: 14.5),
-          ),
-          subtitle: Text(
-            'Allow employees to request $typeName and view balance cards',
-            style: const TextStyle(fontSize: 11.5, color: CeladonColors.textMuted),
-          ),
-          activeThumbColor: CeladonColors.primary,
-          value: enabled,
-          onChanged: (val) => onChanged(enabled: val),
-        ),
-        const Divider(height: 20, color: CeladonColors.border),
-
-        if (enabled) ...[
-          // Monthly entitlement
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Monthly Entitlement', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: CeladonColors.textPrimary)),
-                    const SizedBox(height: 2),
-                    const Text('Days employees receive per month', style: TextStyle(fontSize: 11, color: CeladonColors.textMuted)),
-                  ],
-                ),
-              ),
-              Row(
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.remove_circle_outline_rounded, color: CeladonColors.primary, size: 22),
-                    onPressed: monthly > 0.5 ? () => onChanged(monthly: monthly - 0.5) : null,
-                  ),
-                  Text('${monthly.toStringAsFixed(1)} days', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: CeladonColors.textPrimary)),
-                  IconButton(
-                    icon: const Icon(Icons.add_circle_outline_rounded, color: CeladonColors.primary, size: 22),
-                    onPressed: () => onChanged(monthly: monthly + 0.5),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-
-          // Carry forward toggle
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Carry Forward Unused Leave', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: CeladonColors.textPrimary)),
-            subtitle: const Text('Add unused leave to subsequent months in the year', style: TextStyle(fontSize: 11, color: CeladonColors.textMuted)),
-            activeThumbColor: CeladonColors.primary,
-            value: carry,
-            onChanged: (val) => onChanged(carry: val),
-          ),
-
-          if (carry) ...[
-            const SizedBox(height: 6),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Maximum Carry Forward', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: CeladonColors.textPrimary)),
-                      const SizedBox(height: 2),
-                      const Text('Upper cap on accumulated days', style: TextStyle(fontSize: 11, color: CeladonColors.textMuted)),
-                    ],
-                  ),
-                ),
-                Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.remove_circle_outline_rounded, color: CeladonColors.primary, size: 22),
-                      onPressed: maxCarry > 1 ? () => onChanged(maxCarry: maxCarry - 1) : null,
-                    ),
-                    Text('${maxCarry.toInt()} days', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: CeladonColors.textPrimary)),
-                    IconButton(
-                      icon: const Icon(Icons.add_circle_outline_rounded, color: CeladonColors.primary, size: 22),
-                      onPressed: () => onChanged(maxCarry: maxCarry + 1),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ],
-          const Divider(height: 20, color: CeladonColors.border),
-
-          // Requires approval
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Require Company Approval', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: CeladonColors.textPrimary)),
-            subtitle: const Text('Leave is only considered paid upon owner approval', style: TextStyle(fontSize: 11, color: CeladonColors.textMuted)),
-            activeThumbColor: CeladonColors.primary,
-            value: requiresApproval,
-            onChanged: (val) => onChanged(
-              requiresApproval: val,
-              unapprovedDeduction: val ? (unapprovedDeduction > 0 ? unapprovedDeduction : 100.0) : 0.0,
-            ),
-          ),
-          const SizedBox(height: 8),
-
-          // Unapproved deduction rate (Disabled if Require Approval is off)
-          Opacity(
-            opacity: requiresApproval ? 1.0 : 0.45,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Unapproved Absence Deduction', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: CeladonColors.textPrimary)),
-                      const SizedBox(height: 2),
-                      Text(
-                        requiresApproval
-                            ? 'Deduction rate if taken without approval'
-                            : 'Disabled (Approval not required for this leave)',
-                        style: const TextStyle(fontSize: 11, color: CeladonColors.textMuted),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: requiresApproval ? CeladonColors.background : CeladonColors.borderLight,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: CeladonColors.border),
-                  ),
-                  child: Text(
-                    requiresApproval ? '${unapprovedDeduction.toInt()}%' : 'Disabled',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 13,
-                      color: requiresApproval ? CeladonColors.error : CeladonColors.textMuted,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _buildUnpaidPolicyEditor({
-    required bool enabled,
-    required double approvedDeduction,
-    required double unapprovedDeduction,
-    required bool sameDeduction,
-    required Function({
-      bool? enabled,
-      double? approvedDeduction,
-      double? unapprovedDeduction,
-      bool? sameDeduction,
-    }) onChanged,
-  }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Enable Unpaid Leave', style: TextStyle(fontWeight: FontWeight.w800, color: CeladonColors.textPrimary, fontSize: 14.5)),
-          subtitle: const Text('Allow employees to request Unpaid Leave without monthly quota limits', style: TextStyle(fontSize: 11.5, color: CeladonColors.textMuted)),
-          activeThumbColor: CeladonColors.primary,
-          value: enabled,
-          onChanged: (val) => onChanged(enabled: val),
-        ),
-        const Divider(height: 20, color: CeladonColors.border),
-
-        if (enabled) ...[
-          // Approved Unpaid Leave deduction %
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Approved Unpaid Deduction %', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: CeladonColors.textPrimary)),
-                    const SizedBox(height: 2),
-                    const Text('Percentage of daily salary deducted per approved day', style: TextStyle(fontSize: 11, color: CeladonColors.textMuted)),
-                  ],
-                ),
-              ),
-              Row(
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.remove_circle_outline_rounded, color: CeladonColors.primary, size: 22),
-                    onPressed: approvedDeduction > 25 ? () => onChanged(approvedDeduction: approvedDeduction - 25) : null,
-                  ),
-                  Text('${approvedDeduction.toInt()}%', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: CeladonColors.textPrimary)),
-                  IconButton(
-                    icon: const Icon(Icons.add_circle_outline_rounded, color: CeladonColors.primary, size: 22),
-                    onPressed: approvedDeduction < 100 ? () => onChanged(approvedDeduction: approvedDeduction + 25) : null,
-                  ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-
-          // Same deduction rate toggle
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Use Same Rate for Unapproved Absence', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: CeladonColors.textPrimary)),
-            subtitle: const Text('Match approved unpaid deduction rate with unapproved absence deduction rate', style: TextStyle(fontSize: 11, color: CeladonColors.textMuted)),
-            activeThumbColor: CeladonColors.primary,
-            value: sameDeduction,
-            onChanged: (val) => onChanged(sameDeduction: val),
-          ),
-
-          if (!sameDeduction) ...[
-            const SizedBox(height: 6),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Unapproved Absence Deduction %', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: CeladonColors.textPrimary)),
-                      const SizedBox(height: 2),
-                      const Text('Deduction rate for unapproved absences', style: TextStyle(fontSize: 11, color: CeladonColors.textMuted)),
-                    ],
-                  ),
-                ),
-                Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.remove_circle_outline_rounded, color: CeladonColors.primary, size: 22),
-                      onPressed: unapprovedDeduction > 25 ? () => onChanged(unapprovedDeduction: unapprovedDeduction - 25) : null,
-                    ),
-                    Text('${unapprovedDeduction.toInt()}%', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: CeladonColors.error)),
-                    IconButton(
-                      icon: const Icon(Icons.add_circle_outline_rounded, color: CeladonColors.primary, size: 22),
-                      onPressed: unapprovedDeduction < 100 ? () => onChanged(unapprovedDeduction: unapprovedDeduction + 25) : null,
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 14),
-
-          // Working-day formula explanation card
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: CeladonColors.background,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: CeladonColors.border),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: const [
-                Row(
-                  children: [
-                    Icon(Icons.calculate_rounded, color: CeladonColors.primary, size: 16),
-                    SizedBox(width: 6),
-                    Text('Working-Day Deduction Engine', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: CeladonColors.textPrimary)),
-                  ],
-                ),
-                SizedBox(height: 6),
-                Text(
-                  '• Daily Salary = Monthly Salary ÷ Applicable Working Days in Month\n'
-                  '• Leave Deduction = Daily Salary × Leave Days × Deduction %\n'
-                  '• Divisor excludes company holidays & weekly offs.',
-                  style: TextStyle(fontSize: 11, color: CeladonColors.textSecondary, height: 1.4),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _buildLeavePolicySummaryView({
-    required bool casualEnabled,
-    required double casualMonthly,
-    required bool casualCarry,
-    required double casualMaxCarry,
-    required bool sickEnabled,
-    required double sickMonthly,
-    required bool sickCarry,
-    required double sickMaxCarry,
-    required bool unpaidEnabled,
-    required double unpaidApprovedRate,
-    required double unpaidUnapprovedRate,
+    required ValueChanged<bool> onToggle,
+    required ValueChanged<double> onMonthlyChanged,
   }) {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: CeladonColors.background,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: CeladonColors.border),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('Configured Policy Summary', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: CeladonColors.textPrimary)),
-          const SizedBox(height: 10),
-          _buildSummaryRow('Casual Leave (Paid):', casualEnabled ? '${casualMonthly.toStringAsFixed(1)} days/mo${casualCarry ? ' (Carry up to ${casualMaxCarry.toInt()} days)' : ''}' : 'Disabled'),
-          const SizedBox(height: 6),
-          _buildSummaryRow('Sick Leave (Paid):', sickEnabled ? '${sickMonthly.toStringAsFixed(1)} days/mo${sickCarry ? ' (Carry up to ${sickMaxCarry.toInt()} days)' : ''}' : 'Disabled'),
-          const SizedBox(height: 6),
-          _buildSummaryRow('Unpaid Leave:', unpaidEnabled ? 'Enabled (${unpaidApprovedRate.toInt()}% deduction)' : 'Disabled'),
-          const SizedBox(height: 6),
-          _buildSummaryRow('Unapproved Absence:', '${unpaidUnapprovedRate.toInt()}% daily salary deduction'),
-          const SizedBox(height: 6),
-          _buildSummaryRow('Calculation Basis:', 'Working Days (excluding weekends & holidays)'),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSummaryRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          if (constraints.maxWidth < 320) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              'Enable $title',
+              style: const TextStyle(
+                fontWeight: FontWeight.w800,
+                color: CeladonColors.textPrimary,
+                fontSize: 14.5,
+              ),
+            ),
+            subtitle: Text(
+              'Allow employees to request $title (paid within approved balance)',
+              style: const TextStyle(
+                fontSize: 11,
+                color: CeladonColors.textMuted,
+              ),
+            ),
+            activeThumbColor: CeladonColors.primary,
+            value: enabled,
+            onChanged: onToggle,
+          ),
+          if (enabled) ...[
+            const Divider(height: 16, color: CeladonColors.border),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  label,
-                  style: const TextStyle(fontSize: 11.5, color: CeladonColors.textMuted, fontWeight: FontWeight.w600),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Monthly Allowance',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                          color: CeladonColors.textPrimary,
+                        ),
+                      ),
+                      SizedBox(height: 2),
+                      Text(
+                        'Days allocated per month',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: CeladonColors.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  value,
-                  style: const TextStyle(fontSize: 11.5, color: CeladonColors.textPrimary, fontWeight: FontWeight.w800),
+                Row(
+                  children: [
+                    IconButton(
+                      icon: const Icon(
+                        Icons.remove_circle_outline_rounded,
+                        color: CeladonColors.primary,
+                        size: 22,
+                      ),
+                      onPressed: monthly > 0.5
+                          ? () => onMonthlyChanged(monthly - 0.5)
+                          : null,
+                    ),
+                    Text(
+                      '${monthly.toStringAsFixed(1)} days',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 14,
+                        color: CeladonColors.textPrimary,
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(
+                        Icons.add_circle_outline_rounded,
+                        color: CeladonColors.primary,
+                        size: 22,
+                      ),
+                      onPressed: () => onMonthlyChanged(monthly + 0.5),
+                    ),
+                  ],
                 ),
               ],
-            );
-          }
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                flex: 4,
-                child: Text(
-                  label,
-                  style: const TextStyle(fontSize: 11.5, color: CeladonColors.textMuted, fontWeight: FontWeight.w600),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                flex: 5,
-                child: Text(
-                  value,
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(fontSize: 11.5, color: CeladonColors.textPrimary, fontWeight: FontWeight.w800),
-                ),
-              ),
-            ],
-          );
-        },
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -8914,9 +9012,18 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
     return '$day $month $year, $hour:$minute $ampm';
   }
 
-    Widget _buildLeaveTab() {
+  Widget _buildLeaveTab() {
+    final String? selectedDateIso = _selectedLeaveFilterDate == null
+        ? null
+        : '${_selectedLeaveFilterDate!.year}-${_selectedLeaveFilterDate!.month.toString().padLeft(2, '0')}-${_selectedLeaveFilterDate!.day.toString().padLeft(2, '0')}';
+
     List<LeaveModel> filtered = _leaves;
-    if (_selectedLeaveStatusFilter == 1) {
+    if (selectedDateIso != null) {
+      // Date-specific view shows ONLY approved leaves covering the selected date
+      filtered = filtered
+          .where((l) => l.isApproved && l.coversDate(selectedDateIso))
+          .toList();
+    } else if (_selectedLeaveStatusFilter == 1) {
       filtered = filtered.where((l) => l.isPending).toList();
     } else if (_selectedLeaveStatusFilter == 2) {
       filtered = filtered.where((l) => l.isApproved).toList();
@@ -8969,7 +9076,10 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
               style: ElevatedButton.styleFrom(
                 backgroundColor: CeladonColors.primary,
                 foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
@@ -9010,21 +9120,106 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
           ),
           const SizedBox(height: 12),
 
-          // Filter Chips (All, Pending, Approved, Rejected)
+          // Filter Chips (All, Pending, Approved, Rejected + Date-Specific Approved Leaves)
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                _buildSegmentChip('All', 0, _selectedLeaveStatusFilter, (idx) => setState(() => _selectedLeaveStatusFilter = idx)),
-                const SizedBox(width: 8),
-                _buildSegmentChip('Pending', 1, _selectedLeaveStatusFilter, (idx) => setState(() => _selectedLeaveStatusFilter = idx)),
-                const SizedBox(width: 8),
-                _buildSegmentChip('Approved', 2, _selectedLeaveStatusFilter, (idx) => setState(() => _selectedLeaveStatusFilter = idx)),
-                const SizedBox(width: 8),
-                _buildSegmentChip('Rejected', 3, _selectedLeaveStatusFilter, (idx) => setState(() => _selectedLeaveStatusFilter = idx)),
+                if (selectedDateIso == null) ...[
+                  _buildSegmentChip(
+                    'All',
+                    0,
+                    _selectedLeaveStatusFilter,
+                    (idx) => setState(() => _selectedLeaveStatusFilter = idx),
+                  ),
+                  const SizedBox(width: 8),
+                  _buildSegmentChip(
+                    'Pending',
+                    1,
+                    _selectedLeaveStatusFilter,
+                    (idx) => setState(() => _selectedLeaveStatusFilter = idx),
+                  ),
+                  const SizedBox(width: 8),
+                  _buildSegmentChip(
+                    'Approved',
+                    2,
+                    _selectedLeaveStatusFilter,
+                    (idx) => setState(() => _selectedLeaveStatusFilter = idx),
+                  ),
+                  const SizedBox(width: 8),
+                  _buildSegmentChip(
+                    'Rejected',
+                    3,
+                    _selectedLeaveStatusFilter,
+                    (idx) => setState(() => _selectedLeaveStatusFilter = idx),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                ActionChip(
+                  avatar: Icon(
+                    Icons.calendar_today_rounded,
+                    size: 14,
+                    color: selectedDateIso != null
+                        ? Colors.white
+                        : CeladonColors.primary,
+                  ),
+                  label: Text(
+                    _selectedLeaveFilterDate == null
+                        ? 'By Date'
+                        : '${_selectedLeaveFilterDate!.day.toString().padLeft(2, '0')}/${_selectedLeaveFilterDate!.month.toString().padLeft(2, '0')}/${_selectedLeaveFilterDate!.year}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: selectedDateIso != null
+                          ? Colors.white
+                          : CeladonColors.primary,
+                    ),
+                  ),
+                  backgroundColor: selectedDateIso != null
+                      ? CeladonColors.primary
+                      : CeladonColors.primaryLight.withValues(alpha: 0.45),
+                  side: BorderSide(
+                    color: CeladonColors.primary.withValues(alpha: 0.35),
+                  ),
+                  onPressed: () async {
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: _selectedLeaveFilterDate ?? DateTime.now(),
+                      firstDate: DateTime(2024, 1, 1),
+                      lastDate: DateTime(2030, 12, 31),
+                    );
+                    if (picked != null && mounted) {
+                      setState(() => _selectedLeaveFilterDate = picked);
+                    }
+                  },
+                ),
+                if (selectedDateIso != null) ...[
+                  const SizedBox(width: 6),
+                  IconButton(
+                    tooltip: 'Clear date filter',
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      size: 18,
+                      color: CeladonColors.textSecondary,
+                    ),
+                    onPressed: () =>
+                        setState(() => _selectedLeaveFilterDate = null),
+                  ),
+                ],
               ],
             ),
           ),
+          if (selectedDateIso != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Approved leaves on ${_selectedLeaveFilterDate!.day.toString().padLeft(2, '0')}/${_selectedLeaveFilterDate!.month.toString().padLeft(2, '0')}/${_selectedLeaveFilterDate!.year} (${filtered.length})',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: CeladonColors.primary,
+              ),
+            ),
+          ],
           const SizedBox(height: 14),
 
           // Leaves List Cards (Tap opens employee details & leave application drill-down)
@@ -10410,7 +10605,8 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
         _buildSettingsMenuCard(
           icon: Icons.dns_outlined,
           title: 'Server Connection',
-          subtitle: '${AppConfig.serverDisplayName} • ${AppConfig.activeBaseUrl}',
+          subtitle:
+              '${AppConfig.serverDisplayName} • ${AppConfig.activeBaseUrl}',
           onTap: () async {
             final changed = await showServerConnectionDialog(
               context,
@@ -10428,6 +10624,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
             BottomNavCustomizer.showAppearanceCustomizerSheet(
               context: context,
               roleKey: 'company',
+              user: widget.user,
               catalog: _companyNavCatalog,
               currentSlots: _bottomNavSlots,
               defaultSlots: _defaultCompanySlots,
@@ -10575,412 +10772,495 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
           builder: (context, setSheetState) {
             final currentNotifs = NotificationStore.instance.items;
             final filteredList = currentNotifs.where((n) {
-            if (_selectedNotificationFilter == 1 && n.read) return false;
-            if (_selectedNotificationFilter == 2 && !n.isTask) return false;
-            if (_selectedNotificationFilter == 3 && !n.type.contains('leave')) {
-              return false;
-            }
-            if (_selectedNotificationFilter == 4 &&
-                !n.type.contains('attendance')) {
-              return false;
-            }
-            if (_selectedNotificationFilter == 5 && !n.isMessenger) {
-              return false;
-            }
-            return true;
-          }).toList();
+              if (_selectedNotificationFilter == 1 && n.read) return false;
+              if (_selectedNotificationFilter == 2 && !n.isTask) return false;
+              if (_selectedNotificationFilter == 3 &&
+                  !n.type.contains('leave')) {
+                return false;
+              }
+              if (_selectedNotificationFilter == 4 &&
+                  !n.type.contains('attendance')) {
+                return false;
+              }
+              if (_selectedNotificationFilter == 5 && !n.isMessenger) {
+                return false;
+              }
+              return true;
+            }).toList();
 
-          return SizedBox(
-            height: MediaQuery.of(context).size.height * 0.88,
-            child: Container(
-              color: CeladonColors.cardBackground,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 40,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: CeladonColors.border,
-                          borderRadius: BorderRadius.circular(2),
+            return SizedBox(
+              height: MediaQuery.of(context).size.height * 0.88,
+              child: Container(
+                color: CeladonColors.cardBackground,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: CeladonColors.border,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
+                      const SizedBox(height: 12),
 
-                    Row(
-                      children: [
-                        IconButton(
-                          icon: const Icon(
-                            Icons.arrow_back_rounded,
-                            color: CeladonColors.textPrimary,
-                            size: 20,
-                          ),
-                          onPressed: () => Navigator.pop(ctx),
-                        ),
-                        const SizedBox(width: 4),
-                        const BrandLogo(size: 24, borderRadius: 6),
-                        const SizedBox(width: 8),
-                        const Text(
-                          'ReGen',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                            color: CeladonColors.textPrimary,
-                          ),
-                        ),
-                        const Spacer(),
-                        IconButton(
-                          icon: const Icon(
-                            Icons.done_all_rounded,
-                            color: CeladonColors.primary,
-                            size: 20,
-                          ),
-                          tooltip: 'Mark all as read',
-                          onPressed: () async {
-                            if (myId.isNotEmpty) {
-                              await NotificationStore.instance.markAllAsRead(myId);
-                              if (mounted) {
-                                setState(() => _notifications = NotificationStore.instance.items.toList());
-                                setSheetState(() {});
-                              }
-                            }
-                          },
-                        ),
-                        TextButton.icon(
-                          style: TextButton.styleFrom(
-                            backgroundColor: CeladonColors.errorLight,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                          ),
-                          icon: const Icon(
-                            Icons.delete_sweep_rounded,
-                            color: CeladonColors.error,
-                            size: 16,
-                          ),
-                          label: const Text(
-                            'Clear all',
-                            style: TextStyle(
-                              color: CeladonColors.error,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          onPressed: () async {
-                            if (myId.isNotEmpty) {
-                              await NotificationStore.instance.clearAll(myId);
-                              if (mounted) {
-                                setState(() => _notifications = NotificationStore.instance.items.toList());
-                                setSheetState(() {});
-                              }
-                            }
-                          },
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-
-                    const Text(
-                      'Notifications',
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        color: CeladonColors.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    const Text(
-                      'Stay updated with company activity',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: CeladonColors.textMuted,
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
+                      Row(
                         children: [
-                          _buildSegmentChip(
-                            'All',
-                            0,
-                            _selectedNotificationFilter,
-                            (idx) => setSheetState(
-                              () => _selectedNotificationFilter = idx,
+                          IconButton(
+                            icon: const Icon(
+                              Icons.arrow_back_rounded,
+                              color: CeladonColors.textPrimary,
+                              size: 20,
+                            ),
+                            onPressed: () => Navigator.pop(ctx),
+                          ),
+                          const SizedBox(width: 4),
+                          const BrandLogo(size: 24, borderRadius: 6),
+                          const SizedBox(width: 8),
+                          const Text(
+                            'ReGen',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: CeladonColors.textPrimary,
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          _buildSegmentChip(
-                            'Unread',
-                            1,
-                            _selectedNotificationFilter,
-                            (idx) => setSheetState(
-                              () => _selectedNotificationFilter = idx,
+                          const Spacer(),
+                          IconButton(
+                            icon: const Icon(
+                              Icons.done_all_rounded,
+                              color: CeladonColors.primary,
+                              size: 20,
                             ),
+                            tooltip: 'Mark all as read',
+                            onPressed: () async {
+                              if (myId.isNotEmpty) {
+                                await NotificationStore.instance.markAllAsRead(
+                                  myId,
+                                );
+                                if (mounted) {
+                                  setState(
+                                    () => _notifications = NotificationStore
+                                        .instance
+                                        .items
+                                        .toList(),
+                                  );
+                                  setSheetState(() {});
+                                }
+                              }
+                            },
                           ),
-                          const SizedBox(width: 8),
-                          _buildSegmentChip(
-                            'Tasks',
-                            2,
-                            _selectedNotificationFilter,
-                            (idx) => setSheetState(
-                              () => _selectedNotificationFilter = idx,
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              backgroundColor: CeladonColors.errorLight,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          _buildSegmentChip(
-                            'Leave',
-                            3,
-                            _selectedNotificationFilter,
-                            (idx) => setSheetState(
-                              () => _selectedNotificationFilter = idx,
+                            icon: const Icon(
+                              Icons.delete_sweep_rounded,
+                              color: CeladonColors.error,
+                              size: 16,
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          _buildSegmentChip(
-                            'Attendance',
-                            4,
-                            _selectedNotificationFilter,
-                            (idx) => setSheetState(
-                              () => _selectedNotificationFilter = idx,
+                            label: const Text(
+                              'Clear all',
+                              style: TextStyle(
+                                color: CeladonColors.error,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          _buildSegmentChip(
-                            'Messenger',
-                            5,
-                            _selectedNotificationFilter,
-                            (idx) => setSheetState(
-                              () => _selectedNotificationFilter = idx,
-                            ),
+                            onPressed: () async {
+                              if (myId.isNotEmpty) {
+                                await NotificationStore.instance.clearAll(myId);
+                                if (mounted) {
+                                  setState(
+                                    () => _notifications = NotificationStore
+                                        .instance
+                                        .items
+                                        .toList(),
+                                  );
+                                  setSheetState(() {});
+                                }
+                              }
+                            },
                           ),
                         ],
                       ),
-                    ),
-                    const SizedBox(height: 14),
+                      const SizedBox(height: 8),
 
-                    Expanded(
-                      child: _notifications.isNotEmpty
-                          ? (filteredList.isEmpty
-                                ? const Center(
-                                    child: Text(
-                                      'No notifications in this category.',
-                                      style: TextStyle(
-                                        color: Color(0xFFBACCC3),
-                                        fontSize: 13,
-                                      ),
-                                    ),
-                                  )
-                                : ListView.builder(
-                                    itemCount: filteredList.length,
-                                    itemBuilder: (context, index) {
-                                      final notif = filteredList[index];
-                                      IconData iconData =
-                                          Icons.notifications_active_outlined;
-                                      Color iconColor = CeladonColors.primary;
+                      const Text(
+                        'Notifications',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          color: CeladonColors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Stay updated with company activity',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: CeladonColors.textMuted,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
 
-                                      if (notif.isCall) {
-                                        iconData = notif.type == 'video_call'
-                                            ? Icons.videocam_rounded
-                                            : Icons.phone_in_talk_rounded;
-                                        iconColor = const Color(0xFF06B6D4);
-                                      } else if (notif.isMeeting) {
-                                        iconData = Icons.groups_rounded;
-                                        iconColor = const Color(0xFFF59E0B);
-                                      } else if (notif.type == 'voice_message') {
-                                        iconData = Icons.mic_rounded;
-                                        iconColor = CeladonColors.primary;
-                                      } else if (notif.type == 'text_message' || notif.isMessenger) {
-                                        iconData = Icons.chat_bubble_rounded;
-                                        iconColor = CeladonColors.primary;
-                                      } else if (notif.isTask) {
-                                        iconData = Icons.assignment_rounded;
-                                        iconColor = CeladonColors.primary;
-                                      } else if (notif.isAttendance) {
-                                        iconData =
-                                            Icons.event_available_rounded;
-                                        iconColor = const Color(0xFFA855F7);
-                                      } else if (notif.isBirthday) {
-                                        iconData = Icons.cake_rounded;
-                                        iconColor = const Color(0xFFFFD700);
-                                      } else if (notif.isPayment) {
-                                        iconData = Icons.payments_rounded;
-                                        iconColor = CeladonColors.primary;
-                                      }
-
-                                      return Dismissible(
-                                        key: Key(notif.id),
-                                        direction: DismissDirection.horizontal,
-                                        background: Container(
-                                          margin: const EdgeInsets.only(bottom: 10),
-                                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                                          decoration: BoxDecoration(
-                                            color: CeladonColors.error,
-                                            borderRadius: BorderRadius.circular(18),
-                                          ),
-                                          alignment: Alignment.centerLeft,
-                                          child: const Row(
-                                            children: [
-                                              Icon(Icons.delete_outline_rounded, color: Colors.white, size: 20),
-                                              SizedBox(width: 8),
-                                              Text('Dismiss', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
-                                            ],
-                                          ),
-                                        ),
-                                        secondaryBackground: Container(
-                                          margin: const EdgeInsets.only(bottom: 10),
-                                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                                          decoration: BoxDecoration(
-                                            color: CeladonColors.error,
-                                            borderRadius: BorderRadius.circular(18),
-                                          ),
-                                          alignment: Alignment.centerRight,
-                                          child: const Row(
-                                            mainAxisAlignment: MainAxisAlignment.end,
-                                            children: [
-                                              Text('Dismiss', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
-                                              SizedBox(width: 8),
-                                              Icon(Icons.delete_outline_rounded, color: Colors.white, size: 20),
-                                            ],
-                                          ),
-                                        ),
-                                        onDismissed: (_) {
-                                          NotificationStore.instance.deleteNotification(notif.id);
-                                          if (mounted) setState(() => _notifications = NotificationStore.instance.items.toList());
-                                          setSheetState(() {});
-                                        },
-                                        child: _buildNotificationCard(
-                                          icon: iconData,
-                                          iconColor: iconColor,
-                                          title: notif.title,
-                                          body: notif.message,
-                                          time: _formatNotifRelativeTime(
-                                            notif.createdAt,
-                                          ),
-                                          isUnread: !notif.read,
-                                          onDismiss: () {
-                                            NotificationStore.instance.deleteNotification(notif.id);
-                                            if (mounted) setState(() => _notifications = NotificationStore.instance.items.toList());
-                                            setSheetState(() {});
-                                          },
-                                          onTap: () {
-                                          final sheetNav = Navigator.of(ctx);
-                                          unawaited(NotificationStore.instance.markAsRead(notif));
-                                          if (mounted) {
-                                            setState(() => _notifications = NotificationStore.instance.items.toList());
-                                            setSheetState(() {});
-                                          }
-                                          sheetNav.pop();
-
-                                          if (notif.isMessenger) {
-                                            DashboardNavigation.handleNotificationTap(
-                                              notif.toJson(),
-                                            );
-                                          } else if (notif.isTask ||
-                                              notif.type.toLowerCase().contains(
-                                                'task',
-                                              ) ||
-                                              notif.title
-                                                  .toLowerCase()
-                                                  .contains('task')) {
-                                            Navigator.of(this.context).push(
-                                              MaterialPageRoute(
-                                                builder: (pCtx) => TasksView(
-                                                  user: widget.user,
-                                                  initialNotification: notif,
-                                                  onBack: () =>
-                                                      Navigator.of(pCtx).pop(),
-                                                ),
-                                              ),
-                                            );
-                                          } else if (notif.type
-                                                  .toLowerCase()
-                                                  .contains('leave') ||
-                                              notif.title
-                                                  .toLowerCase()
-                                                  .contains('leave')) {
-                                            _navigateToCompanyPage('leave');
-                                          } else if (notif.isAttendance ||
-                                              notif.type.toLowerCase().contains(
-                                                'attendance',
-                                              )) {
-                                            _navigateToCompanyPage('calender');
-                                          } else if (notif.type
-                                                  .toLowerCase()
-                                                  .contains('employee') ||
-                                              notif.title
-                                                  .toLowerCase()
-                                                  .contains('employee')) {
-                                            _navigateToCompanyPage('employees');
-                                          }
-                                        },
-                                      ),
-                                    );
-                                    },
-                                  ))
-                          : Center(
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 40,
-                                ),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.all(16),
-                                      decoration: BoxDecoration(
-                                        color: CeladonColors.primary.withValues(
-                                          alpha: 0.12,
-                                        ),
-                                        shape: BoxShape.circle,
-                                        border: Border.all(
-                                          color: CeladonColors.primary
-                                              .withValues(alpha: 0.3),
-                                        ),
-                                      ),
-                                      child: const Icon(
-                                        Icons.notifications_off_outlined,
-                                        size: 40,
-                                        color: CeladonColors.primary,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 14),
-                                    const Text(
-                                      'No notifications',
-                                      style: TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w800,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 6),
-                                    const Text(
-                                      'You have cleared all notifications.',
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        color: Color(0xFFBACCC3),
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            _buildSegmentChip(
+                              'All',
+                              0,
+                              _selectedNotificationFilter,
+                              (idx) => setSheetState(
+                                () => _selectedNotificationFilter = idx,
                               ),
                             ),
-                    ),
-                  ],
+                            const SizedBox(width: 8),
+                            _buildSegmentChip(
+                              'Unread',
+                              1,
+                              _selectedNotificationFilter,
+                              (idx) => setSheetState(
+                                () => _selectedNotificationFilter = idx,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            _buildSegmentChip(
+                              'Tasks',
+                              2,
+                              _selectedNotificationFilter,
+                              (idx) => setSheetState(
+                                () => _selectedNotificationFilter = idx,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            _buildSegmentChip(
+                              'Leave',
+                              3,
+                              _selectedNotificationFilter,
+                              (idx) => setSheetState(
+                                () => _selectedNotificationFilter = idx,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            _buildSegmentChip(
+                              'Attendance',
+                              4,
+                              _selectedNotificationFilter,
+                              (idx) => setSheetState(
+                                () => _selectedNotificationFilter = idx,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            _buildSegmentChip(
+                              'Messenger',
+                              5,
+                              _selectedNotificationFilter,
+                              (idx) => setSheetState(
+                                () => _selectedNotificationFilter = idx,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      Expanded(
+                        child: _notifications.isNotEmpty
+                            ? (filteredList.isEmpty
+                                  ? const Center(
+                                      child: Text(
+                                        'No notifications in this category.',
+                                        style: TextStyle(
+                                          color: Color(0xFFBACCC3),
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    )
+                                  : ListView.builder(
+                                      itemCount: filteredList.length,
+                                      itemBuilder: (context, index) {
+                                        final notif = filteredList[index];
+                                        IconData iconData =
+                                            Icons.notifications_active_outlined;
+                                        Color iconColor = CeladonColors.primary;
+
+                                        if (notif.isCall) {
+                                          iconData = notif.type == 'video_call'
+                                              ? Icons.videocam_rounded
+                                              : Icons.phone_in_talk_rounded;
+                                          iconColor = const Color(0xFF06B6D4);
+                                        } else if (notif.isMeeting) {
+                                          iconData = Icons.groups_rounded;
+                                          iconColor = const Color(0xFFF59E0B);
+                                        } else if (notif.type ==
+                                            'voice_message') {
+                                          iconData = Icons.mic_rounded;
+                                          iconColor = CeladonColors.primary;
+                                        } else if (notif.type ==
+                                                'text_message' ||
+                                            notif.isMessenger) {
+                                          iconData = Icons.chat_bubble_rounded;
+                                          iconColor = CeladonColors.primary;
+                                        } else if (notif.isTask) {
+                                          iconData = Icons.assignment_rounded;
+                                          iconColor = CeladonColors.primary;
+                                        } else if (notif.isAttendance) {
+                                          iconData =
+                                              Icons.event_available_rounded;
+                                          iconColor = const Color(0xFFA855F7);
+                                        } else if (notif.isBirthday) {
+                                          iconData = Icons.cake_rounded;
+                                          iconColor = const Color(0xFFFFD700);
+                                        } else if (notif.isPayment) {
+                                          iconData = Icons.payments_rounded;
+                                          iconColor = CeladonColors.primary;
+                                        }
+
+                                        return Dismissible(
+                                          key: Key(notif.id),
+                                          direction:
+                                              DismissDirection.horizontal,
+                                          background: Container(
+                                            margin: const EdgeInsets.only(
+                                              bottom: 10,
+                                            ),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 16,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: CeladonColors.error,
+                                              borderRadius:
+                                                  BorderRadius.circular(18),
+                                            ),
+                                            alignment: Alignment.centerLeft,
+                                            child: const Row(
+                                              children: [
+                                                Icon(
+                                                  Icons.delete_outline_rounded,
+                                                  color: Colors.white,
+                                                  size: 20,
+                                                ),
+                                                SizedBox(width: 8),
+                                                Text(
+                                                  'Dismiss',
+                                                  style: TextStyle(
+                                                    color: Colors.white,
+                                                    fontWeight: FontWeight.bold,
+                                                    fontSize: 12,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          secondaryBackground: Container(
+                                            margin: const EdgeInsets.only(
+                                              bottom: 10,
+                                            ),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 16,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: CeladonColors.error,
+                                              borderRadius:
+                                                  BorderRadius.circular(18),
+                                            ),
+                                            alignment: Alignment.centerRight,
+                                            child: const Row(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.end,
+                                              children: [
+                                                Text(
+                                                  'Dismiss',
+                                                  style: TextStyle(
+                                                    color: Colors.white,
+                                                    fontWeight: FontWeight.bold,
+                                                    fontSize: 12,
+                                                  ),
+                                                ),
+                                                SizedBox(width: 8),
+                                                Icon(
+                                                  Icons.delete_outline_rounded,
+                                                  color: Colors.white,
+                                                  size: 20,
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          onDismissed: (_) {
+                                            NotificationStore.instance
+                                                .deleteNotification(notif.id);
+                                            if (mounted)
+                                              setState(
+                                                () => _notifications =
+                                                    NotificationStore
+                                                        .instance
+                                                        .items
+                                                        .toList(),
+                                              );
+                                            setSheetState(() {});
+                                          },
+                                          child: _buildNotificationCard(
+                                            icon: iconData,
+                                            iconColor: iconColor,
+                                            title: notif.title,
+                                            body: notif.message,
+                                            time: _formatNotifRelativeTime(
+                                              notif.createdAt,
+                                            ),
+                                            isUnread: !notif.read,
+                                            onDismiss: () {
+                                              NotificationStore.instance
+                                                  .deleteNotification(notif.id);
+                                              if (mounted)
+                                                setState(
+                                                  () => _notifications =
+                                                      NotificationStore
+                                                          .instance
+                                                          .items
+                                                          .toList(),
+                                                );
+                                              setSheetState(() {});
+                                            },
+                                            onTap: () {
+                                              final sheetNav = Navigator.of(
+                                                ctx,
+                                              );
+                                              unawaited(
+                                                NotificationStore.instance
+                                                    .markAsRead(notif),
+                                              );
+                                              if (mounted) {
+                                                setState(
+                                                  () => _notifications =
+                                                      NotificationStore
+                                                          .instance
+                                                          .items
+                                                          .toList(),
+                                                );
+                                                setSheetState(() {});
+                                              }
+                                              sheetNav.pop();
+
+                                              if (notif.isMessenger) {
+                                                DashboardNavigation.handleNotificationTap(
+                                                  notif.toJson(),
+                                                );
+                                              } else if (notif.isTask ||
+                                                  notif.type
+                                                      .toLowerCase()
+                                                      .contains('task') ||
+                                                  notif.title
+                                                      .toLowerCase()
+                                                      .contains('task')) {
+                                                Navigator.of(this.context).push(
+                                                  MaterialPageRoute(
+                                                    builder: (pCtx) =>
+                                                        TasksView(
+                                                          user: widget.user,
+                                                          initialNotification:
+                                                              notif,
+                                                          onBack: () =>
+                                                              Navigator.of(pCtx)
+                                                                  .pop(),
+                                                        ),
+                                                  ),
+                                                );
+                                              } else if (notif.type
+                                                      .toLowerCase()
+                                                      .contains('leave') ||
+                                                  notif.title
+                                                      .toLowerCase()
+                                                      .contains('leave')) {
+                                                _navigateToCompanyPage('leave');
+                                              } else if (notif.isAttendance ||
+                                                  notif.type
+                                                      .toLowerCase()
+                                                      .contains('attendance')) {
+                                                _navigateToCompanyPage(
+                                                  'calender',
+                                                );
+                                              } else if (notif.type
+                                                      .toLowerCase()
+                                                      .contains('employee') ||
+                                                  notif.title
+                                                      .toLowerCase()
+                                                      .contains('employee')) {
+                                                _navigateToCompanyPage(
+                                                  'employees',
+                                                );
+                                              }
+                                            },
+                                          ),
+                                        );
+                                      },
+                                    ))
+                            : Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 40,
+                                  ),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.all(16),
+                                        decoration: BoxDecoration(
+                                          color: CeladonColors.primary
+                                              .withValues(alpha: 0.12),
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: CeladonColors.primary
+                                                .withValues(alpha: 0.3),
+                                          ),
+                                        ),
+                                        child: const Icon(
+                                          Icons.notifications_off_outlined,
+                                          size: 40,
+                                          color: CeladonColors.primary,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 14),
+                                      const Text(
+                                        'No notifications',
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w800,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      const Text(
+                                        'You have cleared all notifications.',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          color: Color(0xFFBACCC3),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-          );
-        },
+            );
+          },
         ),
       ),
     );
@@ -11083,7 +11363,11 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
             IconButton(
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-              icon: const Icon(Icons.close_rounded, size: 16, color: CeladonColors.textMuted),
+              icon: const Icon(
+                Icons.close_rounded,
+                size: 16,
+                color: CeladonColors.textMuted,
+              ),
               tooltip: 'Dismiss',
               onPressed: onDismiss,
             ),

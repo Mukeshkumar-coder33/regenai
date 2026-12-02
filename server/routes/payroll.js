@@ -17,6 +17,14 @@ import {
   deletePayrollAdjustment,
   getPayrollReport,
   sendPayrollReport,
+  getYearDashboard,
+  getPolicyHistory,
+  approveOvertime,
+  updateEmployeePf,
+  getPfSummary,
+  generatePfEcr,
+  updatePfChallan,
+  triggerDailyPayrollProcessing,
 } from '../controllers/payrollController.js';
 
 const router = express.Router();
@@ -25,9 +33,21 @@ const router = express.Router();
 router.get('/report', getPayrollReport);
 router.post('/send-report', sendPayrollReport);
 
-// Company Payroll Configuration
+// Company Payroll Configuration & Policy History
 router.get('/settings', getPayrollSettings);
 router.put('/settings', updatePayrollSettings);
+router.get('/policy-history', getPolicyHistory);
+
+// Company Annual 12-Month Dashboard & Daily Processing
+router.get('/year-dashboard', getYearDashboard);
+router.post('/process-daily', triggerDailyPayrollProcessing);
+router.post('/overtime/approve', approveOvertime);
+
+// Optional Provident Fund (EPF) Workflow
+router.put('/pf/employee/:userId', updateEmployeePf);
+router.get('/pf/summary', getPfSummary);
+router.post('/pf/ecr', generatePfEcr);
+router.put('/pf/challan', updatePfChallan);
 
 // Company Payroll Management
 router.get('/summary', getPayrollSummary);

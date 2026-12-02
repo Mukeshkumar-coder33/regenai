@@ -25,6 +25,12 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
   bool _isDownloading = false;
   String? _error;
   String _companyName = 'Company';
+  String _workPolicyText = '';
+  String _leavePolicyText = '';
+  String _payrollPolicyText = '';
+  String? _workUpdatedAt;
+  String? _leaveUpdatedAt;
+  String? _payrollUpdatedAt;
   List<CompanyPolicyRecord> _policies = [];
   Map<String, dynamic>? _lastDownloadedPdf;
   bool _openedInitial = false;
@@ -47,6 +53,12 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
       if (!mounted) return;
       setState(() {
         _companyName = result.companyName;
+        _workPolicyText = result.workPolicyText;
+        _leavePolicyText = result.leavePolicyText;
+        _payrollPolicyText = result.payrollPolicyText;
+        _workUpdatedAt = result.workUpdatedAt;
+        _leaveUpdatedAt = result.leaveUpdatedAt;
+        _payrollUpdatedAt = result.payrollUpdatedAt;
         _policies = result.policies;
         _isLoading = false;
       });
@@ -73,6 +85,42 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
   String _fmtDate(String? iso) {
     if (iso == null || iso.isEmpty) return 'Not Published';
     return iso.length >= 10 ? iso.substring(0, 10) : iso;
+  }
+
+  Future<void> _downloadCompletePdf() async {
+    setState(() => _isDownloading = true);
+    try {
+      final res = await _service.downloadCompletePolicyPdf(
+        companyName: _companyName,
+        employeePublishedOnly: !widget.isOwner,
+      );
+      if (!mounted) return;
+      setState(() {
+        _isDownloading = false;
+        _lastDownloadedPdf = res;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: CeladonColors.primary,
+          content: const Text('Policy PDF Downloaded Successfully'),
+          duration: const Duration(seconds: 5),
+          action: SnackBarAction(
+            label: 'Open File',
+            textColor: Colors.white,
+            onPressed: () => _openDownloadedPdf(res),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isDownloading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: CeladonColors.error,
+          content: Text('Failed to download PDF: $e'),
+        ),
+      );
+    }
   }
 
   Future<void> _downloadPdf(CompanyPolicyRecord policy) async {
@@ -461,7 +509,13 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
     );
   }
 
-  Widget _buildCategorySection(String category, String title, IconData icon) {
+  Widget _buildCategorySection(
+    String category,
+    String title,
+    IconData icon, {
+    String liveText = '',
+    String? updatedAt,
+  }) {
     final items = _policies.where((p) => p.policyCategory == category).toList();
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
@@ -495,26 +549,42 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
                   ),
                 ),
               ),
-              Text(
-                '${items.length}',
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: CeladonColors.textSecondary,
+              if (updatedAt != null && updatedAt.isNotEmpty)
+                Text(
+                  'Updated ${_fmtDate(updatedAt)}',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: CeladonColors.textSecondary,
+                  ),
                 ),
-              ),
             ],
           ),
           const SizedBox(height: 10),
-          if (items.isEmpty)
-            Text(
-              widget.isOwner
-                  ? 'No $title added yet. Tap "Add Policy" to create one.'
-                  : 'No published $title available.',
-              style: const TextStyle(fontSize: 12.5, color: CeladonColors.textSecondary),
+          if (liveText.isNotEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: CeladonColors.background,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: CeladonColors.borderLight),
+              ),
+              child: Text(
+                liveText,
+                style: const TextStyle(
+                  fontSize: 13,
+                  height: 1.55,
+                  color: CeladonColors.textPrimary,
+                ),
+              ),
             )
-          else
-            ...items.map(_buildPolicyCard),
+          else if (items.isEmpty)
+            Text(
+              'No $title details configured yet.',
+              style: const TextStyle(fontSize: 12.5, color: CeladonColors.textSecondary),
+            ),
+          if (items.isNotEmpty) ...items.map(_buildPolicyCard),
         ],
       ),
     );
@@ -641,38 +711,56 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
               ReGenPageHeader(
                 title: 'Company Policy',
                 subtitle: widget.isOwner
-                    ? '$_companyName • Manage & publish company policies'
+                    ? '$_companyName • Work, Leave, Payroll & published policies'
                     : '$_companyName • Published company policies',
                 onBack: widget.onBack ?? () => Navigator.of(context).pop(),
-                trailing: widget.isOwner
-                    ? IconButton(
-                        onPressed: () => _showCreateOrEditPolicyDialog(),
-                        icon: const Icon(Icons.add_circle_rounded, color: CeladonColors.primary, size: 26),
-                        tooltip: 'Add Policy',
-                      )
-                    : IconButton(
-                        onPressed: _loadPolicies,
-                        icon: const Icon(Icons.refresh_rounded, color: CeladonColors.primary, size: 22),
-                        tooltip: 'Refresh',
-                      ),
+                trailing: IconButton(
+                  onPressed: _loadPolicies,
+                  icon: const Icon(Icons.refresh_rounded, color: CeladonColors.primary, size: 22),
+                  tooltip: 'Refresh',
+                ),
               ),
-              if (widget.isOwner) ...[
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    onPressed: () => _showCreateOrEditPolicyDialog(),
-                    icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('Add Policy', style: TextStyle(fontWeight: FontWeight.w700)),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: CeladonColors.primary,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  if (widget.isOwner) ...[
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: () => _showCreateOrEditPolicyDialog(),
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: const Text('Add Policy', style: TextStyle(fontWeight: FontWeight.w700)),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: CeladonColors.primary,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _isDownloading ? null : _downloadCompletePdf,
+                      icon: _isDownloading
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                      label: const Text('Download PDF', style: TextStyle(fontWeight: FontWeight.w700)),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: CeladonColors.primary,
+                        backgroundColor: Colors.white,
+                        side: const BorderSide(color: CeladonColors.primary),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
               if (_lastDownloadedPdf != null) ...[
                 const SizedBox(height: 10),
                 Container(
@@ -715,9 +803,27 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
                   child: Text(_error!, style: const TextStyle(color: CeladonColors.error)),
                 )
               else ...[
-                _buildCategorySection('leave', 'Leave Policy', Icons.event_busy_outlined),
-                _buildCategorySection('work', 'Work Policy', Icons.work_outline_rounded),
-                _buildCategorySection('payroll', 'Payroll Policy', Icons.payments_outlined),
+                _buildCategorySection(
+                  'work',
+                  'Work Policy',
+                  Icons.work_outline_rounded,
+                  liveText: _workPolicyText,
+                  updatedAt: _workUpdatedAt,
+                ),
+                _buildCategorySection(
+                  'leave',
+                  'Leave Policy',
+                  Icons.event_busy_outlined,
+                  liveText: _leavePolicyText,
+                  updatedAt: _leaveUpdatedAt,
+                ),
+                _buildCategorySection(
+                  'payroll',
+                  'Payroll Policy',
+                  Icons.payments_outlined,
+                  liveText: _payrollPolicyText,
+                  updatedAt: _payrollUpdatedAt,
+                ),
                 if (additionalPolicies.isNotEmpty)
                   _buildCategorySection('general', 'Additional Policies', Icons.policy_outlined),
               ],

@@ -1,8 +1,10 @@
 import PolicyAcknowledgment from '../models/PolicyAcknowledgment.js';
 import CompanyPolicy from '../models/CompanyPolicy.js';
 import Company from '../models/Company.js';
+import PayrollSetting from '../models/PayrollSetting.js';
 import User from '../models/User.js';
 import Notification from '../models/Notification.js';
+import { mergeCompanyLeavePolicy } from './leaveController.js';
 import { createAndSendNotification } from './notificationController.js';
 import { safeRandomUUID } from '../utils/safeRandomUUID.js';
 import { generatePolicyPdfBuffer } from '../utils/policyPdf.js';
@@ -554,6 +556,74 @@ async function notifyEmployeesOnPublish({ companyId, policy, publisherId, publis
   return sentCount;
 }
 
+const WEEKDAY_LABELS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+async function buildLiveCompanyPolicySections(companyId, { includeDrafts = false } = {}) {
+  const [company, payrollSetting, customPolicies] = await Promise.all([
+    Company.findById(companyId).select('name leavePolicy updatedAt').lean(),
+    PayrollSetting.findOne({ companyId }).lean(),
+    CompanyPolicy.find(includeDrafts ? { companyId } : { companyId, status: 'published' })
+      .sort({ updatedAt: -1 })
+      .lean(),
+  ]);
+
+  const companyName = company?.name || 'Company';
+  const ps = payrollSetting || {};
+  const lp = mergeCompanyLeavePolicy(company?.leavePolicy);
+
+  const offDays = Array.isArray(ps.weeklyOffDays) && ps.weeklyOffDays.length
+    ? ps.weeklyOffDays.map((d) => WEEKDAY_LABELS[Number(d)] || '').filter(Boolean).join(', ')
+    : 'Sunday, Saturday';
+
+  const workLines = [
+    `• Shift Timing: ${ps.checkInTime || '09:30'} to ${ps.checkOutTime || '18:30'}`,
+    `• Working Hours per Day: ${ps.workingHoursPerDay ?? 8} hours`,
+    `• Working Days per Week: ${ps.workingDaysPerWeek ?? 5} days (Weekly Off: ${offDays})`,
+    `• Grace Period: ${ps.graceMinutes ?? 0} minutes`,
+    `• Official / Lunch Break: ${ps.breakTime ?? 60} minutes`,
+    `• Casual / Tea Break: ${ps.casualBreakTime ?? 15} minutes`,
+  ];
+
+  const leaveLines = [
+    `• Casual Leave: ${lp.casualLeave?.enabled ? `${lp.casualLeave.monthlyEntitlement} day(s)/month` : 'Disabled'}${lp.casualLeave?.carryForward ? ` (Carry forward up to ${lp.casualLeave.maxCarryForward})` : ''}`,
+    `• Sick Leave: ${lp.sickLeave?.enabled ? `${lp.sickLeave.monthlyEntitlement} day(s)/month` : 'Disabled'}${lp.sickLeave?.carryForward ? ` (Carry forward up to ${lp.sickLeave.maxCarryForward})` : ''}`,
+    `• Earned Leave: ${lp.earnedLeave?.enabled ? `${lp.earnedLeave.monthlyEntitlement} day(s)/month` : 'Disabled'}${lp.earnedLeave?.carryForward ? ` (Carry forward up to ${lp.earnedLeave.maxCarryForward})` : ''}`,
+    `• Approved Unpaid Leave Deduction: ${lp.unpaidLeave?.approvedDeductionRate ?? 100}% of daily salary`,
+    `• Unapproved Absence Deduction: ${lp.unpaidLeave?.unapprovedDeductionRate ?? 100}% of daily salary`,
+  ];
+
+  const payrollLines = [
+    `• Daily Salary Basis: ${ps.dailyBasisType === 'calendar_days' ? 'Calendar Days' : 'Scheduled Working Days'}`,
+    `• Approved Unpaid Leave Deduction: ${ps.approvedLeaveDeductionEnabled !== false ? `${ps.approvedLeaveDeductionPct ?? 100}%` : 'Disabled'}`,
+    `• Late Coming Deduction: ${ps.lateDeductionEnabled !== false ? `${ps.lateDeductionRate ?? 100}% (${ps.lateDeductionMode || 'hourly_occurrence'}), Free Lates/Month: ${ps.freeLateOccurrencesPerMonth ?? 0}` : 'Disabled'}`,
+    `• Overtime Pay: ${ps.overtimeEnabled !== false ? `${ps.hourlyOvertimePct ?? 75}% hourly rate (Approval Required: ${ps.overtimeRequiresApproval !== false ? 'Yes' : 'No'})` : 'Disabled'}`,
+    `• Break Delay Deduction: Lunch (${ps.lunchBreakDeductionEnabled !== false ? 'Enabled' : 'Disabled'}), Casual (${ps.casualBreakDeductionEnabled !== false ? 'Enabled' : 'Disabled'})`,
+    `• Provident Fund (PF): ${ps.pfEnabled ? `Enabled (Employee ${ps.pfEmployeeRate ?? 12}%, Employer EPF ${ps.pfEmployerEpfRate ?? 3.67}%)` : 'Not Applicable'}`,
+  ];
+
+  const appendCustom = (cat, lines) => {
+    const items = customPolicies.filter((p) => p.policyCategory === cat);
+    for (const p of items) {
+      const tag = p.status === 'draft' ? ' [DRAFT]' : ` (v${p.version || 1})`;
+      lines.push(`\n${p.policyTitle}${tag}:\n${p.policyContent}`);
+    }
+  };
+  appendCustom('work', workLines);
+  appendCustom('leave', leaveLines);
+  appendCustom('payroll', payrollLines);
+
+  return {
+    companyName,
+    workPolicyText: workLines.join('\n'),
+    leavePolicyText: leaveLines.join('\n'),
+    payrollPolicyText: payrollLines.join('\n'),
+    workUpdatedAt: ps.updatedAt || company?.updatedAt || null,
+    leaveUpdatedAt: company?.updatedAt || null,
+    payrollUpdatedAt: ps.updatedAt || company?.updatedAt || null,
+    policies: customPolicies,
+  };
+}
+
 /**
  * Company Owner: Get all policies for authenticated company
  */
@@ -565,20 +635,8 @@ export const getCompanyPolicies = async (req, res) => {
     }
     await migrateLegacyPoliciesIfEmpty(req.companyId);
 
-    const filter = { companyId: req.companyId };
-    if (req.query.category && VALID_POLICY_CATEGORIES.includes(String(req.query.category).toLowerCase())) {
-      filter.policyCategory = String(req.query.category).toLowerCase();
-    }
-    if (req.query.status && ['draft', 'published', 'archived'].includes(String(req.query.status).toLowerCase())) {
-      filter.status = String(req.query.status).toLowerCase();
-    }
-
-    const company = await Company.findById(req.companyId).select('name').lean();
-    const policies = await CompanyPolicy.find(filter).sort({ updatedAt: -1 }).lean();
-    res.status(200).json({
-      companyName: company?.name || 'Company',
-      policies,
-    });
+    const data = await buildLiveCompanyPolicySections(req.companyId, { includeDrafts: true });
+    res.status(200).json(data);
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -878,21 +936,60 @@ export const getPublishedCompanyPolicies = async (req, res) => {
     if (!req.companyId) return res.status(400).json({ message: 'Company context required' });
     await migrateLegacyPoliciesIfEmpty(req.companyId);
 
-    const filter = { companyId: req.companyId, status: 'published' };
-    if (req.query.category && VALID_POLICY_CATEGORIES.includes(String(req.query.category).toLowerCase())) {
-      filter.policyCategory = String(req.query.category).toLowerCase();
+    const data = await buildLiveCompanyPolicySections(req.companyId, { includeDrafts: false });
+    res.status(200).json(data);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * Download Complete Company Policy Handbook PDF (Work + Leave + Payroll + Published Custom Policies)
+ */
+export const downloadCompleteCompanyPolicyPdf = async (req, res) => {
+  try {
+    if (!req.companyId) return res.status(400).json({ message: 'Company context required' });
+    await migrateLegacyPoliciesIfEmpty(req.companyId);
+    const data = await buildLiveCompanyPolicySections(req.companyId, { includeDrafts: false });
+
+    const sections = [
+      'WORK POLICY',
+      '------------------------------------------------------------',
+      data.workPolicyText,
+      '',
+      'LEAVE POLICY',
+      '------------------------------------------------------------',
+      data.leavePolicyText,
+      '',
+      'PAYROLL POLICY',
+      '------------------------------------------------------------',
+      data.payrollPolicyText,
+    ];
+
+    const generalPolicies = (data.policies || []).filter((p) => p.policyCategory === 'general');
+    if (generalPolicies.length > 0) {
+      sections.push('', 'ADDITIONAL COMPANY POLICIES', '------------------------------------------------------------');
+      for (const p of generalPolicies) {
+        sections.push(`${p.policyTitle} (v${p.version || 1}):`, p.policyContent, '');
+      }
     }
 
-    const company = await Company.findById(req.companyId).select('name').lean();
-    const policies = await CompanyPolicy.find(filter)
-      .select('-versionHistory')
-      .sort({ policyCategory: 1, publishedAt: -1 })
-      .lean();
-
-    res.status(200).json({
-      companyName: company?.name || 'Company',
-      policies,
+    const buffer = generatePolicyPdfBuffer({
+      companyName: data.companyName,
+      policyTitle: `${data.companyName} - Company Policy Handbook`,
+      policyCategory: 'general',
+      policyContent: sections.join('\n'),
+      version: 1,
+      status: 'published',
+      publishedAt: new Date(),
+      updatedAt: data.payrollUpdatedAt || data.leaveUpdatedAt || new Date(),
     });
+
+    const safeName = String(data.companyName || 'ReGen').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 30);
+    const filename = `ReGen_Company_Policy_${safeName}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.status(200).send(buffer);
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

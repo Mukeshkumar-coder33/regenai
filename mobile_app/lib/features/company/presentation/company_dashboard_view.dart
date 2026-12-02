@@ -10252,7 +10252,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: const [
                               Text(
-                                'Company Policies',
+                                'Company Policy',
                                 style: TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w700,
@@ -10261,7 +10261,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                                 overflow: TextOverflow.ellipsis,
                               ),
                               Text(
-                                'Mandatory employee agreement policies',
+                                'Work, Leave, Payroll & published policies',
                                 style: TextStyle(
                                   fontSize: 11,
                                   color: CeladonColors.textSecondary,
@@ -10286,7 +10286,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                     },
                     icon: const Icon(Icons.policy_outlined, size: 16),
                     label: const Text(
-                      'Manage Policies',
+                      'Manage Policy',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
@@ -10306,56 +10306,6 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
-              const Divider(color: CeladonColors.divider),
-              const SizedBox(height: 10),
-
-              if (_company?.companyPolicies.isEmpty ?? true)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 14),
-                  child: Center(
-                    child: Text(
-                      'No organizational policies added yet.\nTap "Add Policy" to publish a policy to all employees.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: CeladonColors.textMuted,
-                        fontSize: 12.5,
-                        height: 1.4,
-                      ),
-                    ),
-                  ),
-                )
-              else
-                ...(_company!.companyPolicies.map(
-                  (p) => _buildPolicyItemCard(p),
-                )),
-
-              // Employee Policy Approvals / Declined Responses
-              if (_policyReviews.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                const Divider(color: CeladonColors.divider),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.pending_actions_rounded,
-                      color: CeladonColors.warning,
-                      size: 18,
-                    ),
-                    const SizedBox(width: 8),
-                    const Text(
-                      'Employee Policy Responses & Approvals',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        color: CeladonColors.textPrimary,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                ..._policyReviews.map((rev) => _buildPolicyReviewCard(rev)),
-              ],
             ],
           ),
         ),

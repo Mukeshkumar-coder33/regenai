@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
+
 import '../../../app/app_config.dart';
 import '../../../core/storage/session_storage.dart';
 import '../../company/data/company_model.dart';
@@ -47,6 +49,28 @@ class PolicyVersionEntry {
   }
 }
 
+class CompanyPolicyBundle {
+  final String companyName;
+  final String workPolicyText;
+  final String leavePolicyText;
+  final String payrollPolicyText;
+  final String? workUpdatedAt;
+  final String? leaveUpdatedAt;
+  final String? payrollUpdatedAt;
+  final List<CompanyPolicyRecord> policies;
+
+  const CompanyPolicyBundle({
+    required this.companyName,
+    required this.workPolicyText,
+    required this.leavePolicyText,
+    required this.payrollPolicyText,
+    this.workUpdatedAt,
+    this.leaveUpdatedAt,
+    this.payrollUpdatedAt,
+    this.policies = const [],
+  });
+}
+
 class CompanyPolicyRecord {
   final String policyId;
   final String companyId;
@@ -84,9 +108,9 @@ class CompanyPolicyRecord {
     final histRaw = json['versionHistory'];
     final history = histRaw is List
         ? histRaw
-            .whereType<Map<String, dynamic>>()
-            .map(PolicyVersionEntry.fromJson)
-            .toList()
+              .whereType<Map<String, dynamic>>()
+              .map(PolicyVersionEntry.fromJson)
+              .toList()
         : const <PolicyVersionEntry>[];
 
     return CompanyPolicyRecord(
@@ -228,27 +252,43 @@ class PolicyService {
   /// 1. Employee: Check Policy Status (returns whether blocked or has pending policies)
   Future<EmployeePolicyStatus> getEmployeePolicyStatus() async {
     final headers = await _getHeaders();
-    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/policies/employee-status');
+    final url = Uri.parse(
+      '${AppConfig.activeBaseUrl}/api/policies/employee-status',
+    );
 
     try {
-      final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 10));
+      final res = await _client
+          .get(url, headers: headers)
+          .timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body) as Map<String, dynamic>;
         return EmployeePolicyStatus.fromJson(data);
       }
-      return const EmployeePolicyStatus(hasBlockedPolicy: false, blockedPolicies: [], pendingPolicies: []);
+      return const EmployeePolicyStatus(
+        hasBlockedPolicy: false,
+        blockedPolicies: [],
+        pendingPolicies: [],
+      );
     } catch (_) {
-      return const EmployeePolicyStatus(hasBlockedPolicy: false, blockedPolicies: [], pendingPolicies: []);
+      return const EmployeePolicyStatus(
+        hasBlockedPolicy: false,
+        blockedPolicies: [],
+        pendingPolicies: [],
+      );
     }
   }
 
   /// 2. Employee: Accept a Policy
   Future<bool> acceptPolicy(String policyId) async {
     final headers = await _getHeaders();
-    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/policies/$policyId/accept');
+    final url = Uri.parse(
+      '${AppConfig.activeBaseUrl}/api/policies/$policyId/accept',
+    );
 
     try {
-      final res = await _client.post(url, headers: headers).timeout(const Duration(seconds: 10));
+      final res = await _client
+          .post(url, headers: headers)
+          .timeout(const Duration(seconds: 10));
       return res.statusCode == 200 || res.statusCode == 201;
     } catch (_) {
       return false;
@@ -258,14 +298,14 @@ class PolicyService {
   /// 3. Employee: Decline a Policy with Reason
   Future<bool> declinePolicy(String policyId, String reason) async {
     final headers = await _getHeaders();
-    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/policies/$policyId/decline');
+    final url = Uri.parse(
+      '${AppConfig.activeBaseUrl}/api/policies/$policyId/decline',
+    );
 
     try {
-      final res = await _client.post(
-        url,
-        headers: headers,
-        body: jsonEncode({'reason': reason}),
-      ).timeout(const Duration(seconds: 10));
+      final res = await _client
+          .post(url, headers: headers, body: jsonEncode({'reason': reason}))
+          .timeout(const Duration(seconds: 10));
       return res.statusCode == 200 || res.statusCode == 201;
     } catch (_) {
       return false;
@@ -278,10 +318,17 @@ class PolicyService {
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/policies/reviews');
 
     try {
-      final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 10));
+      final res = await _client
+          .get(url, headers: headers)
+          .timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) {
         final list = jsonDecode(res.body) as List<dynamic>;
-        return list.map((json) => PolicyReviewModel.fromJson(json as Map<String, dynamic>)).toList();
+        return list
+            .map(
+              (json) =>
+                  PolicyReviewModel.fromJson(json as Map<String, dynamic>),
+            )
+            .toList();
       }
       return [];
     } catch (_) {
@@ -292,14 +339,18 @@ class PolicyService {
   /// 5. Company Owner: Allow Employee to Work Forward after review
   Future<bool> allowEmployeeWorkForward(String ackId, {String? notes}) async {
     final headers = await _getHeaders();
-    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/policies/acknowledgments/$ackId/allow');
+    final url = Uri.parse(
+      '${AppConfig.activeBaseUrl}/api/policies/acknowledgments/$ackId/allow',
+    );
 
     try {
-      final res = await _client.post(
-        url,
-        headers: headers,
-        body: jsonEncode({'notes': notes ?? 'Allowed by company owner'}),
-      ).timeout(const Duration(seconds: 10));
+      final res = await _client
+          .post(
+            url,
+            headers: headers,
+            body: jsonEncode({'notes': notes ?? 'Allowed by company owner'}),
+          )
+          .timeout(const Duration(seconds: 10));
       return res.statusCode == 200 || res.statusCode == 201;
     } catch (_) {
       return false;
@@ -323,15 +374,18 @@ class PolicyService {
     updatedPolicies.add({
       'title': title,
       'content': content,
-      'effectiveDate': effectiveDate ?? DateTime.now().toIso8601String().substring(0, 10),
+      'effectiveDate':
+          effectiveDate ?? DateTime.now().toIso8601String().substring(0, 10),
     });
 
     try {
-      final res = await _client.put(
-        url,
-        headers: headers,
-        body: jsonEncode({'companyPolicies': updatedPolicies}),
-      ).timeout(const Duration(seconds: 12));
+      final res = await _client
+          .put(
+            url,
+            headers: headers,
+            body: jsonEncode({'companyPolicies': updatedPolicies}),
+          )
+          .timeout(const Duration(seconds: 12));
 
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body) as Map<String, dynamic>;
@@ -352,11 +406,9 @@ class PolicyService {
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/company/$companyId');
 
     try {
-      final res = await _client.put(
-        url,
-        headers: headers,
-        body: jsonEncode(updates),
-      ).timeout(const Duration(seconds: 12));
+      final res = await _client
+          .put(url, headers: headers, body: jsonEncode(updates))
+          .timeout(const Duration(seconds: 12));
 
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body) as Map<String, dynamic>;
@@ -382,74 +434,94 @@ class PolicyService {
     }
   }
 
-  /// Company Owner: Fetch all policies (draft + published) for own company
-  Future<({String companyName, List<CompanyPolicyRecord> policies})> getCompanyPolicies() async {
+  /// Company Owner: Fetch all policies + live Work/Leave/Payroll text for own company
+  Future<CompanyPolicyBundle> getCompanyPolicies() async {
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/policies');
-    final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 15));
+    final res = await _client
+        .get(url, headers: headers)
+        .timeout(const Duration(seconds: 15));
     final body = _tryDecodeMap(res.body);
     if (res.statusCode == 200 && body != null) {
-      final list = (body['policies'] as List? ?? [])
-          .whereType<Map<String, dynamic>>()
-          .map(CompanyPolicyRecord.fromJson)
-          .toList();
-      return (
-        companyName: body['companyName']?.toString() ?? 'Company',
-        policies: list,
-      );
+      return _bundleFromJson(body);
     }
     if (res.statusCode == 404) {
       return _fallbackPoliciesFromCompany();
     }
-    throw Exception(body?['message'] ?? 'Failed to load company policies (${res.statusCode})');
+    throw Exception(
+      body?['message'] ?? 'Failed to load company policies (${res.statusCode})',
+    );
   }
 
-  /// Employee: Fetch only PUBLISHED policies for authenticated company
-  Future<({String companyName, List<CompanyPolicyRecord> policies})> getPublishedPolicies() async {
+  /// Employee: Fetch only PUBLISHED policies + live Work/Leave/Payroll text for authenticated company
+  Future<CompanyPolicyBundle> getPublishedPolicies() async {
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/policies/published');
-    final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 15));
+    final res = await _client
+        .get(url, headers: headers)
+        .timeout(const Duration(seconds: 15));
     final body = _tryDecodeMap(res.body);
     if (res.statusCode == 200 && body != null) {
-      final list = (body['policies'] as List? ?? [])
-          .whereType<Map<String, dynamic>>()
-          .map(CompanyPolicyRecord.fromJson)
-          .toList();
-      return (
-        companyName: body['companyName']?.toString() ?? 'Company',
-        policies: list,
-      );
+      return _bundleFromJson(body);
     }
     if (res.statusCode == 404) {
       return _fallbackPoliciesFromCompany();
     }
-    throw Exception(body?['message'] ?? 'Failed to load published policies (${res.statusCode})');
+    throw Exception(
+      body?['message'] ??
+          'Failed to load published policies (${res.statusCode})',
+    );
   }
 
-  Future<({String companyName, List<CompanyPolicyRecord> policies})> _fallbackPoliciesFromCompany() async {
+  CompanyPolicyBundle _bundleFromJson(Map<String, dynamic> body) {
+    final list = (body['policies'] as List? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .map(CompanyPolicyRecord.fromJson)
+        .toList();
+    return CompanyPolicyBundle(
+      companyName: body['companyName']?.toString() ?? 'Company',
+      workPolicyText: body['workPolicyText']?.toString() ?? '',
+      leavePolicyText: body['leavePolicyText']?.toString() ?? '',
+      payrollPolicyText: body['payrollPolicyText']?.toString() ?? '',
+      workUpdatedAt: body['workUpdatedAt']?.toString(),
+      leaveUpdatedAt: body['leaveUpdatedAt']?.toString(),
+      payrollUpdatedAt: body['payrollUpdatedAt']?.toString(),
+      policies: list,
+    );
+  }
+
+  Future<CompanyPolicyBundle> _fallbackPoliciesFromCompany() async {
     final user = await SessionStorage.getUserSession();
     final companyId = user?.companyId ?? '';
     final companyName = user?.company ?? 'Company';
     if (companyId.isEmpty) {
-      return (companyName: companyName, policies: <CompanyPolicyRecord>[]);
+      return CompanyPolicyBundle(
+        companyName: companyName,
+        workPolicyText: '',
+        leavePolicyText: '',
+        payrollPolicyText: '',
+      );
     }
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/company/$companyId');
-    final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 15));
+    final res = await _client
+        .get(url, headers: headers)
+        .timeout(const Duration(seconds: 15));
     final body = _tryDecodeMap(res.body);
-    if (res.statusCode != 200 || body == null) {
-      return (companyName: companyName, policies: <CompanyPolicyRecord>[]);
-    }
-    final comp = CompanyModel.fromJson(body);
-    final list = comp.companyPolicies.map((p) {
+    final comp = (res.statusCode == 200 && body != null)
+        ? CompanyModel.fromJson(body)
+        : null;
+    final list = (comp?.companyPolicies ?? []).map((p) {
       final lower = '${p.title} ${p.content}'.toLowerCase();
       final cat = lower.contains('leave')
           ? 'leave'
           : lower.contains('payroll') || lower.contains('salary')
-              ? 'payroll'
-              : lower.contains('work') || lower.contains('shift') || lower.contains('attendance')
-                  ? 'work'
-                  : 'general';
+          ? 'payroll'
+          : lower.contains('work') ||
+                lower.contains('shift') ||
+                lower.contains('attendance')
+          ? 'work'
+          : 'general';
       return CompanyPolicyRecord(
         policyId: p.id,
         companyId: companyId,
@@ -463,7 +535,62 @@ class PolicyService {
         updatedAt: p.createdAt,
       );
     }).toList();
-    return (companyName: comp.name.isNotEmpty ? comp.name : companyName, policies: list);
+
+    String workText = '';
+    String leaveText = '';
+    String payrollText = '';
+    try {
+      final psRes = await _client
+          .get(
+            Uri.parse('${AppConfig.activeBaseUrl}/api/payroll/settings'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 10));
+      final psBody = _tryDecodeMap(psRes.body);
+      final ps =
+          psBody?['settings'] is Map ? psBody!['settings'] as Map : psBody;
+      if (psRes.statusCode == 200 && ps != null) {
+        workText =
+            '• Shift Timing: ${ps['checkInTime'] ?? '09:30'} to ${ps['checkOutTime'] ?? '18:30'}\n'
+            '• Working Hours per Day: ${ps['workingHoursPerDay'] ?? 8} hours\n'
+            '• Working Days per Week: ${ps['workingDaysPerWeek'] ?? 5} days\n'
+            '• Grace Period: ${ps['graceMinutes'] ?? 0} minutes\n'
+            '• Official / Lunch Break: ${ps['breakTime'] ?? 60} minutes\n'
+            '• Casual / Tea Break: ${ps['casualBreakTime'] ?? 15} minutes';
+        payrollText =
+            '• Approved Unpaid Leave Deduction: ${ps['approvedLeaveDeductionEnabled'] != false ? '${ps['approvedLeaveDeductionPct'] ?? 100}%' : 'Disabled'}\n'
+            '• Late Coming Deduction: ${ps['lateDeductionEnabled'] != false ? '${ps['lateDeductionRate'] ?? 100}%' : 'Disabled'}\n'
+            '• Overtime Pay: ${ps['overtimeEnabled'] != false ? '${ps['hourlyOvertimePct'] ?? 75}% hourly rate' : 'Disabled'}';
+      }
+    } catch (_) {}
+    try {
+      final lpRes = await _client
+          .get(
+            Uri.parse('${AppConfig.activeBaseUrl}/api/leaves/policy'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 10));
+      final lpBody = _tryDecodeMap(lpRes.body);
+      final lp = lpBody?['policy'] is Map ? lpBody!['policy'] as Map : lpBody;
+      if (lpRes.statusCode == 200 && lp != null) {
+        final cl = lp['casualLeave'] as Map?;
+        final sl = lp['sickLeave'] as Map?;
+        final el = lp['earnedLeave'] as Map?;
+        leaveText =
+            '• Casual Leave: ${cl?['monthlyEntitlement'] ?? 1} day(s)/month\n'
+            '• Sick Leave: ${sl?['monthlyEntitlement'] ?? 1} day(s)/month\n'
+            '• Earned Leave: ${el?['monthlyEntitlement'] ?? 1} day(s)/month';
+      }
+    } catch (_) {}
+
+    return CompanyPolicyBundle(
+      companyName:
+          (comp != null && comp.name.isNotEmpty) ? comp.name : companyName,
+      workPolicyText: workText,
+      leavePolicyText: leaveText,
+      payrollPolicyText: payrollText,
+      policies: list,
+    );
   }
 
   /// Company Owner: Create a policy (draft or published)
@@ -489,7 +616,9 @@ class PolicyService {
         .timeout(const Duration(seconds: 15));
     final body = _tryDecodeMap(res.body);
     if (res.statusCode < 200 || res.statusCode >= 300 || body == null) {
-      throw Exception(body?['message'] ?? 'Failed to create policy (${res.statusCode})');
+      throw Exception(
+        body?['message'] ?? 'Failed to create policy (${res.statusCode})',
+      );
     }
     return CompanyPolicyRecord.fromJson(body['policy'] as Map<String, dynamic>);
   }
@@ -518,18 +647,20 @@ class PolicyService {
         .timeout(const Duration(seconds: 15));
     final body = _tryDecodeMap(res.body);
     if (res.statusCode < 200 || res.statusCode >= 300 || body == null) {
-      throw Exception(body?['message'] ?? 'Failed to update policy (${res.statusCode})');
+      throw Exception(
+        body?['message'] ?? 'Failed to update policy (${res.statusCode})',
+      );
     }
     return CompanyPolicyRecord.fromJson(body['policy'] as Map<String, dynamic>);
   }
 
   /// Company Owner: Publish a policy & notify active employees
-  Future<({CompanyPolicyRecord policy, int notifiedCount, String message})> publishCompanyPolicy(
-    String policyId, {
-    bool bumpVersion = false,
-  }) async {
+  Future<({CompanyPolicyRecord policy, int notifiedCount, String message})>
+  publishCompanyPolicy(String policyId, {bool bumpVersion = false}) async {
     final headers = await _getHeaders();
-    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/policies/$policyId/publish');
+    final url = Uri.parse(
+      '${AppConfig.activeBaseUrl}/api/policies/$policyId/publish',
+    );
     final res = await _client
         .post(
           url,
@@ -539,11 +670,17 @@ class PolicyService {
         .timeout(const Duration(seconds: 15));
     final body = _tryDecodeMap(res.body);
     if (res.statusCode < 200 || res.statusCode >= 300 || body == null) {
-      throw Exception(body?['message'] ?? 'Failed to publish policy (${res.statusCode})');
+      throw Exception(
+        body?['message'] ?? 'Failed to publish policy (${res.statusCode})',
+      );
     }
     return (
-      policy: CompanyPolicyRecord.fromJson(body['policy'] as Map<String, dynamic>),
-      notifiedCount: (body['notifiedCount'] is num) ? (body['notifiedCount'] as num).toInt() : 0,
+      policy: CompanyPolicyRecord.fromJson(
+        body['policy'] as Map<String, dynamic>,
+      ),
+      notifiedCount: (body['notifiedCount'] is num)
+          ? (body['notifiedCount'] as num).toInt()
+          : 0,
       message: body['message']?.toString() ?? 'Policy published',
     );
   }
@@ -551,11 +688,17 @@ class PolicyService {
   /// Company Owner: Fetch version history for a policy
   Future<List<PolicyVersionEntry>> getPolicyHistory(String policyId) async {
     final headers = await _getHeaders();
-    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/policies/$policyId/history');
-    final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 15));
+    final url = Uri.parse(
+      '${AppConfig.activeBaseUrl}/api/policies/$policyId/history',
+    );
+    final res = await _client
+        .get(url, headers: headers)
+        .timeout(const Duration(seconds: 15));
     final body = _tryDecodeMap(res.body);
     if (res.statusCode != 200 || body == null) {
-      throw Exception(body?['message'] ?? 'Failed to load policy history (${res.statusCode})');
+      throw Exception(
+        body?['message'] ?? 'Failed to load policy history (${res.statusCode})',
+      );
     }
     return (body['history'] as List? ?? [])
         .whereType<Map<String, dynamic>>()
@@ -563,7 +706,51 @@ class PolicyService {
         .toList();
   }
 
-  /// Download Policy PDF to device (Company & Employee) without push notification
+  Future<void> _notifyPdfDownloaded({
+    String? uri,
+    String? filePath,
+    required String fileName,
+  }) async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      await _mediaChannel.invokeMethod('showPdfDownloadNotification', {
+        'uri': uri,
+        'filePath': filePath,
+        'fileName': fileName,
+        'title': 'Policy PDF Downloaded Successfully',
+        'body': 'Successfully downloaded $fileName. Tap to open.',
+      });
+    } catch (_) {}
+  }
+
+  /// Download Complete Company Policy Handbook PDF
+  Future<Map<String, dynamic>> downloadCompletePolicyPdf({
+    required String companyName,
+    bool employeePublishedOnly = false,
+  }) async {
+    final headers = await _getHeaders();
+    final path = employeePublishedOnly
+        ? '/api/policies/published/complete-pdf'
+        : '/api/policies/complete-pdf';
+    final url = Uri.parse('${AppConfig.activeBaseUrl}$path');
+
+    final res = await _client
+        .get(url, headers: headers)
+        .timeout(const Duration(seconds: 25));
+    if (res.statusCode != 200) {
+      final b = _tryDecodeMap(res.body);
+      throw Exception(
+        b?['message'] ?? 'Failed to download policy PDF (${res.statusCode})',
+      );
+    }
+
+    final safeCompany = companyName.replaceAll(RegExp(r'[^a-zA-Z0-9_-]+'), '_');
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    final fileName = 'ReGen_Company_Policy_${safeCompany}_$stamp.pdf';
+    return _saveAndNotifyPdfBytes(res.bodyBytes, fileName);
+  }
+
+  /// Download Policy PDF to device (Company & Employee) with download notification
   Future<Map<String, dynamic>> downloadPolicyPdf({
     required String policyId,
     required String policyTitle,
@@ -576,47 +763,74 @@ class PolicyService {
         : '/api/policies/$policyId/pdf';
     final url = Uri.parse('${AppConfig.activeBaseUrl}$path');
 
-    final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 25));
+    final res = await _client
+        .get(url, headers: headers)
+        .timeout(const Duration(seconds: 25));
     if (res.statusCode != 200) {
-      String msg = 'Failed to download policy PDF (${res.statusCode})';
-      try {
-        final b = jsonDecode(res.body);
-        if (b is Map && b['message'] != null) msg = b['message'].toString();
-      } catch (_) {}
-      throw Exception(msg);
+      final b = _tryDecodeMap(res.body);
+      throw Exception(
+        b?['message'] ?? 'Failed to download policy PDF (${res.statusCode})',
+      );
     }
 
     final safeTitle = policyTitle.replaceAll(RegExp(r'[^a-zA-Z0-9_-]+'), '_');
     final stamp = DateTime.now().millisecondsSinceEpoch;
     final fileName = 'ReGen_Policy_${safeTitle}_v${version}_$stamp.pdf';
+    return _saveAndNotifyPdfBytes(res.bodyBytes, fileName);
+  }
 
+  Future<Map<String, dynamic>> _saveAndNotifyPdfBytes(
+    List<int> bytes,
+    String fileName,
+  ) async {
     if (!kIsWeb && Platform.isAndroid) {
       try {
         await [Permission.storage].request();
       } catch (_) {}
 
       final tempDir = await getTemporaryDirectory();
-      final tempFile = File('${tempDir.path}${Platform.pathSeparator}$fileName');
-      await tempFile.writeAsBytes(res.bodyBytes, flush: true);
+      final tempFile = File(
+        '${tempDir.path}${Platform.pathSeparator}$fileName',
+      );
+      await tempFile.writeAsBytes(bytes, flush: true);
 
       try {
-        final saved = await _mediaChannel.invokeMethod<Map<dynamic, dynamic>>('saveMediaFile', {
-          'tempPath': tempFile.path,
-          'fileName': fileName,
-          'mimeType': 'application/pdf',
-          'kind': 'document',
-        });
+        final saved = await _mediaChannel.invokeMethod<Map<dynamic, dynamic>>(
+          'saveMediaFile',
+          {
+            'tempPath': tempFile.path,
+            'fileName': fileName,
+            'mimeType': 'application/pdf',
+            'kind': 'document',
+          },
+        );
+        final savedUri = saved?['uri']?.toString();
+        final resolvedPath =
+            saved?['filePath']?.toString() ??
+            '/storage/emulated/0/Download/$fileName';
+        await _notifyPdfDownloaded(
+          uri: savedUri,
+          filePath: resolvedPath,
+          fileName: fileName,
+        );
         return {
           'file': tempFile,
-          'uri': saved?['uri']?.toString(),
-          'filePath': saved?['filePath']?.toString() ?? '/storage/emulated/0/Download/$fileName',
+          'uri': savedUri,
+          'filePath': resolvedPath,
           'fileName': fileName,
         };
       } catch (_) {
         final pubDownload = Directory('/storage/emulated/0/Download');
         if (await pubDownload.exists()) {
-          final outFile = File('${pubDownload.path}${Platform.pathSeparator}$fileName');
-          await outFile.writeAsBytes(res.bodyBytes, flush: true);
+          final outFile = File(
+            '${pubDownload.path}${Platform.pathSeparator}$fileName',
+          );
+          await outFile.writeAsBytes(bytes, flush: true);
+          await _notifyPdfDownloaded(
+            uri: null,
+            filePath: outFile.path,
+            fileName: fileName,
+          );
           return {
             'file': outFile,
             'uri': null,
@@ -629,7 +843,7 @@ class PolicyService {
 
     final dir = await getApplicationDocumentsDirectory();
     final file = File('${dir.path}${Platform.pathSeparator}$fileName');
-    await file.writeAsBytes(res.bodyBytes, flush: true);
+    await file.writeAsBytes(bytes, flush: true);
     return {
       'file': file,
       'uri': null,

@@ -28,6 +28,9 @@ import {
   matchesEmployeeFilter,
   paginateItems,
   buildCsvDocument,
+  validateReportDates,
+  buildExcelWorkbookBuffer,
+  getTodayDateStr,
 } from '../utils/reportHelpers.js';
 
 const DEFAULT_PAYROLL_SETTINGS = {
@@ -1741,8 +1744,35 @@ export const getEmployeeMyPayroll = async (req, res) => {
         .lean(),
     ]);
 
+    const currMonth = getCurrentMonthStr();
     let payrollRecord;
-    if (existing && existing.status === 'finalized') {
+    if (month > currMonth) {
+      const companyDoc = await Company.findById(companyId).select('leavePolicy').lean();
+      const { settings } = await resolvePolicyForMonth(companyId, month, companyDoc);
+      const configuredSalary = Number(String(user.salary || '0').replace(/[^0-9.]/g, '')) || 0;
+      payrollRecord = {
+        month,
+        companyId,
+        userId: user.userId,
+        StaffId: user.StaffId || user.userId,
+        name: user.name || user.username || user.userId,
+        department: user.department || 'General',
+        baseSalary: configuredSalary,
+        earnedSalary: 0,
+        totalDeductions: 0,
+        totalAdditions: 0,
+        netPayable: 0,
+        totalAmount: 0,
+        amountPaid: 0,
+        pendingAmount: 0,
+        status: 'upcoming',
+        paymentStatus: 'upcoming',
+        isFuture: true,
+        isPfApplicable: Boolean(settings.pfEnabled && user.pfEligible !== false && user.pfOptedIn !== false),
+        employeePfContribution: 0,
+        dailyBreakdown: [],
+      };
+    } else if (existing && existing.status === 'finalized') {
       payrollRecord = buildFinalizedRecordView(existing, user, adjustments, monthTransactions);
     } else {
       const companyDoc = await Company.findById(companyId).select('leavePolicy').lean();
@@ -1760,7 +1790,6 @@ export const getEmployeeMyPayroll = async (req, res) => {
         computeUserLeaveBalance(companyId, user.userId),
       ]);
 
-      const currMonth = getCurrentMonthStr();
       const refDate = month < currMonth ? getPastMonthEndDate(month) : null;
 
       const calculated = calculateEmployeeMonthlyPayroll({
@@ -1796,14 +1825,17 @@ export const getEmployeeMyPayroll = async (req, res) => {
         pendingAmount,
         isFinalized: false,
         isClosed: false,
+        isFuture: false,
         isPaid,
         isPartiallyPaid,
       };
     }
 
-    const totalPendingBalance = round2(
-      (Number(payrollRecord.pendingAmount) || 0) +
+    const previousPendingBalance = round2(
       pendingPayrolls.reduce((s, p) => s + (Number(p.pendingAmount) || 0), 0)
+    );
+    const totalPendingBalance = round2(
+      (Number(payrollRecord.pendingAmount) || 0) + previousPendingBalance
     );
 
     res.status(200).json({
@@ -1812,6 +1844,8 @@ export const getEmployeeMyPayroll = async (req, res) => {
       transactions: monthTransactions,
       adjustments,
       pendingMonths: pendingPayrolls,
+      previousPendingBalance,
+      currentMonthPending: Number(payrollRecord.pendingAmount) || 0,
       totalPendingBalance,
       history: historyPayrolls,
     });
@@ -1920,6 +1954,8 @@ export const getEmployeePayslip = async (req, res) => {
         name: targetUser?.name || targetUser?.username || view.name,
         department: targetUser?.department || view.department || 'General',
         designation: targetUser?.designation || view.designation || 'Staff',
+        joiningDate: targetUser?.joiningDate || '',
+        maskedUan: targetUser?.uan ? `XXXX-XXXX-${String(targetUser.uan).slice(-4)}` : '',
       },
       attendanceSummary: {
         scheduledWorkingDays: view.scheduledWorkingDays || 0,
@@ -2772,6 +2808,18 @@ export const buildPayrollReportData = async (companyId, queryParams = {}) => {
       String(t.staffId || '').toLowerCase() === targetLower,
     );
   }
+  const txFilter = String(queryParams.transactionId || queryParams.referenceId || '').trim().toLowerCase();
+  const modeFilter = String(queryParams.paymentMode || queryParams.paymentMethod || 'all').trim().toLowerCase();
+  if (modeFilter && modeFilter !== 'all') {
+    transactionRows = transactionRows.filter((t) => String(t.paymentMethod || '').toLowerCase() === modeFilter);
+  }
+  if (txFilter) {
+    transactionRows = transactionRows.filter((t) =>
+      String(t.referenceId || '').toLowerCase().includes(txFilter) ||
+      String(t.id || '').toLowerCase().includes(txFilter),
+    );
+  }
+
   if (department && department !== 'all') {
     reportItems = reportItems.filter((r) => (r.department || '').toLowerCase() === String(department).toLowerCase());
     transactionRows = transactionRows.filter((t) => (t.department || '').toLowerCase() === String(department).toLowerCase());
@@ -2780,6 +2828,11 @@ export const buildPayrollReportData = async (companyId, queryParams = {}) => {
     if (status === 'paid') reportItems = reportItems.filter((r) => r.paymentStatus === 'paid');
     else if (status === 'pending') reportItems = reportItems.filter((r) => r.paymentStatus === 'partially_paid' || r.paymentStatus === 'unpaid');
     else reportItems = reportItems.filter((r) => r.paymentStatus === status);
+    transactionRows = transactionRows.filter((t) =>
+      status === 'paid' ? t.status === 'completed' :
+      status === 'pending' ? t.status !== 'completed' :
+      String(t.status || '').toLowerCase() === String(status).toLowerCase(),
+    );
   }
   if (search) {
     const q = String(search).toLowerCase().trim();
@@ -2903,7 +2956,93 @@ export const getPayrollReport = async (req, res) => {
     if (!companyId) return res.status(200).json({ rows: [], totals: {} });
     if (!isCompanyAdmin(req.user)) return res.status(403).json({ message: 'Access denied' });
 
-    const report = await buildPayrollReportData(companyId, req.query);
+    const dateCheck = validateReportDates(req.query);
+    if (!dateCheck.valid) {
+      return res.status(400).json({ message: dateCheck.message });
+    }
+
+    const effectiveQuery = { ...req.query };
+    if (effectiveQuery.payrollMonth && !effectiveQuery.month) {
+      effectiveQuery.month = effectiveQuery.payrollMonth;
+    }
+
+    const format = String(req.query.format || '').toLowerCase().trim();
+    if (format === 'xlsx') {
+      const report = await buildPayrollReportData(companyId, { ...effectiveQuery, limit: 'all' });
+      const payrollByEmpMonth = new Map();
+      for (const r of (report.records || [])) {
+        payrollByEmpMonth.set(`${r.userId}_${r.month}`, r);
+      }
+
+      const columns = [
+        'Employee ID', 'Employee Name', 'Department', 'Payroll Month', 'Monthly Salary',
+        'Gross Salary', 'Additions', 'Deductions', 'Employee PF Deduction',
+        'Net Salary Payable', 'Amount Paid', 'Payment Date', 'Payment Mode',
+        'Transaction/Reference ID', 'Payment Status', 'Current Pending Salary', 'Remarks',
+      ];
+      const excelRows = [];
+      const txs = report.transactions || [];
+      if (txs.length > 0) {
+        for (const t of txs) {
+          const p = payrollByEmpMonth.get(`${t.userId}_${t.month}`) || {};
+          excelRows.push([
+            t.staffId || t.userId || '',
+            t.name || p.name || '',
+            t.department || p.department || '',
+            t.month || '',
+            p.baseSalary ?? 0,
+            p.grossPayable ?? p.baseSalary ?? 0,
+            round2((p.overtimePay || 0) + (p.bonus || 0)),
+            p.totalDeductions ?? 0,
+            p.pfDeduction ?? 0,
+            p.totalAmount ?? p.netSalary ?? 0,
+            t.amount ?? 0,
+            t.paidAt ? String(t.paidAt).slice(0, 10) : '',
+            t.paymentMethod || '',
+            t.referenceId || '',
+            t.status || p.paymentStatus || '',
+            p.pendingAmount ?? 0,
+            t.notes || '',
+          ]);
+        }
+      } else {
+        for (const p of (report.records || [])) {
+          excelRows.push([
+            p.staffId || p.userId || '',
+            p.name || '',
+            p.department || '',
+            p.month || '',
+            p.baseSalary ?? 0,
+            p.grossPayable ?? p.baseSalary ?? 0,
+            round2((p.overtimePay || 0) + (p.bonus || 0)),
+            p.totalDeductions ?? 0,
+            p.pfDeduction ?? 0,
+            p.totalAmount ?? p.netSalary ?? 0,
+            p.amountPaid ?? 0,
+            p.lastPaidAt ? String(p.lastPaidAt).slice(0, 10) : '',
+            '--',
+            '--',
+            p.paymentStatus || '',
+            p.pendingAmount ?? 0,
+            '',
+          ]);
+        }
+      }
+
+      const buffer = await buildExcelWorkbookBuffer({
+        sheetName: 'Payment Report',
+        title: `${report.companyName || 'Company'} - Payment & Transaction Report`,
+        subtitle: `Period: ${report.periodLabel || ''} | Rows: ${excelRows.length}`,
+        columns,
+        rows: excelRows,
+      });
+      const fileName = `ReGen_Payment_Report_${getTodayDateStr()}.xlsx`;
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      return res.status(200).send(Buffer.from(buffer));
+    }
+
+    const report = await buildPayrollReportData(companyId, effectiveQuery);
     res.status(200).json(report);
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -3463,6 +3602,15 @@ export const runDailyPayrollProcessing = async ({ companyId = null, targetDate =
           (dayItem.leaveDeduction || 0)
         );
         const dayAdd = round2(dayItem.overtimeAddition || 0);
+
+        if (dateStr < todayStr) {
+          const existingSnap = await DailyPayrollSnapshot.findOne({
+            companyId: cId,
+            userId: emp.userId,
+            date: dateStr,
+          }).select('_id finalizedAt').lean();
+          if (existingSnap?.finalizedAt) continue;
+        }
 
         await DailyPayrollSnapshot.findOneAndUpdate(
           { companyId: cId, userId: emp.userId, date: dateStr },

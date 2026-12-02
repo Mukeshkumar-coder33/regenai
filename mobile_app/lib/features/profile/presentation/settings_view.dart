@@ -7,6 +7,9 @@ import '../../../core/widgets/regen_page_header.dart';
 import '../../../core/widgets/server_connection_dialog.dart';
 import '../../auth/data/user_model.dart';
 import '../../messenger/data/communication_diagnostics.dart';
+import '../../policies/presentation/company_policy_view.dart';
+import 'app_info_about_view.dart';
+import 'help_support_view.dart';
 
 /// Screen: App & Profile Settings Screen
 ///
@@ -149,12 +152,12 @@ class _SettingsViewState extends State<SettingsView> {
               ),
               const SizedBox(height: 16),
 
-              // 2. Appearance & Navigation Group
-              _buildSectionTitle('Appearance & Navigation'),
+              // 1. Appearance
+              _buildSectionTitle('Appearance'),
               _buildSettingsCard([
                 _buildActionTile(
                   icon: Icons.palette_outlined,
-                  title: 'Bottom Navigation Shortcuts',
+                  title: 'Appearance & Navigation Bar',
                   subtitle: _currentSlotsSummary,
                   onTap: _openNavCustomizer,
                 ),
@@ -167,103 +170,17 @@ class _SettingsViewState extends State<SettingsView> {
               ]),
               const SizedBox(height: 20),
 
-              // 3. Server Connection Group (Isolated PRODUCTION / LOCAL)
-              _buildSectionTitle('Server Connection'),
+              // 2. Help & Support
+              _buildSectionTitle('Help & Support'),
               _buildSettingsCard([
                 _buildActionTile(
-                  icon: Icons.cloud_done_outlined,
-                  title: 'PRODUCTION',
-                  subtitle: AppConfig.companyServerUrl,
-                  onTap: () => _handleServerQuickSelect(ServerEnvironment.company),
-                  trailing: _buildSelectionIndicator(!AppConfig.isCurrentlyUsingLocal),
-                ),
-                const Divider(color: CeladonColors.divider),
-                _buildActionTile(
-                  icon: Icons.lan_outlined,
-                  title: 'LOCAL',
-                  subtitle: '${AppConfig.localServerUrl} (Auth :${AppConfig.authServicePort})',
-                  onTap: () => _handleServerQuickSelect(ServerEnvironment.local),
-                  trailing: _buildSelectionIndicator(AppConfig.isCurrentlyUsingLocal),
-                ),
-                const Divider(color: CeladonColors.divider),
-                _buildActionTile(
-                  icon: Icons.settings_ethernet_rounded,
-                  title: 'Configure Local IP & Test',
-                  subtitle: 'Active: ${AppConfig.serverDisplayName} (${AppConfig.activeBaseUrl})',
-                  onTap: _openServerConnectionDialog,
-                ),
-              ]),
-              const SizedBox(height: 20),
-
-              // 4. Notifications Group
-              _buildSectionTitle('Notifications'),
-              _buildSettingsCard([
-                _buildSwitchTile(
-                  icon: Icons.notifications_active_outlined,
-                  title: 'Push Notifications',
-                  subtitle: 'Receive real-time alerts for calls, messages and tasks',
-                  value: _pushNotifications,
-                  onChanged: (val) async {
-                    setState(() => _pushNotifications = val);
-                    await NotificationPreferences.instance.setPushEnabled(val);
-                  },
-                ),
-                const Divider(color: CeladonColors.divider),
-                _buildSwitchTile(
-                  icon: Icons.volume_up_outlined,
-                  title: 'Message & Call Sounds',
-                  subtitle: 'Play notification tones for incoming messages',
-                  value: _soundAlerts,
-                  onChanged: (val) async {
-                    setState(() => _soundAlerts = val);
-                    await NotificationPreferences.instance.setSoundEnabled(val);
-                  },
-                ),
-                const Divider(color: CeladonColors.divider),
-                _buildSwitchTile(
-                  icon: Icons.mark_email_read_outlined,
-                  title: 'Email Alerts',
-                  subtitle: 'Receive daily summaries and leave approvals',
-                  value: _emailAlerts,
-                  onChanged: (val) async {
-                    setState(() => _emailAlerts = val);
-                    await NotificationPreferences.instance.setEmailAlertsEnabled(val);
-                  },
-                ),
-                const Divider(color: CeladonColors.divider),
-                _buildSwitchTile(
-                  icon: Icons.alarm_outlined,
-                  title: 'Task Reminders',
-                  subtitle: 'Get notified 15 minutes before scheduled meetings',
-                  value: _taskReminders,
-                  onChanged: (val) async {
-                    setState(() => _taskReminders = val);
-                    await NotificationPreferences.instance.setTaskRemindersEnabled(val);
-                  },
-                ),
-              ]),
-              const SizedBox(height: 20),
-
-              // 3. Security Group
-              _buildSectionTitle('Security & Authentication'),
-              _buildSettingsCard([
-                _buildSwitchTile(
-                  icon: Icons.fingerprint_rounded,
-                  title: 'Biometric Login',
-                  subtitle: 'Use fingerprint or FaceID for fast access',
-                  value: _biometricLogin,
-                  onChanged: (val) => setState(() => _biometricLogin = val),
-                ),
-                const Divider(color: CeladonColors.divider),
-                _buildActionTile(
-                  icon: Icons.lock_outline_rounded,
-                  title: 'Change Password',
-                  subtitle: 'Update your corporate account password',
+                  icon: Icons.help_outline_rounded,
+                  title: 'Help & Support',
+                  subtitle: 'Contact support (mukesh@krishub.in / 9025821152) or submit a query',
                   onTap: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Password reset instructions sent to your registered email.'),
-                        backgroundColor: CeladonColors.primary,
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => HelpSupportView(user: widget.user),
                       ),
                     );
                   },
@@ -271,25 +188,38 @@ class _SettingsViewState extends State<SettingsView> {
               ]),
               const SizedBox(height: 20),
 
-              // 4. System & Information
-              _buildSectionTitle('System & App Info'),
+              // 3. Company Policy
+              _buildSectionTitle('Company Policy'),
               _buildSettingsCard([
-                _buildInfoTile(
-                  icon: Icons.palette_outlined,
-                  title: 'App Theme',
-                  value: 'Premium Office (Celadon)',
+                _buildActionTile(
+                  icon: Icons.policy_outlined,
+                  title: 'Company Policy',
+                  subtitle: 'View published Leave, Work & Payroll policies',
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const CompanyPolicyView(isOwner: false),
+                      ),
+                    );
+                  },
                 ),
-                const Divider(color: CeladonColors.divider),
-                _buildInfoTile(
+              ]),
+              const SizedBox(height: 20),
+
+              // 4. App Info & About
+              _buildSectionTitle('App Info & About'),
+              _buildSettingsCard([
+                _buildActionTile(
                   icon: Icons.info_outline_rounded,
-                  title: 'App Version',
-                  value: 'v1.0.0+1 (Build 2026)',
-                ),
-                const Divider(color: CeladonColors.divider),
-                _buildInfoTile(
-                  icon: Icons.security_rounded,
-                  title: 'Data Encryption',
-                  value: 'AES-256 Enabled',
+                  title: 'App Info & About ReGen',
+                  subtitle: 'ReGen • Version ${AppInfoAboutView.appVersion}',
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const AppInfoAboutView(),
+                      ),
+                    );
+                  },
                 ),
               ]),
               const SizedBox(height: 30),

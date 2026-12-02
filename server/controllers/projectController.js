@@ -16,6 +16,8 @@ import {
   paginateItems,
   buildCsvDocument,
   getTodayDateStr,
+  validateReportDates,
+  buildExcelWorkbookBuffer,
 } from '../utils/reportHelpers.js';
 
 /**
@@ -649,6 +651,80 @@ export const buildProjectReportData = async (companyId, query = {}) => {
     .map((p) => ({ id: p.id, name: p.name, status: p.status }))
     .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
 
+  const taskIdFilter = String(query.projectTaskId || query.taskId || '').trim().toLowerCase();
+  const taskPriorityFilter = String(query.priority || 'all').trim().toLowerCase();
+  const assignedByFilter = String(query.assignedBy || '').trim().toLowerCase();
+  const assignedDateFilter = normalizeDateOnly(query.assignedDate);
+  const dueDateFilter = normalizeDateOnly(query.dueDate);
+
+  let taskRecords = [];
+  for (const p of cleanProjects) {
+    for (const t of (p.tasks || [])) {
+      const empMeta = userLookup.resolveUser(t.assignedTo, t.employeeName);
+      taskRecords.push({
+        projectId: p.id,
+        projectName: p.name,
+        projectStatus: p.status,
+        taskId: t.id,
+        taskTitle: t.title,
+        description: t.description || '',
+        assignedTo: empMeta.userId,
+        employeeId: empMeta.staffId,
+        employeeName: empMeta.name,
+        department: empMeta.department,
+        assignedBy: t.assignorName || p.projectManager || 'Company',
+        createdDate: normalizeDateOnly(t.createdAt),
+        assignedDate: t.startDate || normalizeDateOnly(t.createdAt),
+        startDate: t.startDate || '',
+        dueDate: t.dueDate || '',
+        completionDate: normalizeDateOnly(t.completedAt),
+        taskStatus: t.status || 'todo',
+        priority: t.priority || p.priority || 'medium',
+        progressPercentage: t.progressPercentage ?? 0,
+        remarks: t.completionReport?.reportText || '',
+        statusHistory: t.statusHistory || [],
+        attachments: t.attachments || [],
+        _empMeta: empMeta,
+      });
+    }
+  }
+  if (taskIdFilter && taskIdFilter !== 'all') {
+    taskRecords = taskRecords.filter((tr) =>
+      String(tr.taskId || '').toLowerCase() === taskIdFilter ||
+      String(tr.taskTitle || '').toLowerCase().includes(taskIdFilter),
+    );
+  }
+  if (employeeFilter && employeeFilter !== 'all') {
+    taskRecords = taskRecords.filter((tr) => matchesEmployeeFilter(tr._empMeta, employeeFilter));
+  }
+  if (departmentFilter && departmentFilter !== 'all') {
+    taskRecords = taskRecords.filter((tr) => (tr.department || '').toLowerCase() === departmentFilter.toLowerCase());
+  }
+  if (statusFilter && statusFilter !== 'all') {
+    taskRecords = taskRecords.filter((tr) => String(tr.taskStatus || '').toLowerCase() === statusFilter);
+  }
+  if (taskPriorityFilter && taskPriorityFilter !== 'all') {
+    taskRecords = taskRecords.filter((tr) => String(tr.priority || '').toLowerCase() === taskPriorityFilter);
+  }
+  if (assignedByFilter) {
+    taskRecords = taskRecords.filter((tr) => String(tr.assignedBy || '').toLowerCase().includes(assignedByFilter));
+  }
+  if (assignedDateFilter) {
+    taskRecords = taskRecords.filter((tr) => tr.assignedDate === assignedDateFilter || tr.startDate === assignedDateFilter);
+  }
+  if (dueDateFilter) {
+    taskRecords = taskRecords.filter((tr) => tr.dueDate === dueDateFilter);
+  }
+  if (searchQuery) {
+    taskRecords = taskRecords.filter((tr) =>
+      (tr.projectName || '').toLowerCase().includes(searchQuery) ||
+      (tr.taskTitle || '').toLowerCase().includes(searchQuery) ||
+      (tr.employeeName || '').toLowerCase().includes(searchQuery) ||
+      (tr.department || '').toLowerCase().includes(searchQuery),
+    );
+  }
+  const cleanTaskRecords = taskRecords.map(({ _empMeta, ...rest }) => rest);
+
   return {
     companyName,
     period: window.period,
@@ -666,6 +742,7 @@ export const buildProjectReportData = async (companyId, query = {}) => {
     overallCompletionRate,
     projects: paged.items,
     records: flatRecords,
+    taskRecords: cleanTaskRecords,
     pagination: paged.pagination,
     projectOptions,
     employees: userLookup.employeeOptions,
@@ -680,6 +757,54 @@ export const buildProjectReportData = async (companyId, query = {}) => {
 export const getProjectReport = async (req, res) => {
   try {
     if (!assertCompanyReportAccess(req, res)) return;
+    const dateCheck = validateReportDates(req.query);
+    if (!dateCheck.valid) {
+      return res.status(400).json({ message: dateCheck.message });
+    }
+
+    const format = String(req.query.format || '').toLowerCase().trim();
+    if (format === 'xlsx') {
+      const report = await buildProjectReportData(req.companyId, { ...req.query, limit: 'all' });
+      const columns = [
+        'Project ID', 'Project Name', 'Task ID', 'Task Title', 'Description',
+        'Assigned Employee', 'Employee ID', 'Department', 'Assigned By',
+        'Created Date', 'Assigned Date', 'Start Date', 'Due Date', 'Completion Date',
+        'Task Status', 'Priority', 'Progress (%)', 'Project Status', 'Remarks & References',
+      ];
+      const excelRows = (report.taskRecords || []).map((t) => [
+        t.projectId || '',
+        t.projectName || '',
+        t.taskId || '',
+        t.taskTitle || '',
+        t.description || '',
+        t.employeeName || '',
+        t.employeeId || '',
+        t.department || '',
+        t.assignedBy || '',
+        t.createdDate || '',
+        t.assignedDate || '',
+        t.startDate || '',
+        t.dueDate || '',
+        t.completionDate || '',
+        t.taskStatus || '',
+        String(t.priority || '').toUpperCase(),
+        `${t.progressPercentage ?? 0}%`,
+        t.projectStatus || '',
+        t.remarks || '',
+      ]);
+      const buffer = await buildExcelWorkbookBuffer({
+        sheetName: 'Project Task Report',
+        title: `${report.companyName || 'Company'} - Project Task Report`,
+        subtitle: `Period: ${report.periodLabel || ''} | Project Tasks: ${excelRows.length}`,
+        columns,
+        rows: excelRows,
+      });
+      const fileName = `ReGen_Project_Task_Report_${getTodayDateStr()}.xlsx`;
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      return res.status(200).send(Buffer.from(buffer));
+    }
+
     const report = await buildProjectReportData(req.companyId, req.query);
     res.status(200).json(report);
   } catch (error) {

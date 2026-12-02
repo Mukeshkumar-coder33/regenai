@@ -1,9 +1,11 @@
 import PolicyAcknowledgment from '../models/PolicyAcknowledgment.js';
+import CompanyPolicy from '../models/CompanyPolicy.js';
 import Company from '../models/Company.js';
 import User from '../models/User.js';
 import Notification from '../models/Notification.js';
 import { createAndSendNotification } from './notificationController.js';
 import { safeRandomUUID } from '../utils/safeRandomUUID.js';
+import { generatePolicyPdfBuffer } from '../utils/policyPdf.js';
 
 /**
  * Sync / Initialize Policy Acknowledgment records for all active employees of a company
@@ -423,6 +425,536 @@ export const allowEmployeeWorkForward = async (req, res) => {
       message: `Employee ${ack.userName} has been allowed to work forward.`,
       acknowledgment: ack
     });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// ============================================================================
+// CENTRALIZED COMPANY POLICY MANAGEMENT (Company Owner + Employee Read-Only)
+// ============================================================================
+
+const VALID_POLICY_CATEGORIES = ['leave', 'work', 'payroll', 'general'];
+
+const isPolicyManager = (user) =>
+  ['owner', 'admin', 'param'].includes(String(user?.role || '').toLowerCase().trim());
+
+const normalizeCategory = (raw) => {
+  const c = String(raw || '').toLowerCase().trim();
+  if (c === 'leave' || c === 'leave policy') return 'leave';
+  if (c === 'work' || c === 'work policy') return 'work';
+  if (c === 'payroll' || c === 'payroll policy') return 'payroll';
+  if (c === 'general' || c === 'other') return 'general';
+  return null;
+};
+
+const categoryLabel = (cat) => {
+  switch (cat) {
+    case 'leave': return 'Leave';
+    case 'work': return 'Work';
+    case 'payroll': return 'Payroll';
+    default: return 'Company';
+  }
+};
+
+async function migrateLegacyPoliciesIfEmpty(companyId) {
+  const count = await CompanyPolicy.countDocuments({ companyId });
+  if (count > 0) return;
+
+  const company = await Company.findById(companyId).select('companyPolicies ownerId ownerName').lean();
+  const legacy = company?.companyPolicies || [];
+  if (!legacy.length) return;
+
+  for (const item of legacy) {
+    const title = String(item.title || '').trim();
+    const content = String(item.content || '').trim();
+    if (!title || !content) continue;
+    const lower = `${title} ${content}`.toLowerCase();
+    const cat = lower.includes('leave')
+      ? 'leave'
+      : lower.includes('payroll') || lower.includes('salary')
+        ? 'payroll'
+        : lower.includes('work') || lower.includes('shift') || lower.includes('attendance')
+          ? 'work'
+          : 'general';
+    const pubDate = item.createdAt ? new Date(item.createdAt) : new Date();
+    const pid = `POL-LEG-${item._id ? String(item._id) : safeRandomUUID().slice(0, 8)}`;
+    await CompanyPolicy.create({
+      policyId: pid,
+      companyId,
+      policyCategory: cat,
+      policyTitle: title,
+      policyContent: content,
+      status: 'published',
+      version: 1,
+      createdBy: company.ownerId || '',
+      createdByName: company.ownerName || 'Company Owner',
+      updatedBy: company.ownerId || '',
+      updatedByName: company.ownerName || 'Company Owner',
+      publishedBy: company.ownerId || '',
+      publishedByName: company.ownerName || 'Company Owner',
+      publishedAt: pubDate,
+      versionHistory: [{
+        version: 1,
+        policyCategory: cat,
+        policyTitle: title,
+        policyContent: content,
+        status: 'published',
+        publishedAt: pubDate,
+        updatedAt: pubDate,
+        updatedBy: company.ownerId || '',
+        updatedByName: company.ownerName || 'Company Owner',
+        note: 'Initial published policy',
+      }],
+    }).catch(() => {});
+  }
+}
+
+async function notifyEmployeesOnPublish({ companyId, policy, publisherId, publisherName }) {
+  const company = await Company.findById(companyId).select('name').lean();
+  const companyName = company?.name || 'Your Company';
+  const employees = await User.find({
+    companyId,
+    status: 'active',
+    role: { $in: ['staff', 'employee', 'intern', 'freelancer', 'admin'] },
+  }).select('userId StaffId _id').lean();
+
+  const catName = categoryLabel(policy.policyCategory);
+  const title = 'New Company Policy Published';
+  const message = `The company has published a new ${catName} Policy: "${policy.policyTitle}" (v${policy.version}). Please review the updated policy.`;
+
+  let sentCount = 0;
+  for (const emp of employees) {
+    const empId = emp.userId || emp.StaffId || String(emp._id);
+    if (!empId || (publisherId && empId === publisherId)) continue;
+
+    // Deterministic ID prevents duplicate notifications for the same policy & version
+    const notifId = `policy-${policy.policyId}-v${policy.version}-${empId}`;
+    await createAndSendNotification({
+      id: notifId,
+      companyId,
+      userId: empId,
+      title,
+      message,
+      type: 'policy',
+      senderId: publisherId || '',
+      senderName: publisherName || companyName,
+      metadata: {
+        policyId: policy.policyId,
+        policyTitle: policy.policyTitle,
+        policyCategory: policy.policyCategory,
+        version: policy.version,
+        companyName,
+        publishedAt: policy.publishedAt ? new Date(policy.publishedAt).toISOString() : new Date().toISOString(),
+        actionLabel: 'View Policy',
+      },
+    });
+    sentCount++;
+  }
+  return sentCount;
+}
+
+/**
+ * Company Owner: Get all policies for authenticated company
+ */
+export const getCompanyPolicies = async (req, res) => {
+  try {
+    if (!req.companyId) return res.status(400).json({ message: 'Company context required' });
+    if (!isPolicyManager(req.user)) {
+      return res.status(403).json({ message: 'Only company owners/admins can manage company policies' });
+    }
+    await migrateLegacyPoliciesIfEmpty(req.companyId);
+
+    const filter = { companyId: req.companyId };
+    if (req.query.category && VALID_POLICY_CATEGORIES.includes(String(req.query.category).toLowerCase())) {
+      filter.policyCategory = String(req.query.category).toLowerCase();
+    }
+    if (req.query.status && ['draft', 'published', 'archived'].includes(String(req.query.status).toLowerCase())) {
+      filter.status = String(req.query.status).toLowerCase();
+    }
+
+    const company = await Company.findById(req.companyId).select('name').lean();
+    const policies = await CompanyPolicy.find(filter).sort({ updatedAt: -1 }).lean();
+    res.status(200).json({
+      companyName: company?.name || 'Company',
+      policies,
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * Company Owner: Get single policy details (with version history)
+ */
+export const getCompanyPolicyById = async (req, res) => {
+  try {
+    if (!req.companyId) return res.status(400).json({ message: 'Company context required' });
+    if (!isPolicyManager(req.user)) {
+      return res.status(403).json({ message: 'Only company owners/admins can view draft or managed policies' });
+    }
+    const { policyId } = req.params;
+    const policy = await CompanyPolicy.findOne({ companyId: req.companyId, policyId }).lean();
+    if (!policy) return res.status(404).json({ message: 'Policy not found' });
+    const company = await Company.findById(req.companyId).select('name').lean();
+    res.status(200).json({ companyName: company?.name || 'Company', policy });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * Company Owner: Create a new policy (draft or published)
+ */
+export const createCompanyPolicy = async (req, res) => {
+  try {
+    if (!req.companyId) return res.status(400).json({ message: 'Company context required' });
+    if (!isPolicyManager(req.user)) {
+      return res.status(403).json({ message: 'Only company owners/admins can create policies' });
+    }
+
+    const policyCategory = normalizeCategory(req.body?.policyCategory || req.body?.category);
+    const policyTitle = String(req.body?.policyTitle || req.body?.title || '').trim();
+    const policyContent = String(req.body?.policyContent || req.body?.content || '').trim();
+    const requestedStatus = String(req.body?.status || 'draft').toLowerCase().trim();
+    const status = requestedStatus === 'published' ? 'published' : 'draft';
+
+    if (!policyCategory) {
+      return res.status(400).json({ message: 'Valid policyCategory (leave, work, payroll, general) is required' });
+    }
+    if (!policyTitle || !policyContent) {
+      return res.status(400).json({ message: 'policyTitle and policyContent are required' });
+    }
+
+    const actorId = req.user?.userId || String(req.user?.id || '');
+    const actorName = req.user?.name || req.user?.username || 'Company Owner';
+    const now = new Date();
+    const policyId = `POL-${Date.now().toString(36).toUpperCase()}-${safeRandomUUID().slice(0, 6).toUpperCase()}`;
+
+    const policy = await CompanyPolicy.create({
+      policyId,
+      companyId: req.companyId,
+      policyCategory,
+      policyTitle,
+      policyContent,
+      status,
+      version: 1,
+      createdBy: actorId,
+      createdByName: actorName,
+      updatedBy: actorId,
+      updatedByName: actorName,
+      publishedBy: status === 'published' ? actorId : undefined,
+      publishedByName: status === 'published' ? actorName : undefined,
+      publishedAt: status === 'published' ? now : undefined,
+      versionHistory: [{
+        version: 1,
+        policyCategory,
+        policyTitle,
+        policyContent,
+        status,
+        publishedAt: status === 'published' ? now : undefined,
+        updatedAt: now,
+        updatedBy: actorId,
+        updatedByName: actorName,
+        note: status === 'published' ? 'Published v1' : 'Saved draft v1',
+      }],
+    });
+
+    let notifiedCount = 0;
+    if (status === 'published') {
+      notifiedCount = await notifyEmployeesOnPublish({
+        companyId: req.companyId,
+        policy,
+        publisherId: actorId,
+        publisherName: actorName,
+      });
+    }
+
+    res.status(201).json({
+      message: status === 'published'
+        ? `Policy published and ${notifiedCount} employee(s) notified.`
+        : 'Policy saved as draft.',
+      policy,
+      notifiedCount,
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * Company Owner: Update an existing policy (preserves version history)
+ */
+export const updateCompanyPolicy = async (req, res) => {
+  try {
+    if (!req.companyId) return res.status(400).json({ message: 'Company context required' });
+    if (!isPolicyManager(req.user)) {
+      return res.status(403).json({ message: 'Only company owners/admins can edit policies' });
+    }
+
+    const { policyId } = req.params;
+    const policy = await CompanyPolicy.findOne({ companyId: req.companyId, policyId });
+    if (!policy) return res.status(404).json({ message: 'Policy not found' });
+
+    const nextCategory = req.body?.policyCategory !== undefined || req.body?.category !== undefined
+      ? normalizeCategory(req.body?.policyCategory || req.body?.category)
+      : policy.policyCategory;
+    if (!nextCategory) {
+      return res.status(400).json({ message: 'Invalid policyCategory' });
+    }
+
+    const nextTitle = req.body?.policyTitle !== undefined || req.body?.title !== undefined
+      ? String(req.body?.policyTitle || req.body?.title || '').trim()
+      : policy.policyTitle;
+    const nextContent = req.body?.policyContent !== undefined || req.body?.content !== undefined
+      ? String(req.body?.policyContent || req.body?.content || '').trim()
+      : policy.policyContent;
+
+    if (!nextTitle || !nextContent) {
+      return res.status(400).json({ message: 'policyTitle and policyContent cannot be empty' });
+    }
+
+    const publishNow = req.body?.publish === true || String(req.body?.status || '').toLowerCase() === 'published';
+    const actorId = req.user?.userId || String(req.user?.id || '');
+    const actorName = req.user?.name || req.user?.username || 'Company Owner';
+    const now = new Date();
+
+    const wasPublished = policy.status === 'published';
+    const contentChanged =
+      nextTitle !== policy.policyTitle ||
+      nextContent !== policy.policyContent ||
+      nextCategory !== policy.policyCategory;
+
+    if ((wasPublished && contentChanged) || (publishNow && wasPublished)) {
+      policy.version = Number(policy.version || 1) + 1;
+    }
+
+    policy.policyCategory = nextCategory;
+    policy.policyTitle = nextTitle;
+    policy.policyContent = nextContent;
+    policy.updatedBy = actorId;
+    policy.updatedByName = actorName;
+
+    if (publishNow) {
+      policy.status = 'published';
+      policy.publishedBy = actorId;
+      policy.publishedByName = actorName;
+      policy.publishedAt = now;
+    }
+
+    policy.versionHistory.push({
+      version: policy.version,
+      policyCategory: policy.policyCategory,
+      policyTitle: policy.policyTitle,
+      policyContent: policy.policyContent,
+      status: policy.status,
+      publishedAt: policy.status === 'published' ? (policy.publishedAt || now) : undefined,
+      updatedAt: now,
+      updatedBy: actorId,
+      updatedByName: actorName,
+      note: publishNow ? `Published v${policy.version}` : `Updated v${policy.version}`,
+    });
+
+    await policy.save();
+
+    let notifiedCount = 0;
+    if (policy.status === 'published' && (publishNow || contentChanged)) {
+      notifiedCount = await notifyEmployeesOnPublish({
+        companyId: req.companyId,
+        policy,
+        publisherId: actorId,
+        publisherName: actorName,
+      });
+    }
+
+    res.status(200).json({
+      message: policy.status === 'published'
+        ? `Policy updated (v${policy.version}) and synced to employees.`
+        : 'Policy draft updated.',
+      policy,
+      notifiedCount,
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * Company Owner: Publish a policy version and notify active company employees
+ */
+export const publishCompanyPolicy = async (req, res) => {
+  try {
+    if (!req.companyId) return res.status(400).json({ message: 'Company context required' });
+    if (!isPolicyManager(req.user)) {
+      return res.status(403).json({ message: 'Only company owners/admins can publish policies' });
+    }
+
+    const { policyId } = req.params;
+    const policy = await CompanyPolicy.findOne({ companyId: req.companyId, policyId });
+    if (!policy) return res.status(404).json({ message: 'Policy not found' });
+
+    const actorId = req.user?.userId || String(req.user?.id || '');
+    const actorName = req.user?.name || req.user?.username || 'Company Owner';
+    const now = new Date();
+
+    const alreadyPublishedSameVersion =
+      policy.status === 'published' &&
+      policy.publishedAt &&
+      req.body?.bumpVersion !== true;
+
+    if (policy.status === 'published' && req.body?.bumpVersion === true) {
+      policy.version = Number(policy.version || 1) + 1;
+    }
+
+    policy.status = 'published';
+    policy.publishedBy = actorId;
+    policy.publishedByName = actorName;
+    policy.publishedAt = now;
+    policy.updatedBy = actorId;
+    policy.updatedByName = actorName;
+
+    if (!alreadyPublishedSameVersion) {
+      policy.versionHistory.push({
+        version: policy.version,
+        policyCategory: policy.policyCategory,
+        policyTitle: policy.policyTitle,
+        policyContent: policy.policyContent,
+        status: 'published',
+        publishedAt: now,
+        updatedAt: now,
+        updatedBy: actorId,
+        updatedByName: actorName,
+        note: `Published v${policy.version}`,
+      });
+    }
+
+    await policy.save();
+
+    const notifiedCount = await notifyEmployeesOnPublish({
+      companyId: req.companyId,
+      policy,
+      publisherId: actorId,
+      publisherName: actorName,
+    });
+
+    res.status(200).json({
+      message: `Policy "${policy.policyTitle}" (v${policy.version}) published. Notified ${notifiedCount} active employee(s).`,
+      policy,
+      notifiedCount,
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * Company Owner: Get version history for a policy
+ */
+export const getCompanyPolicyHistory = async (req, res) => {
+  try {
+    if (!req.companyId) return res.status(400).json({ message: 'Company context required' });
+    if (!isPolicyManager(req.user)) {
+      return res.status(403).json({ message: 'Only company owners/admins can view policy history' });
+    }
+    const { policyId } = req.params;
+    const policy = await CompanyPolicy.findOne({ companyId: req.companyId, policyId }).lean();
+    if (!policy) return res.status(404).json({ message: 'Policy not found' });
+    res.status(200).json({
+      policyId: policy.policyId,
+      policyTitle: policy.policyTitle,
+      currentVersion: policy.version,
+      history: [...(policy.versionHistory || [])].reverse(),
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * Employee (and Owner): Get all PUBLISHED policies for authenticated user's company
+ */
+export const getPublishedCompanyPolicies = async (req, res) => {
+  try {
+    if (!req.companyId) return res.status(400).json({ message: 'Company context required' });
+    await migrateLegacyPoliciesIfEmpty(req.companyId);
+
+    const filter = { companyId: req.companyId, status: 'published' };
+    if (req.query.category && VALID_POLICY_CATEGORIES.includes(String(req.query.category).toLowerCase())) {
+      filter.policyCategory = String(req.query.category).toLowerCase();
+    }
+
+    const company = await Company.findById(req.companyId).select('name').lean();
+    const policies = await CompanyPolicy.find(filter)
+      .select('-versionHistory')
+      .sort({ policyCategory: 1, publishedAt: -1 })
+      .lean();
+
+    res.status(200).json({
+      companyName: company?.name || 'Company',
+      policies,
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * Employee (and Owner): Get single PUBLISHED policy details for authenticated user's company
+ */
+export const getPublishedCompanyPolicyById = async (req, res) => {
+  try {
+    if (!req.companyId) return res.status(400).json({ message: 'Company context required' });
+    const { policyId } = req.params;
+    const policy = await CompanyPolicy.findOne({
+      companyId: req.companyId,
+      policyId,
+      status: 'published',
+    }).select('-versionHistory').lean();
+    if (!policy) return res.status(404).json({ message: 'Published policy not found' });
+    const company = await Company.findById(req.companyId).select('name').lean();
+    res.status(200).json({ companyName: company?.name || 'Company', policy });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * Download Policy PDF (Company Owner: any status; Employee: published only)
+ */
+export const downloadCompanyPolicyPdf = async (req, res) => {
+  try {
+    if (!req.companyId) return res.status(400).json({ message: 'Company context required' });
+    const { policyId } = req.params;
+    const isOwner = isPolicyManager(req.user);
+
+    const filter = { companyId: req.companyId, policyId };
+    if (!isOwner) filter.status = 'published';
+
+    const policy = await CompanyPolicy.findOne(filter).lean();
+    if (!policy) return res.status(404).json({ message: 'Policy not found' });
+
+    const company = await Company.findById(req.companyId).select('name').lean();
+    const companyName = company?.name || 'Company';
+
+    const buffer = generatePolicyPdfBuffer({
+      companyName,
+      policyTitle: policy.policyTitle,
+      policyCategory: policy.policyCategory,
+      policyContent: policy.policyContent,
+      version: policy.version || 1,
+      status: policy.status,
+      publishedAt: policy.publishedAt,
+      updatedAt: policy.updatedAt,
+    });
+
+    const safeTitle = String(policy.policyTitle || 'Policy')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .slice(0, 40);
+    const filename = `ReGen_Policy_${safeTitle}_v${policy.version || 1}.pdf`;
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.status(200).send(buffer);
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

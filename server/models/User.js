@@ -28,6 +28,8 @@ const userSchema = new mongoose.Schema({
   basicSalaryPct: { type: Number, default: 50 }, 
   status: { type: String, enum: ['active', 'inactive'], default: 'active' },
   joiningDate: { type: String },
+  deactivatedAt: { type: Date },
+  emailVerified: { type: Boolean, default: false },
   referralSource: { type: String },
   avatar: { type: String }, 
   lastAvatarUpdate: { type: Date },

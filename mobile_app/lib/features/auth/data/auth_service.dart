@@ -238,5 +238,52 @@ class AuthService {
       );
     }
   }
+
+  /// Update password for the currently logged-in user and refresh stored token.
+  Future<void> changePassword({
+    required String identifier,
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/auth/change-password');
+    try {
+      final response = await _client
+          .post(
+            url,
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode({
+              'identifier': identifier.trim(),
+              'currentPassword': currentPassword,
+              'newPassword': newPassword,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      final body = response.body.isNotEmpty ? jsonDecode(response.body) : {};
+      if (response.statusCode == 200) {
+        final newToken = body is Map ? body['token']?.toString() : null;
+        if (newToken != null && newToken.isNotEmpty) {
+          final existing = await SessionStorage.getUserSession();
+          if (existing != null) {
+            await SessionStorage.saveSession(existing.copyWith(token: newToken));
+          }
+        }
+        return;
+      }
+      throw AuthException(
+        message: (body is Map ? body['message']?.toString() : null) ??
+            'Failed to change password',
+        statusCode: response.statusCode,
+      );
+    } on SocketException {
+      throw AuthException(
+        message: 'Cannot reach ReGen server at ${AppConfig.activeBaseUrl}',
+        statusCode: 0,
+      );
+    }
+  }
 }
 

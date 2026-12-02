@@ -1,6 +1,9 @@
 package com.mukeshkumar_coder33.regen_mobile
 
 import android.app.KeyguardManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.ContentValues
 import android.content.Context
@@ -13,6 +16,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.view.WindowManager
+import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -318,6 +322,36 @@ class MainActivity : FlutterActivity() {
                             result.error("OPEN_FAILED", e.message ?: "Cannot open file", null)
                         }
                     }
+                    "showPdfDownloadNotification" -> {
+                        val uriStr = call.argument<String>("uri")
+                        val filePath = call.argument<String>("filePath")
+                        val fileName = call.argument<String>("fileName") ?: "Payslip.pdf"
+                        val title = call.argument<String>("title") ?: "Payslip Downloaded"
+                        val body = call.argument<String>("body")
+                            ?: "Successfully downloaded $fileName. Tap to open."
+                        try {
+                            val shown = showPdfDownloadNotification(uriStr, filePath, title, body)
+                            result.success(shown)
+                        } catch (e: Exception) {
+                            result.error("NOTIFY_FAILED", e.message ?: "Notification failed", null)
+                        }
+                    }
+                    "openExternalUri" -> {
+                        val uriStr = call.argument<String>("uri")
+                        try {
+                            if (uriStr.isNullOrEmpty()) {
+                                result.success(false)
+                            } else {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uriStr)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(intent)
+                                result.success(true)
+                            }
+                        } catch (e: Exception) {
+                            result.success(false)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -437,8 +471,8 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun openTargetFile(uriStr: String?, filePath: String?, mimeType: String): Boolean {
-        val targetUri: Uri? = when {
+    private fun resolveTargetUri(uriStr: String?, filePath: String?): Uri? {
+        return when {
             !uriStr.isNullOrEmpty() -> Uri.parse(uriStr)
             !filePath.isNullOrEmpty() -> {
                 val file = File(filePath)
@@ -451,20 +485,78 @@ class MainActivity : FlutterActivity() {
             }
             else -> null
         }
-        if (targetUri == null) return false
+    }
+
+    private fun openTargetFile(uriStr: String?, filePath: String?, mimeType: String): Boolean {
+        val targetUri = resolveTargetUri(uriStr, filePath) ?: return false
 
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(targetUri, mimeType)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        if (mimeType == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") {
+            val excelIntent = Intent(intent).apply {
+                setPackage("com.microsoft.office.excel")
+            }
+            if (excelIntent.resolveActivity(packageManager) != null) {
+                startActivity(excelIntent)
+                return true
+            }
+        }
         if (intent.resolveActivity(packageManager) != null) {
             startActivity(intent)
             return true
         }
-        val chooser = Intent.createChooser(intent, "Open with").apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return false
+    }
+
+    private fun showPdfDownloadNotification(
+        uriStr: String?,
+        filePath: String?,
+        title: String,
+        body: String
+    ): Boolean {
+        val targetUri = resolveTargetUri(uriStr, filePath) ?: return false
+        val channelId = "regen_pdf_downloads"
+        val notificationManager =
+            getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                channelId,
+                "Payslip Downloads",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Notifications for downloaded payroll payslips"
+            }
+            notificationManager.createNotificationChannel(channel)
         }
-        startActivity(chooser)
+
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(targetUri, "application/pdf")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        val notificationId = (System.currentTimeMillis() and 0x7FFFFFFF).toInt()
+        val pendingIntent = PendingIntent.getActivity(
+            applicationContext,
+            notificationId,
+            viewIntent,
+            pendingFlags
+        )
+
+        val notification = NotificationCompat.Builder(applicationContext, channelId)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        notificationManager.notify(notificationId, notification)
         return true
     }
 }

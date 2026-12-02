@@ -64,7 +64,7 @@ class ProfileService {
     throw Exception('Unable to load employee profile');
   }
 
-  /// Update authorized employee personal details (Name, Phone, Email, Avatar)
+  /// Update authorized employee personal details (Name, Phone, Email, Avatar, Password)
   Future<UserModel> updatePersonalDetails({
     required String userId,
     required String token,
@@ -72,20 +72,28 @@ class ProfileService {
     String? phone,
     String? email,
     String? avatarBase64,
+    String? password,
+    String? currentPassword,
   }) async {
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/users/$userId');
 
     final Map<String, dynamic> payload = {
       'name': name.trim(),
     };
-    if (phone != null && phone.trim().isNotEmpty) {
+    if (phone != null) {
       payload['phone'] = phone.trim();
     }
-    if (email != null && email.trim().isNotEmpty) {
+    if (email != null) {
       payload['email'] = email.trim();
     }
     if (avatarBase64 != null && avatarBase64.isNotEmpty) {
       payload['avatar'] = avatarBase64;
+    }
+    if (password != null && password.trim().isNotEmpty) {
+      payload['password'] = password.trim();
+      if (currentPassword != null && currentPassword.isNotEmpty) {
+        payload['currentPassword'] = currentPassword;
+      }
     }
 
     try {

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'company_payroll_view.dart';
 import 'company_reports_view.dart';
@@ -32,6 +33,10 @@ import '../../notifications/data/notification_model.dart';
 import '../../notifications/data/notification_service.dart';
 import '../../notifications/data/notification_store.dart';
 import '../../policies/data/policy_service.dart';
+import '../../policies/presentation/company_policy_view.dart';
+import '../../profile/data/profile_service.dart';
+import '../../profile/presentation/app_info_about_view.dart';
+import '../../profile/presentation/help_support_view.dart';
 import '../../tasks/data/task_model.dart';
 import '../../tasks/presentation/tasks_view.dart';
 import '../data/company_model.dart';
@@ -174,6 +179,8 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
   bool _isLoading = true;
   String? _errorMessage;
   bool _isSwitchingToSuperAdmin = false;
+  String? _companyAvatar;
+  bool _isUploadingCompanyAvatar = false;
 
   CompanyModel? _company;
   List<UserModel> _users = [];
@@ -10380,6 +10387,163 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
     );
   }
 
+  Widget _buildCompanyAvatarImage(String avatarUrl, String name) {
+    if (avatarUrl.startsWith('data:image')) {
+      try {
+        final base64Str = avatarUrl.split(',').last;
+        return Image.memory(base64Decode(base64Str), fit: BoxFit.cover);
+      } catch (_) {}
+    }
+    return Image.network(
+      AppConfig.resolveMediaUrl(avatarUrl),
+      fit: BoxFit.cover,
+      errorBuilder: (context, error, stackTrace) => Center(
+        child: Text(
+          name.isNotEmpty ? name[0].toUpperCase() : 'A',
+          style: const TextStyle(
+            fontSize: 34,
+            fontWeight: FontWeight.w800,
+            color: CeladonColors.primary,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showCompanyProfileImageDialog(String name, String avatarUrl) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      name,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: CeladonColors.textPrimary,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    icon: const Icon(Icons.close_rounded),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Container(
+                width: 220,
+                height: 220,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: CeladonColors.primary, width: 3),
+                  color: CeladonColors.lightGreen,
+                ),
+                child: ClipOval(
+                  child: avatarUrl.isNotEmpty
+                      ? _buildCompanyAvatarImage(avatarUrl, name)
+                      : Center(
+                          child: Text(
+                            name.isNotEmpty ? name[0].toUpperCase() : 'A',
+                            style: const TextStyle(
+                              fontSize: 72,
+                              fontWeight: FontWeight.w800,
+                              color: CeladonColors.primary,
+                            ),
+                          ),
+                        ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: _isUploadingCompanyAvatar
+                      ? null
+                      : () {
+                          Navigator.of(ctx).pop();
+                          _pickAndUploadCompanyAvatar();
+                        },
+                  icon: const Icon(Icons.camera_alt_rounded, size: 18),
+                  label: const Text('Change Photo'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: CeladonColors.primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickAndUploadCompanyAvatar() async {
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 600,
+        maxHeight: 600,
+        imageQuality: 78,
+      );
+      if (picked == null) return;
+
+      if (mounted) setState(() => _isUploadingCompanyAvatar = true);
+      final bytes = await picked.readAsBytes();
+      final dataUri = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+
+      final updated = await ProfileService().updatePersonalDetails(
+        userId: widget.user.id,
+        token: widget.user.token,
+        name: widget.user.name.isNotEmpty
+            ? widget.user.name
+            : widget.user.username,
+        phone: widget.user.phone,
+        email: widget.user.email,
+        avatarBase64: dataUri,
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _companyAvatar = updated.avatar ?? dataUri;
+        _isUploadingCompanyAvatar = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Profile photo updated!'),
+          backgroundColor: CeladonColors.primary,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isUploadingCompanyAvatar = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to update photo: $e'),
+          backgroundColor: Colors.redAccent,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
   // Sub-Tab 1: My Profile (Image 2 Screen 2)
   Widget _buildMyProfileView() {
     final name = widget.user.name.isNotEmpty
@@ -10388,6 +10552,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
     final role = widget.user.roleDisplayName;
     final email = widget.user.email ?? '';
     final location = _company?.city ?? 'Not specified';
+    final avatarUrl = _companyAvatar ?? widget.user.avatar ?? '';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -10399,41 +10564,66 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
           backTooltip: 'Back to Home',
         ),
         const SizedBox(height: 14),
-        // Avatar with Camera Overlay
+        // Avatar with Tap-to-View & Camera Overlay
         Stack(
           children: [
-            Container(
-              width: 80,
-              height: 80,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: CeladonColors.primary, width: 2),
-                color: CeladonColors.lightGreen,
-              ),
-              child: Center(
-                child: Text(
-                  name.isNotEmpty ? name[0].toUpperCase() : 'A',
-                  style: const TextStyle(
-                    fontSize: 32,
-                    fontWeight: FontWeight.w800,
-                    color: CeladonColors.primary,
-                  ),
+            GestureDetector(
+              onTap: () => _showCompanyProfileImageDialog(name, avatarUrl),
+              child: Container(
+                width: 88,
+                height: 88,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: CeladonColors.primary, width: 2.5),
+                  color: CeladonColors.lightGreen,
+                ),
+                child: ClipOval(
+                  child: _isUploadingCompanyAvatar
+                      ? const Center(
+                          child: SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: CeladonColors.primary,
+                            ),
+                          ),
+                        )
+                      : avatarUrl.isNotEmpty
+                          ? _buildCompanyAvatarImage(avatarUrl, name)
+                          : Center(
+                              child: Text(
+                                name.isNotEmpty ? name[0].toUpperCase() : 'A',
+                                style: const TextStyle(
+                                  fontSize: 34,
+                                  fontWeight: FontWeight.w800,
+                                  color: CeladonColors.primary,
+                                ),
+                              ),
+                            ),
                 ),
               ),
             ),
             Positioned(
               bottom: 0,
               right: 0,
-              child: Container(
-                padding: const EdgeInsets.all(5),
-                decoration: const BoxDecoration(
-                  color: CeladonColors.primary,
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.camera_alt_rounded,
-                  size: 14,
-                  color: Colors.white,
+              child: InkWell(
+                onTap: _isUploadingCompanyAvatar
+                    ? null
+                    : _pickAndUploadCompanyAvatar,
+                borderRadius: BorderRadius.circular(16),
+                child: Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: CeladonColors.primary,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 2),
+                  ),
+                  child: const Icon(
+                    Icons.camera_alt_rounded,
+                    size: 14,
+                    color: Colors.white,
+                  ),
                 ),
               ),
             ),
@@ -10514,7 +10704,18 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
               _buildSettingsRow(
                 Icons.lock_outline_rounded,
                 'Change Password',
-                () {},
+                _showCompanyOwnerChangePasswordDialog,
+              ),
+              _buildSettingsRow(
+                Icons.policy_outlined,
+                'Company Policy',
+                () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const CompanyPolicyView(isOwner: true),
+                    ),
+                  );
+                },
               ),
               _buildSettingsRow(
                 Icons.notifications_none_rounded,
@@ -10526,6 +10727,145 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
         ),
       ],
     );
+  }
+
+  Future<void> _showCompanyOwnerChangePasswordDialog() async {
+    final currentCtrl = TextEditingController();
+    final newCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+    bool obscure = true;
+    bool saving = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text(
+            'Change Password',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+          ),
+          content: Form(
+            key: formKey,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: currentCtrl,
+                    obscureText: obscure,
+                    decoration: InputDecoration(
+                      labelText: 'Current Password',
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          obscure
+                              ? Icons.visibility_off_rounded
+                              : Icons.visibility_rounded,
+                        ),
+                        onPressed: () =>
+                            setDialogState(() => obscure = !obscure),
+                      ),
+                    ),
+                    validator: (v) =>
+                        (v == null || v.isEmpty) ? 'Required' : null,
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: newCtrl,
+                    obscureText: obscure,
+                    decoration: const InputDecoration(
+                      labelText: 'New Password',
+                    ),
+                    validator: (v) {
+                      if (v == null || v.trim().length < 4) {
+                        return 'Minimum 4 characters';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: confirmCtrl,
+                    obscureText: obscure,
+                    decoration: const InputDecoration(
+                      labelText: 'Confirm New Password',
+                    ),
+                    validator: (v) {
+                      if (v != newCtrl.text) {
+                        return 'Passwords do not match';
+                      }
+                      return null;
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: CeladonColors.primary,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: saving
+                  ? null
+                  : () async {
+                      if (!formKey.currentState!.validate()) return;
+                      setDialogState(() => saving = true);
+                      try {
+                        final identifier = widget.user.userId.isNotEmpty
+                            ? widget.user.userId
+                            : widget.user.username;
+                        await AuthService().changePassword(
+                          identifier: identifier,
+                          currentPassword: currentCtrl.text,
+                          newPassword: newCtrl.text.trim(),
+                        );
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Password updated! Use your new password on future logins.',
+                              ),
+                              backgroundColor: CeladonColors.primary,
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        setDialogState(() => saving = false);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Failed: $e'),
+                              backgroundColor: CeladonColors.error,
+                            ),
+                          );
+                        }
+                      }
+                    },
+              child: saving
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text('Update Password'),
+            ),
+          ],
+        ),
+      ),
+    );
+    currentCtrl.dispose();
+    newCtrl.dispose();
+    confirmCtrl.dispose();
   }
 
   Widget _buildProfileRow(IconData icon, String label, String value) {
@@ -10596,30 +10936,16 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
       children: [
         ReGenPageHeader(
           title: 'Settings',
-          subtitle: 'Configure system preferences and notifications.',
+          subtitle: 'Appearance, support, and app information.',
           onBack: () => _navigateToCompanyPage('home'),
           backTooltip: 'Back to Home',
         ),
         const SizedBox(height: 14),
 
         _buildSettingsMenuCard(
-          icon: Icons.dns_outlined,
-          title: 'Server Connection',
-          subtitle:
-              '${AppConfig.serverDisplayName} • ${AppConfig.activeBaseUrl}',
-          onTap: () async {
-            final changed = await showServerConnectionDialog(
-              context,
-              isAuthenticatedSession: true,
-              onSessionResetRequired: widget.onLogout,
-            );
-            if (changed && mounted) setState(() {});
-          },
-        ),
-        _buildSettingsMenuCard(
           icon: Icons.palette_outlined,
           title: 'Appearance',
-          subtitle: 'Navigation bar, theme & display',
+          subtitle: 'Navigation bar customization, theme & display',
           onTap: () {
             BottomNavCustomizer.showAppearanceCustomizerSheet(
               context: context,
@@ -10637,60 +10963,28 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
           },
         ),
         _buildSettingsMenuCard(
-          icon: Icons.notifications_none_rounded,
-          title: 'Notifications',
-          subtitle: 'Manage your notifications',
-          onTap: _showNotificationsSheet,
-        ),
-        _buildSettingsMenuCard(
-          icon: Icons.timer_outlined,
-          title: 'Work Schedule & Break Policy',
-          subtitle: 'Shift timings, working days & break deductions',
-          onTap: _showShiftSettingsDialog,
-        ),
-        _buildSettingsMenuCard(
-          icon: Icons.shield_outlined,
-          title: 'Security',
-          subtitle: 'Password, 2FA, login activity',
-          onTap: () {},
-        ),
-        _buildSettingsMenuCard(
-          icon: Icons.tune_rounded,
-          title: 'App Preferences',
-          subtitle: 'General settings',
-          onTap: () {},
-        ),
-        _buildSettingsMenuCard(
           icon: Icons.help_outline_rounded,
           title: 'Help & Support',
-          subtitle: 'Get help and contact us',
-          onTap: () {},
+          subtitle: 'Contact mukesh@krishub.in / 9025821152 or submit a query',
+          onTap: () {
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => HelpSupportView(user: widget.user),
+              ),
+            );
+          },
         ),
         _buildSettingsMenuCard(
           icon: Icons.info_outline_rounded,
-          title: 'About',
-          subtitle: 'Version 1.0.0',
-          onTap: () {},
-        ),
-        const SizedBox(height: 18),
-
-        // Sign Out Button
-        ElevatedButton.icon(
-          onPressed: _confirmLogout,
-          icon: const Icon(Icons.logout_rounded, size: 18),
-          label: const Text(
-            'Sign Out',
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-          ),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: CeladonColors.error,
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-            ),
-            elevation: 0,
-          ),
+          title: 'App Info & About',
+          subtitle: 'ReGen • Version ${AppInfoAboutView.appVersion}',
+          onTap: () {
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => const AppInfoAboutView(),
+              ),
+            );
+          },
         ),
       ],
     );

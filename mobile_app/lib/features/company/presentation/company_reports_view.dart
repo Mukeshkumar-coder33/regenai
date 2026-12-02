@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/celadon_colors.dart';
 import '../../../core/widgets/regen_page_header.dart';
 import '../data/company_report_service.dart';
-import '../data/report_exporter.dart';
 
 /// Complete Historical Company Reporting Workbench
 ///
@@ -44,6 +43,12 @@ class _CompanyReportsViewState extends State<CompanyReportsView> {
   String _status = 'all';
   String _priority = 'all';
   String _projectId = 'all';
+  String _paymentMode = 'all';
+  String _assignedDate = '';
+  String _dueDate = '';
+  final TextEditingController _txCtrl = TextEditingController();
+  final TextEditingController _assignedByCtrl = TextEditingController();
+  Map<String, dynamic>? _lastDownloadedExcel;
   int _page = 1;
   static const int _pageSize = 25;
 
@@ -72,6 +77,8 @@ class _CompanyReportsViewState extends State<CompanyReportsView> {
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _txCtrl.dispose();
+    _assignedByCtrl.dispose();
     super.dispose();
   }
 
@@ -131,6 +138,17 @@ class _CompanyReportsViewState extends State<CompanyReportsView> {
             ? _priority
             : null,
         projectId: _activeType == CompanyReportType.project ? _projectId : null,
+        paymentMode: _activeType == CompanyReportType.payment ? _paymentMode : null,
+        transactionId: _activeType == CompanyReportType.payment ? _txCtrl.text : null,
+        assignedDate: (_activeType == CompanyReportType.generalTask ||
+                _activeType == CompanyReportType.project)
+            ? _assignedDate
+            : null,
+        dueDate: (_activeType == CompanyReportType.generalTask ||
+                _activeType == CompanyReportType.project)
+            ? _dueDate
+            : null,
+        assignedBy: _activeType == CompanyReportType.project ? _assignedByCtrl.text : null,
         search: _searchCtrl.text,
         page: _page,
         limit: _pageSize,
@@ -165,80 +183,53 @@ class _CompanyReportsViewState extends State<CompanyReportsView> {
     _loadReport();
   }
 
-  Future<Map<String, dynamic>> _fetchFullDatasetForExport() async {
-    return _service.fetchReport(
-      type: _activeType,
-      period: _period,
-      date: _selectedDate,
-      startDate: _period == 'range' ? _rangeStart : null,
-      endDate: _period == 'range' ? _rangeEnd : null,
-      month: _selectedMonth,
-      year: _selectedYear,
-      employeeId: _employeeId,
-      department: _department,
-      status: _status,
-      priority: (_activeType == CompanyReportType.generalTask ||
-              _activeType == CompanyReportType.project)
-          ? _priority
-          : null,
-      projectId: _activeType == CompanyReportType.project ? _projectId : null,
-      search: _searchCtrl.text,
-      page: 1,
-      limit: 'all',
-    );
-  }
-
-  String _reportFilenameBase() {
-    switch (_activeType) {
-      case CompanyReportType.attendance:
-        return 'ReGen_Attendance_Report';
-      case CompanyReportType.payment:
-        return 'ReGen_Payment_Report';
-      case CompanyReportType.generalTask:
-        return 'ReGen_General_Task_Report';
-      case CompanyReportType.project:
-        return 'ReGen_Project_Report';
-    }
-  }
-
-  Future<void> _exportCsv() async {
-    setState(() => _isExporting = true);
-    try {
-      final full = await _fetchFullDatasetForExport();
-      final csv = _asStr(full['csvContent']);
-      final table = ReportExporter.buildTableData(_activeType, full);
-      final content = csv.isNotEmpty
-          ? csv
-          : [
-              table.headers.map((h) => '"${h.replaceAll('"', '""')}"').join(','),
-              ...table.rows.map((r) => r.map((c) => '"${c.replaceAll('"', '""')}"').join(',')),
-            ].join('\n');
-      final savedPath = await ReportExporter.saveReportFile(
-        filenamePrefix: _reportFilenameBase(),
-        extension: 'csv',
-        content: content,
-      );
-      if (mounted) _showSnack('CSV saved: $savedPath');
-    } catch (e) {
-      if (mounted) _showSnack('CSV export failed: $e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isExporting = false);
-    }
-  }
-
   Future<void> _exportExcel() async {
     setState(() => _isExporting = true);
     try {
-      final full = await _fetchFullDatasetForExport();
-      final table = ReportExporter.buildTableData(_activeType, full);
-      final xls = ReportExporter.buildExcelXmlContent(table);
-      final savedPath = await ReportExporter.saveReportFile(
-        filenamePrefix: _reportFilenameBase(),
-        extension: 'xls',
-        content: xls,
-        includeUtf8Bom: false,
+      final res = await _service.downloadExcelReport(
+        type: _activeType,
+        period: _period,
+        date: _selectedDate,
+        startDate: _period == 'range' ? _rangeStart : null,
+        endDate: _period == 'range' ? _rangeEnd : null,
+        month: _selectedMonth,
+        year: _selectedYear,
+        employeeId: _employeeId,
+        department: _department,
+        status: _status,
+        priority: (_activeType == CompanyReportType.generalTask ||
+                _activeType == CompanyReportType.project)
+            ? _priority
+            : null,
+        projectId: _activeType == CompanyReportType.project ? _projectId : null,
+        paymentMode: _activeType == CompanyReportType.payment ? _paymentMode : null,
+        transactionId: _activeType == CompanyReportType.payment ? _txCtrl.text : null,
+        assignedDate: (_activeType == CompanyReportType.generalTask ||
+                _activeType == CompanyReportType.project)
+            ? _assignedDate
+            : null,
+        dueDate: (_activeType == CompanyReportType.generalTask ||
+                _activeType == CompanyReportType.project)
+            ? _dueDate
+            : null,
+        assignedBy: _activeType == CompanyReportType.project ? _assignedByCtrl.text : null,
+        search: _searchCtrl.text,
       );
-      if (mounted) _showSnack('Excel workbook saved: $savedPath');
+      if (!mounted) return;
+      setState(() => _lastDownloadedExcel = res);
+      final fileName = _asStr(res['fileName'], 'ReGen_Report.xlsx');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: CeladonColors.primary,
+          content: Text('Downloaded $fileName'),
+          duration: const Duration(seconds: 5),
+          action: SnackBarAction(
+            label: 'Open File',
+            textColor: Colors.white,
+            onPressed: () => _openDownloadedExcel(res),
+          ),
+        ),
+      );
     } catch (e) {
       if (mounted) _showSnack('Excel export failed: $e', isError: true);
     } finally {
@@ -246,254 +237,37 @@ class _CompanyReportsViewState extends State<CompanyReportsView> {
     }
   }
 
-  Future<void> _openPrintPreview() async {
-    setState(() => _isExporting = true);
-    try {
-      final full = await _fetchFullDatasetForExport();
-      final table = ReportExporter.buildTableData(_activeType, full);
-      if (!mounted) return;
-      setState(() => _isExporting = false);
-      await _showPrintPreviewSheet(table);
-    } catch (e) {
-      if (mounted) {
-        setState(() => _isExporting = false);
-        _showSnack('Could not build print view: $e', isError: true);
-      }
+  Future<void> _openDownloadedExcel(Map<String, dynamic> info) async {
+    final opened = await _service.openExcelFile(
+      uri: info['uri']?.toString(),
+      filePath: info['filePath']?.toString(),
+    );
+    if (!opened && mounted) {
+      _showSnack(
+        'No compatible spreadsheet app (Excel/Sheets) found on this device to open ${_asStr(info['fileName'])}.',
+        isError: true,
+      );
     }
   }
 
-  Future<void> _showPrintPreviewSheet(ReportTableData table) async {
-    await showModalBottomSheet(
+  Future<void> _pickFilterDate({required bool isAssigned}) async {
+    final current = isAssigned ? _assignedDate : _dueDate;
+    final initial = DateTime.tryParse(current) ?? DateTime.now();
+    final picked = await showDatePicker(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (ctx) => DraggableScrollableSheet(
-        initialChildSize: 0.88,
-        minChildSize: 0.5,
-        maxChildSize: 0.96,
-        expand: false,
-        builder: (_, scrollCtrl) => Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 14, 10, 8),
-              child: Row(
-                children: [
-                  const Icon(Icons.print_rounded, color: CeladonColors.primary, size: 22),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${table.companyName} — ${table.title}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: CeladonColors.textPrimary,
-                          ),
-                        ),
-                        Text(
-                          'Print-Friendly Layout • ${table.periodLabel}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11, color: CeladonColors.textMuted),
-                        ),
-                      ],
-                    ),
-                  ),
-                  TextButton.icon(
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      visualDensity: VisualDensity.compact,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    onPressed: () async {
-                      try {
-                        final html = ReportExporter.buildPrintableHtml(table);
-                        final path = await ReportExporter.saveReportFile(
-                          filenamePrefix: '${_reportFilenameBase()}_Print',
-                          extension: 'html',
-                          content: html,
-                          includeUtf8Bom: false,
-                        );
-                        if (ctx.mounted) Navigator.pop(ctx);
-                        if (mounted) _showSnack('Print-ready HTML saved: $path');
-                      } catch (e) {
-                        if (mounted) _showSnack('Save failed: $e', isError: true);
-                      }
-                    },
-                    icon: const Icon(Icons.download_rounded, size: 15),
-                    label: const Text('Save Print HTML', style: TextStyle(fontSize: 11.5)),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: () => Navigator.pop(ctx),
-                  ),
-                ],
-              ),
-            ),
-            const Divider(height: 1),
-            Expanded(
-              child: SingleChildScrollView(
-                controller: scrollCtrl,
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: table.summaryLines
-                          .map((line) => Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: CeladonColors.primaryContainer,
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: CeladonColors.border),
-                                ),
-                                child: Text(
-                                  line,
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: CeladonColors.primaryDark,
-                                  ),
-                                ),
-                              ))
-                          .toList(),
-                    ),
-                    const SizedBox(height: 14),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: DataTable(
-                        headingRowColor: WidgetStateProperty.all(CeladonColors.primary),
-                        headingTextStyle: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 11,
-                        ),
-                        dataTextStyle: const TextStyle(
-                          color: CeladonColors.textPrimary,
-                          fontSize: 11,
-                        ),
-                        columnSpacing: 14,
-                        columns: table.headers
-                            .map((h) => DataColumn(label: Text(h)))
-                            .toList(),
-                        rows: table.rows
-                            .take(250)
-                            .map((row) => DataRow(
-                                  cells: row
-                                      .map((cell) => DataCell(
-                                            ConstrainedBox(
-                                              constraints: const BoxConstraints(maxWidth: 180),
-                                              child: Text(
-                                                cell,
-                                                maxLines: 2,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                          ))
-                                      .toList(),
-                                ))
-                            .toList(),
-                      ),
-                    ),
-                    if (table.rows.length > 250)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 10),
-                        child: Text(
-                          'Showing first 250 of ${table.rows.length} rows in preview. Save Print HTML / CSV / Excel for all ${table.rows.length} rows.',
-                          style: const TextStyle(fontSize: 11, color: CeladonColors.textMuted),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+      initialDate: initial,
+      firstDate: DateTime(2015),
+      lastDate: DateTime(2035),
     );
-  }
-
-  Future<void> _showEmailDialog() async {
-    final emailCtrl = TextEditingController(text: widget.defaultRecipientEmail ?? '');
-    final notesCtrl = TextEditingController();
-    final sent = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Email Report', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: emailCtrl,
-              keyboardType: TextInputType.emailAddress,
-              decoration: const InputDecoration(
-                labelText: 'Recipient Email',
-                hintText: 'manager@company.com',
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: notesCtrl,
-              maxLines: 2,
-              decoration: const InputDecoration(
-                labelText: 'Notes (Optional)',
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: CeladonColors.primary, foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Send'),
-          ),
-        ],
-      ),
-    );
-
-    final email = emailCtrl.text.trim();
-    final notes = notesCtrl.text.trim();
-    emailCtrl.dispose();
-    notesCtrl.dispose();
-
-    if (sent == true && email.isNotEmpty) {
-      try {
-        final filters = CompanyReportService.buildQueryParams(
-          type: _activeType,
-          period: _period,
-          date: _selectedDate,
-          startDate: _period == 'range' ? _rangeStart : null,
-          endDate: _period == 'range' ? _rangeEnd : null,
-          month: _selectedMonth,
-          year: _selectedYear,
-          employeeId: _employeeId,
-          department: _department,
-          status: _status,
-          priority: _priority,
-          projectId: _projectId,
-          search: _searchCtrl.text,
-          limit: 'all',
-        );
-        final msg = await _service.sendReportEmail(
-          type: _activeType,
-          recipientEmail: email,
-          notes: notes,
-          filters: filters,
-        );
-        if (mounted) _showSnack(msg);
-      } catch (e) {
-        if (mounted) _showSnack('Email send failed: $e', isError: true);
-      }
+    if (picked != null) {
+      setState(() {
+        if (isAssigned) {
+          _assignedDate = _fmtDate(picked);
+        } else {
+          _dueDate = _fmtDate(picked);
+        }
+      });
+      _loadReport(targetPage: 1);
     }
   }
 
@@ -628,7 +402,7 @@ class _CompanyReportsViewState extends State<CompanyReportsView> {
       (CompanyReportType.attendance, 'Attendance', Icons.access_time_rounded),
       (CompanyReportType.payment, 'Payments', Icons.payments_outlined),
       (CompanyReportType.generalTask, 'General Tasks', Icons.assignment_outlined),
-      (CompanyReportType.project, 'Projects', Icons.folder_copy_outlined),
+      (CompanyReportType.project, 'Project Tasks', Icons.folder_copy_outlined),
     ];
 
     return SingleChildScrollView(
@@ -927,6 +701,103 @@ class _CompanyReportsViewState extends State<CompanyReportsView> {
               },
             ),
           ],
+          if (_activeType == CompanyReportType.payment) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: _buildDropdown(
+                    label: 'Payment Mode',
+                    value: _paymentMode,
+                    items: const [
+                      DropdownMenuItem(value: 'all', child: Text('All Modes')),
+                      DropdownMenuItem(value: 'bank_transfer', child: Text('Bank Transfer')),
+                      DropdownMenuItem(value: 'upi', child: Text('UPI')),
+                      DropdownMenuItem(value: 'cash', child: Text('Cash')),
+                      DropdownMenuItem(value: 'cheque', child: Text('Cheque')),
+                    ],
+                    onChanged: (v) {
+                      setState(() => _paymentMode = v ?? 'all');
+                      _loadReport(targetPage: 1);
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _txCtrl,
+                    onSubmitted: (_) => _loadReport(targetPage: 1),
+                    decoration: InputDecoration(
+                      labelText: 'Transaction / Ref ID',
+                      isDense: true,
+                      filled: true,
+                      fillColor: CeladonColors.inputBackground,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (_activeType == CompanyReportType.generalTask ||
+              _activeType == CompanyReportType.project) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _pickFilterDate(isAssigned: true),
+                    icon: const Icon(Icons.event_note_rounded, size: 15),
+                    label: Text(
+                      _assignedDate.isNotEmpty ? 'Assigned: $_assignedDate' : 'Assigned Date',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _pickFilterDate(isAssigned: false),
+                    icon: const Icon(Icons.event_available_rounded, size: 15),
+                    label: Text(
+                      _dueDate.isNotEmpty ? 'Due: $_dueDate' : 'Due Date',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                ),
+                if (_assignedDate.isNotEmpty || _dueDate.isNotEmpty)
+                  IconButton(
+                    tooltip: 'Clear task dates',
+                    icon: const Icon(Icons.clear_rounded, size: 18),
+                    onPressed: () {
+                      setState(() {
+                        _assignedDate = '';
+                        _dueDate = '';
+                      });
+                      _loadReport(targetPage: 1);
+                    },
+                  ),
+              ],
+            ),
+          ],
+          if (_activeType == CompanyReportType.project) ...[
+            const SizedBox(height: 8),
+            TextField(
+              controller: _assignedByCtrl,
+              onSubmitted: (_) => _loadReport(targetPage: 1),
+              decoration: InputDecoration(
+                labelText: 'Assigned By (Manager)',
+                isDense: true,
+                filled: true,
+                fillColor: CeladonColors.inputBackground,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1005,50 +876,82 @@ class _CompanyReportsViewState extends State<CompanyReportsView> {
   }
 
   Widget _buildExportToolbar() {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildActionButton(
-          icon: Icons.table_chart_outlined,
-          label: 'CSV',
-          onTap: _isExporting ? null : _exportCsv,
+        SizedBox(
+          width: double.infinity,
+          child: ElevatedButton.icon(
+            onPressed: _isExporting ? null : _exportExcel,
+            icon: _isExporting
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.download_rounded, size: 18),
+            label: Text(
+              _isExporting ? 'Generating Excel...' : 'Download Excel (.xlsx)',
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: CeladonColors.primary,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          ),
         ),
-        _buildActionButton(
-          icon: Icons.grid_on_rounded,
-          label: 'Excel',
-          onTap: _isExporting ? null : _exportExcel,
-        ),
-        _buildActionButton(
-          icon: Icons.print_outlined,
-          label: 'Print View',
-          onTap: _isExporting ? null : _openPrintPreview,
-        ),
-        _buildActionButton(
-          icon: Icons.mail_outline_rounded,
-          label: 'Email',
-          onTap: _isExporting ? null : _showEmailDialog,
-        ),
+        if (_lastDownloadedExcel != null) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: CeladonColors.lightGreen,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: CeladonColors.borderLight),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.check_circle_rounded,
+                  color: CeladonColors.primary,
+                  size: 18,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _asStr(_lastDownloadedExcel!['fileName']),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: CeladonColors.textPrimary,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => _openDownloadedExcel(_lastDownloadedExcel!),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: CeladonColors.primary,
+                  ),
+                  child: const Text(
+                    'Open File',
+                    style: TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ],
-    );
-  }
-
-  Widget _buildActionButton({
-    required IconData icon,
-    required String label,
-    required VoidCallback? onTap,
-  }) {
-    return OutlinedButton.icon(
-      onPressed: onTap,
-      icon: Icon(icon, size: 15),
-      label: Text(label, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
-      style: OutlinedButton.styleFrom(
-        foregroundColor: CeladonColors.primary,
-        backgroundColor: Colors.white,
-        side: const BorderSide(color: CeladonColors.border),
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
     );
   }
 

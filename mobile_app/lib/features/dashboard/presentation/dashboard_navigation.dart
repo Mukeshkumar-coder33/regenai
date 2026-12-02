@@ -129,7 +129,10 @@ class DashboardNavigation {
     if (type == 'calendar' || type == 'holiday' || target == 'calendar') {
       return 'calendar';
     }
-    if (type == 'policy' || type == 'project' || type == 'scrum') {
+    if (type == 'policy') {
+      return 'settings';
+    }
+    if (type == 'project' || type == 'scrum') {
       return 'home';
     }
     return 'messenger';

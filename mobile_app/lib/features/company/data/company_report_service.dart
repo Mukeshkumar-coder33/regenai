@@ -1,6 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 import '../../../app/app_config.dart';
 import '../../../core/storage/session_storage.dart';
 import '../../auth/data/auth_service.dart';
@@ -15,6 +19,9 @@ enum CompanyReportType {
 /// Service connecting the Company Role Reports UI to ReGen's historical
 /// backend report endpoints (`attendance`, `payroll`, `tasks`, `projects`).
 class CompanyReportService {
+  static const MethodChannel _mediaChannel = MethodChannel(
+    'com.mukeshkumar_coder33.regen_mobile/media_download',
+  );
   final http.Client _client;
 
   CompanyReportService({http.Client? client}) : _client = client ?? http.Client();
@@ -56,6 +63,11 @@ class CompanyReportService {
     String? status,
     String? priority,
     String? projectId,
+    String? paymentMode,
+    String? transactionId,
+    String? assignedDate,
+    String? dueDate,
+    String? assignedBy,
     String? search,
     int page = 1,
     dynamic limit = 25,
@@ -88,6 +100,21 @@ class CompanyReportService {
     if (projectId != null && projectId.isNotEmpty && projectId != 'all') {
       params['projectId'] = projectId;
     }
+    if (paymentMode != null && paymentMode.isNotEmpty && paymentMode != 'all') {
+      params['paymentMode'] = paymentMode;
+    }
+    if (transactionId != null && transactionId.trim().isNotEmpty) {
+      params['transactionId'] = transactionId.trim();
+    }
+    if (assignedDate != null && assignedDate.isNotEmpty) {
+      params['assignedDate'] = assignedDate;
+    }
+    if (dueDate != null && dueDate.isNotEmpty) {
+      params['dueDate'] = dueDate;
+    }
+    if (assignedBy != null && assignedBy.trim().isNotEmpty) {
+      params['assignedBy'] = assignedBy.trim();
+    }
     if (search != null && search.trim().isNotEmpty) {
       params['search'] = search.trim();
     }
@@ -107,6 +134,11 @@ class CompanyReportService {
     String? status,
     String? priority,
     String? projectId,
+    String? paymentMode,
+    String? transactionId,
+    String? assignedDate,
+    String? dueDate,
+    String? assignedBy,
     String? search,
     int page = 1,
     dynamic limit = 25,
@@ -125,6 +157,11 @@ class CompanyReportService {
       status: status,
       priority: priority,
       projectId: projectId,
+      paymentMode: paymentMode,
+      transactionId: transactionId,
+      assignedDate: assignedDate,
+      dueDate: dueDate,
+      assignedBy: assignedBy,
       search: search,
       page: page,
       limit: limit,
@@ -177,6 +214,148 @@ class CompanyReportService {
       throw AuthException(message: msg.toString(), statusCode: res.statusCode);
     } on SocketException {
       throw AuthException(message: 'Cannot reach ReGen server at ${AppConfig.activeBaseUrl}', statusCode: 0);
+    }
+  }
+
+  String _excelFilename(CompanyReportType type) {
+    final now = DateTime.now();
+    final d = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    switch (type) {
+      case CompanyReportType.attendance:
+        return 'ReGen_Attendance_Report_$d.xlsx';
+      case CompanyReportType.payment:
+        return 'ReGen_Payment_Report_$d.xlsx';
+      case CompanyReportType.generalTask:
+        return 'ReGen_General_Task_Report_$d.xlsx';
+      case CompanyReportType.project:
+        return 'ReGen_Project_Task_Report_$d.xlsx';
+    }
+  }
+
+  Future<Map<String, dynamic>> downloadExcelReport({
+    required CompanyReportType type,
+    required String period,
+    String? date,
+    String? startDate,
+    String? endDate,
+    String? month,
+    String? year,
+    String? employeeId,
+    String? department,
+    String? status,
+    String? priority,
+    String? projectId,
+    String? paymentMode,
+    String? transactionId,
+    String? assignedDate,
+    String? dueDate,
+    String? assignedBy,
+    String? search,
+  }) async {
+    final headers = await _getHeaders();
+    final params = buildQueryParams(
+      type: type,
+      period: period,
+      date: date,
+      startDate: startDate,
+      endDate: endDate,
+      month: month,
+      year: year,
+      employeeId: employeeId,
+      department: department,
+      status: status,
+      priority: priority,
+      projectId: projectId,
+      paymentMode: paymentMode,
+      transactionId: transactionId,
+      assignedDate: assignedDate,
+      dueDate: dueDate,
+      assignedBy: assignedBy,
+      search: search,
+      page: 1,
+      limit: 'all',
+    );
+    params['format'] = 'xlsx';
+
+    final uri = Uri.parse('${AppConfig.activeBaseUrl}${_endpointPath(type)}')
+        .replace(queryParameters: params);
+
+    try {
+      final res = await _client.get(uri, headers: headers).timeout(const Duration(seconds: 30));
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        String msg = 'Excel export failed (${res.statusCode})';
+        try {
+          final err = jsonDecode(res.body);
+          if (err is Map && err['message'] != null) msg = err['message'].toString();
+        } catch (_) {}
+        throw AuthException(message: msg, statusCode: res.statusCode);
+      }
+
+      final fileName = _excelFilename(type);
+      const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+      if (!kIsWeb && Platform.isAndroid) {
+        try {
+          await [Permission.storage].request();
+        } catch (_) {}
+
+        final tempDir = await getTemporaryDirectory();
+        final tempFile = File('${tempDir.path}${Platform.pathSeparator}$fileName');
+        await tempFile.writeAsBytes(res.bodyBytes, flush: true);
+
+        try {
+          final saved = await _mediaChannel.invokeMethod<Map<dynamic, dynamic>>('saveMediaFile', {
+            'tempPath': tempFile.path,
+            'fileName': fileName,
+            'mimeType': mime,
+            'kind': 'document',
+          });
+          return {
+            'file': tempFile,
+            'uri': saved?['uri']?.toString(),
+            'filePath': saved?['filePath']?.toString() ?? '/storage/emulated/0/Download/$fileName',
+            'fileName': fileName,
+          };
+        } catch (_) {
+          final pubDownload = Directory('/storage/emulated/0/Download');
+          if (await pubDownload.exists()) {
+            final outFile = File('${pubDownload.path}${Platform.pathSeparator}$fileName');
+            await outFile.writeAsBytes(res.bodyBytes, flush: true);
+            return {
+              'file': outFile,
+              'uri': null,
+              'filePath': outFile.path,
+              'fileName': fileName,
+            };
+          }
+        }
+      }
+
+      final dir = await getApplicationDocumentsDirectory();
+      final outFile = File('${dir.path}${Platform.pathSeparator}$fileName');
+      await outFile.writeAsBytes(res.bodyBytes, flush: true);
+      return {
+        'file': outFile,
+        'uri': null,
+        'filePath': outFile.path,
+        'fileName': fileName,
+      };
+    } on SocketException {
+      throw AuthException(message: 'Cannot reach ReGen server at ${AppConfig.activeBaseUrl}', statusCode: 0);
+    }
+  }
+
+  Future<bool> openExcelFile({String? uri, String? filePath}) async {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    try {
+      final opened = await _mediaChannel.invokeMethod<bool>('openSavedFile', {
+        'uri': uri,
+        'filePath': filePath,
+        'mimeType': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      return opened == true;
+    } catch (_) {
+      return false;
     }
   }
 }

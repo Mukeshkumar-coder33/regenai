@@ -27,6 +27,10 @@ import {
   matchesEmployeeFilter,
   paginateItems,
   buildCsvDocument,
+  validateReportDates,
+  isEmployeeEligibleOnDate,
+  buildExcelWorkbookBuffer,
+  getTodayDateStr,
 } from '../utils/reportHelpers.js';
 
 export const verifyGeofenceOrThrow = async (companyId, coords) => {
@@ -609,6 +613,9 @@ export const buildAttendanceReportData = async (companyId, queryParams = {}) => 
       designation: emp.designation,
       joiningDate: emp.joiningDate,
       employeeStatus: emp.employeeStatus,
+      scheduledShift: `${payrollSetting?.checkInTime || '09:30'} - ${payrollSetting?.checkOutTime || '18:30'}`,
+      scheduledCheckIn: payrollSetting?.checkInTime || '09:30',
+      scheduledCheckOut: payrollSetting?.checkOutTime || '18:30',
       status: r.status || 'present',
       checkIn: r.checkIn || null,
       checkOut: r.checkOut || null,
@@ -735,7 +742,7 @@ export const buildAttendanceReportData = async (companyId, queryParams = {}) => 
   });
 
   const applyCommonFilters = (list, { includeEmployeeFilter = true } = {}) => {
-    let out = list;
+    let out = list.filter((r) => !r._userMeta || !r.date || isEmployeeEligibleOnDate(r._userMeta, r.date));
     if (includeEmployeeFilter && targetEmployeeFilter && targetEmployeeFilter !== 'all') {
       out = out.filter((r) => r._userMeta && matchesEmployeeFilter(r._userMeta, targetEmployeeFilter));
     }
@@ -931,6 +938,56 @@ export const buildAttendanceReportData = async (companyId, queryParams = {}) => 
 export const getAttendanceReport = async (req, res) => {
   try {
     if (!assertCompanyReportAccess(req, res)) return;
+    const dateCheck = validateReportDates(req.query);
+    if (!dateCheck.valid) {
+      return res.status(400).json({ message: dateCheck.message });
+    }
+
+    const format = String(req.query.format || '').toLowerCase().trim();
+    if (format === 'xlsx') {
+      const report = await buildAttendanceReportData(req.companyId, { ...req.query, limit: 'all' });
+      const columns = [
+        'Employee ID', 'Employee Name', 'Department', 'Designation', 'Attendance Date',
+        'Scheduled Shift', 'Scheduled Check-In', 'Actual Check-In', 'Scheduled Check-Out', 'Actual Check-Out',
+        'Lunch Break In', 'Lunch Break Out', 'Casual Break In', 'Casual Break Out',
+        'Total Working Duration (hrs)', 'Total Break Duration (mins)', 'Late Duration (mins)',
+        'Early Check-Out (mins)', 'Overtime (hrs)', 'Attendance Status', 'Remarks',
+      ];
+      const excelRows = (report.records || []).map((r) => [
+        r.staffId || r.userId || '',
+        r.name || '',
+        r.department || '',
+        r.designation || '',
+        r.date || '',
+        r.scheduledShift || '',
+        r.scheduledCheckIn || '',
+        r.checkInDisplay || r.checkIn || '--',
+        r.scheduledCheckOut || '',
+        r.checkOutDisplay || r.checkOut || '--',
+        r.breakStartDisplay || r.breakStart || '--',
+        r.breakEndDisplay || r.breakEnd || '--',
+        r.casualBreakStartDisplay || r.casualBreakStart || '--',
+        r.casualBreakEndDisplay || r.casualBreakEnd || '--',
+        r.workingHours ?? 0,
+        (Number(r.breakMinutes) || 0) + (Number(r.casualBreakMinutes) || 0),
+        r.lateMinutes ?? 0,
+        r.earlyDepartureMinutes ?? 0,
+        r.overtimeHours ?? 0,
+        String(r.status || '').toUpperCase(),
+        r.notes || '',
+      ]);
+      const buffer = await buildExcelWorkbookBuffer({
+        sheetName: 'Attendance Report',
+        title: `${report.companyName || 'Company'} - Attendance Report`,
+        subtitle: `Period: ${report.periodLabel || ''} | Total Records: ${excelRows.length}`,
+        columns,
+        rows: excelRows,
+      });
+      const fileName = `ReGen_Attendance_Report_${getTodayDateStr()}.xlsx`;
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      return res.status(200).send(Buffer.from(buffer));
+    }
 
     const report = await buildAttendanceReportData(req.companyId, req.query);
     res.status(200).json(report);

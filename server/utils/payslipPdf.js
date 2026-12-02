@@ -30,7 +30,10 @@ export function generatePayslipPdfBuffer(payslip) {
 
   addLine('--------------------------------------------------------------------------', 9, false, 12);
   addLine(`Employee: ${payslip.employee?.name || '-'} (ID: ${payslip.employee?.staffId || payslip.employee?.userId || '-'})`, 10, true, 14);
-  addLine(`Department: ${payslip.employee?.department || '-'}   |   Designation: ${payslip.employee?.designation || '-'}`, 9, false, 16);
+  addLine(`Department: ${payslip.employee?.department || '-'}   |   Designation: ${payslip.employee?.designation || '-'}`, 9, false, 13);
+  if (payslip.employee?.joiningDate || payslip.employee?.maskedUan) {
+    addLine(`DOJ: ${payslip.employee?.joiningDate || '-'}   |   UAN: ${payslip.employee?.maskedUan || 'N/A'}`, 9, false, 15);
+  }
 
   addLine('--------------------------------------------------------------------------', 9, false, 12);
   addLine('ATTENDANCE & LEAVE SUMMARY', 10, true, 14);

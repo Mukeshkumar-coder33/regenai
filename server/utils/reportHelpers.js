@@ -1,4 +1,5 @@
 import User from '../models/User.js';
+import ExcelJS from 'exceljs';
 
 const WEEKDAY_NAMES = [
   'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
@@ -202,7 +203,7 @@ export const normalizeDateOnly = (rawDate) => {
  */
 export const buildCompanyUserLookup = async (companyId) => {
   const users = await User.find({ companyId })
-    .select('userId StaffId name username email phone department designation role status salary joiningDate createdAt updatedAt')
+    .select('userId StaffId name username email phone department designation role status salary joiningDate deactivatedAt createdAt updatedAt')
     .lean();
 
   const exactMap = new Map();
@@ -245,6 +246,7 @@ export const buildCompanyUserLookup = async (companyId) => {
         department: found.department || 'General',
         designation: found.designation || 'Staff',
         joiningDate: normalizeDateOnly(found.joiningDate || found.createdAt),
+        deactivatedAt: found.deactivatedAt ? normalizeDateOnly(found.deactivatedAt) : '',
         employeeStatus: found.status || 'active',
         role: found.role || 'staff',
         salary: Number(found.salary) || 0,
@@ -350,4 +352,141 @@ export const buildCsvDocument = (commentLines, headers, rows) => {
     headers.map(escapeCsvCell).join(','),
     ...rows.map((row) => row.map(escapeCsvCell).join(',')),
   ].join('\n');
+};
+
+/**
+ * Strict calendar date validation (rejects impossible dates like 2025-02-30).
+ */
+export const isValidIsoDate = (raw) => {
+  const s = String(raw || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [y, m, d] = s.split('-').map((n) => parseInt(n, 10));
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() + 1 === m && dt.getUTCDate() === d;
+};
+
+/**
+ * Validates report date query parameters and range ordering.
+ */
+export const validateReportDates = (query = {}) => {
+  const fields = ['date', 'startDate', 'endDate', 'assignedDate', 'dueDate'];
+  for (const field of fields) {
+    const val = query[field];
+    if (val !== undefined && val !== null && String(val).trim() !== '') {
+      const s = String(val).trim();
+      if (!isValidIsoDate(s)) {
+        return { valid: false, message: `Invalid ${field}: "${s}". Please provide a valid calendar date (YYYY-MM-DD).` };
+      }
+    }
+  }
+  const sDate = String(query.startDate || '').trim();
+  const eDate = String(query.endDate || '').trim();
+  if (sDate && eDate && sDate > eDate) {
+    return { valid: false, message: `Invalid date range: startDate (${sDate}) cannot be after endDate (${eDate}).` };
+  }
+  return { valid: true };
+};
+
+/**
+ * Checks whether an employee existed / was eligible in the company on a given YYYY-MM-DD date.
+ */
+export const isEmployeeEligibleOnDate = (emp, dateStr) => {
+  if (!emp || !dateStr) return true;
+  if (emp.joiningDate && dateStr < emp.joiningDate) return false;
+  if (emp.deactivatedAt && dateStr > emp.deactivatedAt) return false;
+  return true;
+};
+
+/**
+ * Generates a formatted native .xlsx Workbook Buffer via ExcelJS.
+ */
+export const buildExcelWorkbookBuffer = async ({
+  sheetName = 'Report',
+  title = 'ReGen Report',
+  subtitle = '',
+  columns = [],
+  rows = [],
+}) => {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'ReGen Workforce Management';
+  workbook.created = new Date();
+
+  const safeSheet = String(sheetName || 'Report').replace(/[\\/?*[\]:]/g, '').slice(0, 31) || 'Report';
+  const sheet = workbook.addWorksheet(safeSheet, {
+    views: [{ state: 'frozen', ySplit: 4 }],
+  });
+
+  const colCount = Math.max(1, columns.length);
+
+  // Title Row
+  const titleRow = sheet.addRow([title]);
+  titleRow.font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FF14532D' } };
+  titleRow.height = 24;
+  if (colCount > 1) sheet.mergeCells(1, 1, 1, colCount);
+
+  // Subtitle Row
+  const subRow = sheet.addRow([subtitle || `Generated on ${new Date().toLocaleString()}`]);
+  subRow.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF475569' } };
+  subRow.height = 18;
+  if (colCount > 1) sheet.mergeCells(2, 1, 2, colCount);
+
+  // Spacer Row
+  sheet.addRow([]);
+
+  // Header Row (Row 4)
+  const headerRow = sheet.addRow(columns);
+  headerRow.height = 22;
+  headerRow.eachCell((cell) => {
+    cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF14532D' } };
+    cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      bottom: { style: 'thin', color: { argb: 'FF14532D' } },
+      left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    };
+  });
+
+  // Data Rows
+  rows.forEach((r, idx) => {
+    const normalized = Array.isArray(r) ? r : columns.map((_, i) => r?.[i] ?? '');
+    const dataRow = sheet.addRow(normalized);
+    dataRow.height = 19;
+    const isAlt = idx % 2 === 1;
+    dataRow.eachCell({ includeEmpty: true }, (cell) => {
+      cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF0F172A' } };
+      if (isAlt) {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+      }
+      cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: false };
+      cell.border = {
+        top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+      };
+    });
+  });
+
+  // Auto-fit column widths
+  for (let c = 1; c <= colCount; c++) {
+    let maxLen = String(columns[c - 1] || '').length;
+    for (const r of rows) {
+      const val = Array.isArray(r) ? r[c - 1] : '';
+      const len = String(val ?? '').length;
+      if (len > maxLen) maxLen = len;
+    }
+    sheet.getColumn(c).width = Math.min(44, Math.max(12, maxLen + 4));
+  }
+
+  if (rows.length > 0 && colCount > 0) {
+    sheet.autoFilter = {
+      from: { row: 4, column: 1 },
+      to: { row: 4 + rows.length, column: colCount },
+    };
+  }
+
+  return await workbook.xlsx.writeBuffer();
 };

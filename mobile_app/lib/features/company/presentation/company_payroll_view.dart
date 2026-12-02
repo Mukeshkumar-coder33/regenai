@@ -984,6 +984,7 @@ class _CompanyPayrollViewState extends State<CompanyPayrollView> {
                   final amt = double.tryParse(amountCtrl.text.trim()) ?? 0;
                   if (amt <= 0 || refCtrl.text.trim().isEmpty) return;
                   try {
+                    final nav = Navigator.of(ctx);
                     await _payrollService.processPayment(
                       payrollId: emp['payrollId']?.toString(),
                       userId: emp['userId']?.toString(),
@@ -993,19 +994,13 @@ class _CompanyPayrollViewState extends State<CompanyPayrollView> {
                       referenceId: refCtrl.text.trim(),
                       notes: notesCtrl.text.trim(),
                     );
-                    final file = await _payrollService.downloadPayslipPdf(
-                      userId: emp['userId']?.toString(),
-                      month: targetMonth,
-                    );
                     if (mounted) {
-                      Navigator.pop(ctx);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          backgroundColor: CeladonColors.primary,
-                          content: Text('Payment recorded. PDF receipt saved: ${file.path}'),
-                        ),
-                      );
+                      nav.pop();
                       _loadData();
+                      await _openAndViewReceipt(
+                        userId: emp['userId']?.toString(),
+                        month: targetMonth,
+                      );
                     }
                   } catch (e) {
                     if (mounted) {
@@ -1018,6 +1013,238 @@ class _CompanyPayrollViewState extends State<CompanyPayrollView> {
             ],
           );
         },
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // IN-APP RECEIPT VIEWER + SAVE TO DOWNLOADS + OPEN PDF
+  // ---------------------------------------------------------------------------
+  Future<void> _openAndViewReceipt({String? userId, required String month}) async {
+    Map<String, dynamic> dl = {};
+    Map<String, dynamic> slip = {};
+    try {
+      final results = await Future.wait([
+        _payrollService.downloadPayslipToDevice(userId: userId, month: month),
+        _payrollService.getPayslipJson(userId: userId, month: month).catchError((_) => <String, dynamic>{}),
+      ]);
+      dl = results[0];
+      slip = results[1];
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(backgroundColor: Colors.red, content: Text('Receipt error: $e')),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+
+    final savedUri = dl['uri']?.toString();
+    final savedPath = dl['filePath']?.toString();
+    final fileName = (dl['fileName'] ?? 'Payslip.pdf').toString();
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: CeladonColors.primary,
+        content: Text('Receipt saved to Downloads: $fileName'),
+        action: SnackBarAction(
+          label: 'Open PDF',
+          textColor: Colors.white,
+          onPressed: () => _payrollService.openSavedPayslip(uri: savedUri, filePath: savedPath),
+        ),
+      ),
+    );
+
+    final empInfo = (slip['employee'] as Map<String, dynamic>?) ?? {};
+    final earn = (slip['earnings'] as Map<String, dynamic>?) ?? {};
+    final ded = (slip['deductions'] as Map<String, dynamic>?) ?? {};
+    final pay = (slip['paymentSummary'] as Map<String, dynamic>?) ?? {};
+    final pf = (slip['pfSummary'] as Map<String, dynamic>?) ?? {};
+    final txs = ((slip['transactions'] as List?) ?? []).whereType<Map<String, dynamic>>().toList();
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: CeladonColors.cardBackground,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => SizedBox(
+        height: MediaQuery.of(context).size.height * 0.88,
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: CeladonColors.primaryLight,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(Icons.receipt_long_rounded, color: CeladonColors.primary),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${slip['companyName'] ?? 'Payment Receipt'}',
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                        ),
+                        Text(
+                          '${slip['payslipNumber'] ?? '-'} • ${_formatMonthLabel(month)}',
+                          style: const TextStyle(fontSize: 11.5, color: CeladonColors.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFECFDF5),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFA7F3D0)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.download_done_rounded, color: CeladonColors.primary, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Saved to Downloads: $fileName',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: CeladonColors.primary),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              Expanded(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _policySectionCard(
+                        title: '${empInfo['name'] ?? userId ?? 'Employee'} (${empInfo['staffId'] ?? userId ?? '-'})',
+                        subtitle: '${empInfo['department'] ?? 'General'} • ${empInfo['designation'] ?? 'Staff'}',
+                        children: [
+                          _receiptRow('Monthly Salary', _formatMoney(earn['baseSalary'])),
+                          _receiptRow('Overtime Addition', '+ ${_formatMoney(earn['overtimeAddition'])}'),
+                          _receiptRow('Bonuses', '+ ${_formatMoney(earn['bonus'])}'),
+                          const Divider(height: 14),
+                          _receiptRow('Unapproved Absence', '- ${_formatMoney(ded['unapprovedLeaveDeduction'])}'),
+                          _receiptRow('Approved Unpaid Leave', '- ${_formatMoney(ded['approvedLeaveDeduction'])}'),
+                          _receiptRow('Late Arrival Deduction', '- ${_formatMoney(ded['lateDeduction'])}'),
+                          _receiptRow('Break Delay Deduction', '- ${_formatMoney(ded['breakDeduction'])}'),
+                          _receiptRow('Manual Deductions', '- ${_formatMoney(ded['manualDeduction'])}'),
+                          if (pf['isPfApplicable'] == true || ((ded['employeePfContribution'] as num?) ?? 0) > 0) ...[
+                            _receiptRow('Employee PF', '- ${_formatMoney(ded['employeePfContribution'])}'),
+                            _receiptRow('Employer PF/EPS (Info)', _formatMoney(((pf['employerEpfContribution'] as num?) ?? 0) + ((pf['employerEpsContribution'] as num?) ?? 0))),
+                          ],
+                          const Divider(height: 14),
+                          _receiptRow('Net Salary Payable', _formatMoney(pay['netPayable']), bold: true),
+                          _receiptRow('Total Paid', _formatMoney(pay['amountPaid']), bold: true),
+                          _receiptRow('Remaining Pending', _formatMoney(pay['pendingAmount']), bold: true),
+                        ],
+                      ),
+                      if (txs.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        _policySectionCard(
+                          title: 'Payment Transactions',
+                          subtitle: 'Verified payment entries for ${_formatMonthLabel(month)}',
+                          children: txs.map((t) {
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: _receiptRow(
+                                '${t['paidAt'].toString().split('T').first} • ${t['paymentMethod']} (${t['referenceId']})',
+                                _formatMoney(t['amount']),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.download_rounded, size: 18),
+                      label: const Text('Save Again'),
+                      onPressed: () async {
+                        await _payrollService.downloadPayslipToDevice(userId: userId, month: month);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(backgroundColor: CeladonColors.primary, content: Text('PDF saved to device Downloads.')),
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: CeladonColors.primary,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                      label: const Text('Open PDF'),
+                      onPressed: () async {
+                        final opened = await _payrollService.openSavedPayslip(uri: savedUri, filePath: savedPath);
+                        if (!opened && mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('No external PDF viewer found; view full receipt above.')),
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _receiptRow(String label, String value, {bool bold = false}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
+                color: bold ? CeladonColors.textPrimary : CeladonColors.textSecondary,
+              ),
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: bold ? FontWeight.w800 : FontWeight.w700,
+              color: bold ? CeladonColors.primary : CeladonColors.textPrimary,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1070,16 +1297,9 @@ class _CompanyPayrollViewState extends State<CompanyPayrollView> {
                         ),
                       ),
                       IconButton(
-                        tooltip: 'Download PDF Receipt',
+                        tooltip: 'View & Download PDF Receipt',
                         icon: const Icon(Icons.picture_as_pdf_rounded, color: CeladonColors.primary),
-                        onPressed: () async {
-                          final file = await _payrollService.downloadPayslipPdf(userId: userId, month: _selectedMonth);
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(backgroundColor: CeladonColors.primary, content: Text('PDF Receipt saved: ${file.path}')),
-                            );
-                          }
-                        },
+                        onPressed: () => _openAndViewReceipt(userId: userId, month: _selectedMonth),
                       ),
                       IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
                     ],
@@ -1267,50 +1487,81 @@ class _CompanyPayrollViewState extends State<CompanyPayrollView> {
                         ),
                       ),
 
-                    // Action Bar: Policy & PF Workbench
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            icon: const Icon(Icons.tune_rounded, size: 16),
-                            label: const Text('Payroll Policy'),
-                            onPressed: _showPolicySheet,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            icon: const Icon(Icons.account_balance_rounded, size: 16),
-                            label: Text(_settings['pfEnabled'] == true ? 'PF / ECR' : 'PF (Off)'),
-                            onPressed: _showPfWorkbenchModal,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-
-                    // Year Switcher & 12-Month Annual Dashboard (Jan-Dec)
+                    // Executive Payroll Header & Year Dashboard Card
                     Container(
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: CeladonColors.border),
+                        gradient: const LinearGradient(
+                          colors: [CeladonColors.primary, Color(0xFF14532D)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        borderRadius: BorderRadius.circular(18),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              IconButton(onPressed: () => _shiftYear(-1), icon: const Icon(Icons.chevron_left_rounded)),
-                              Text('$_selectedYear Payroll Overview', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-                              IconButton(onPressed: () => _shiftYear(1), icon: const Icon(Icons.chevron_right_rounded)),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _formatMonthLabel(_selectedMonth),
+                                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Colors.white),
+                                    ),
+                                    Text(
+                                      'Company Payroll • $_selectedYear',
+                                      style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Previous Year',
+                                onPressed: () => _shiftYear(-1),
+                                icon: const Icon(Icons.chevron_left_rounded, color: Colors.white),
+                              ),
+                              Text('$_selectedYear', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+                              IconButton(
+                                tooltip: 'Next Year',
+                                onPressed: () => _shiftYear(1),
+                                icon: const Icon(Icons.chevron_right_rounded, color: Colors.white),
+                              ),
                             ],
                           ),
-                          const SizedBox(height: 6),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _heroActionPill(
+                                  icon: Icons.tune_rounded,
+                                  label: 'Policy',
+                                  onTap: _showPolicySheet,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _heroActionPill(
+                                  icon: Icons.account_balance_rounded,
+                                  label: _settings['pfEnabled'] == true ? 'PF / ECR' : 'PF (Off)',
+                                  onTap: _showPfWorkbenchModal,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _heroActionPill(
+                                  icon: Icons.lock_clock_rounded,
+                                  label: 'Finalize',
+                                  onTap: _finalizeWholeMonth,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
                           SizedBox(
-                            height: 64,
+                            height: 58,
                             child: ListView.separated(
                               scrollDirection: Axis.horizontal,
                               itemCount: _yearMonths.length,
@@ -1324,26 +1575,33 @@ class _CompanyPayrollViewState extends State<CompanyPayrollView> {
                                   onTap: () => _selectMonth(mStr),
                                   borderRadius: BorderRadius.circular(12),
                                   child: Container(
-                                    width: 96,
+                                    width: 90,
                                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                                     decoration: BoxDecoration(
-                                      color: isSel ? CeladonColors.primary : CeladonColors.background,
+                                      color: isSel ? Colors.white : Colors.white.withValues(alpha: 0.14),
                                       borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(color: isSel ? CeladonColors.primary : CeladonColors.border),
                                     ),
                                     child: Column(
                                       mainAxisAlignment: MainAxisAlignment.center,
                                       children: [
                                         Text(
                                           (m['monthName'] ?? '').toString().substring(0, 3),
-                                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: isSel ? Colors.white : CeladonColors.textPrimary),
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 12.5,
+                                            color: isSel ? CeladonColors.primary : Colors.white,
+                                          ),
                                         ),
-                                        const SizedBox(height: 3),
+                                        const SizedBox(height: 2),
                                         Text(
                                           status,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: isSel ? Colors.white70 : CeladonColors.textSecondary),
+                                          style: TextStyle(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: isSel ? CeladonColors.textSecondary : Colors.white70,
+                                          ),
                                         ),
                                       ],
                                     ),
@@ -1355,37 +1613,25 @@ class _CompanyPayrollViewState extends State<CompanyPayrollView> {
                         ],
                       ),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 12),
 
-                    // Section Tabs: Salary List | Pending Salary | Transactions
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ChoiceChip(
-                            label: Text('Employees (${_items.length})'),
-                            selected: _activeSection == 'employees',
-                            onSelected: (_) => setState(() => _activeSection = 'employees'),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: ChoiceChip(
-                            label: Text('Pending (${_pendingPrior.length})'),
-                            selected: _activeSection == 'pending',
-                            onSelected: (_) => setState(() => _activeSection = 'pending'),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: ChoiceChip(
-                            label: Text('Ledger (${_transactions.length})'),
-                            selected: _activeSection == 'transactions',
-                            onSelected: (_) => setState(() => _activeSection = 'transactions'),
-                          ),
-                        ),
-                      ],
+                    // Polished Segmented Section Switcher
+                    Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: CeladonColors.border),
+                      ),
+                      child: Row(
+                        children: [
+                          _segmentTab('Employees (${_items.length})', 'employees'),
+                          _segmentTab('Pending (${_pendingPrior.length})', 'pending'),
+                          _segmentTab('Ledger (${_transactions.length})', 'transactions'),
+                        ],
+                      ),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 12),
 
                     if (_activeSection == 'employees') ...[
                       // Future Month Notice
@@ -1404,43 +1650,65 @@ class _CompanyPayrollViewState extends State<CompanyPayrollView> {
                           ),
                         )
                       else ...[
-                        // Summary KPIs + Add Bonus / Add Deduction above Employee List
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
+                        // 2-Column KPI Summary Grid
+                        GridView.count(
+                          crossAxisCount: 2,
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          mainAxisSpacing: 8,
+                          crossAxisSpacing: 8,
+                          childAspectRatio: 2.35,
                           children: [
                             _kpiTile('Net Payable', _formatMoney(_summary['totalNetPayable'])),
                             _kpiTile('Additions', _formatMoney((_summary['totalOvertime'] ?? 0) + (_summary['totalBonus'] ?? 0))),
                             _kpiTile('Deductions', _formatMoney(_summary['totalDeductions'])),
                             _kpiTile('Remaining', _formatMoney(_summary['totalAmountToPay'])),
-                            if (_totalPendingPrior > 0)
-                              _kpiTile('Prev. Pending', _formatMoney(_totalPendingPrior)),
                           ],
                         ),
+                        if (_totalPendingPrior > 0) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF3C7),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('Previous Months Pending', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF92400E))),
+                                Text(_formatMoney(_totalPendingPrior), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFF92400E))),
+                              ],
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 10),
                         Row(
                           children: [
                             Expanded(
                               child: ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(backgroundColor: CeladonColors.primary, foregroundColor: Colors.white),
-                                icon: const Icon(Icons.add_rounded, size: 16),
-                                label: const Text('Add Bonus'),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: CeladonColors.primary,
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(vertical: 11),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                ),
+                                icon: const Icon(Icons.add_rounded, size: 17),
+                                label: const Text('Add Bonus', style: TextStyle(fontWeight: FontWeight.w700)),
                                 onPressed: () => _showAdjustmentDialog(initialType: 'bonus'),
                               ),
                             ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: OutlinedButton.icon(
-                                icon: const Icon(Icons.remove_circle_outline_rounded, size: 16),
-                                label: const Text('Add Deduction'),
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(vertical: 11),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                ),
+                                icon: const Icon(Icons.remove_circle_outline_rounded, size: 17),
+                                label: const Text('Add Deduction', style: TextStyle(fontWeight: FontWeight.w700)),
                                 onPressed: () => _showAdjustmentDialog(initialType: 'deduction'),
                               ),
-                            ),
-                            const SizedBox(width: 8),
-                            IconButton(
-                              tooltip: 'Finalize Month',
-                              icon: const Icon(Icons.lock_clock_rounded, color: CeladonColors.primary),
-                              onPressed: _finalizeWholeMonth,
                             ),
                           ],
                         ),
@@ -1531,18 +1799,12 @@ class _CompanyPayrollViewState extends State<CompanyPayrollView> {
                               title: Text('${tx['userId']} • ${_formatMoney(tx['amount'])}', style: const TextStyle(fontWeight: FontWeight.w800)),
                               subtitle: Text('${tx['paymentMethod']} • Ref: ${tx['referenceId']} • ${tx['paidAt'].toString().split('T').first}'),
                               trailing: IconButton(
+                                tooltip: 'View & Download Receipt',
                                 icon: const Icon(Icons.picture_as_pdf_rounded, color: CeladonColors.primary),
-                                onPressed: () async {
-                                  final file = await _payrollService.downloadPayslipPdf(
-                                    userId: tx['userId']?.toString(),
-                                    month: (tx['month'] ?? _selectedMonth).toString(),
-                                  );
-                                  if (mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(backgroundColor: CeladonColors.primary, content: Text('PDF Receipt saved: ${file.path}')),
-                                    );
-                                  }
-                                },
+                                onPressed: () => _openAndViewReceipt(
+                                  userId: tx['userId']?.toString(),
+                                  month: (tx['month'] ?? _selectedMonth).toString(),
+                                ),
                               ),
                             ),
                           );
@@ -1558,86 +1820,185 @@ class _CompanyPayrollViewState extends State<CompanyPayrollView> {
     );
   }
 
+  Widget _heroActionPill({required IconData icon, required String label, required VoidCallback onTap}) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.16),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 14, color: Colors.white),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Colors.white),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _segmentTab(String label, String value) {
+    final active = _activeSection == value;
+    return Expanded(
+      child: InkWell(
+        onTap: () => setState(() => _activeSection = value),
+        borderRadius: BorderRadius.circular(9),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          decoration: BoxDecoration(
+            color: active ? CeladonColors.primary : Colors.transparent,
+            borderRadius: BorderRadius.circular(9),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: active ? Colors.white : CeladonColors.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildEmployeePayrollCard(Map<String, dynamic> emp) {
     final remaining = (emp['pendingAmount'] as num?)?.toDouble() ?? (emp['netPayable'] as num?)?.toDouble() ?? 0.0;
     final paidStatus = (emp['paymentStatus'] ?? 'unpaid').toString();
-    return Card(
+    final empName = '${emp['name'] ?? 'Employee'}';
+    final initial = empName.isNotEmpty ? empName[0].toUpperCase() : 'E';
+    return Container(
       margin: const EdgeInsets.only(bottom: 10),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: CeladonColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 18,
+                backgroundColor: CeladonColors.primaryLight,
+                child: Text(initial, style: const TextStyle(fontWeight: FontWeight.w800, color: CeladonColors.primary)),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(empName, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800)),
+                    Text('${emp['staffId'] ?? emp['userId']} • ${emp['department'] ?? 'Staff'}', style: const TextStyle(fontSize: 11.5, color: CeladonColors.textSecondary)),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: paidStatus == 'paid' ? CeladonColors.primaryLight : const Color(0xFFFEF3C7),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  paidStatus.toUpperCase(),
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: paidStatus == 'paid' ? CeladonColors.primary : const Color(0xFF92400E),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: CeladonColors.background,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              children: [
+                _metricCol('Monthly', _formatMoney(emp['baseSalary'])),
+                _metricCol('Additions', _formatMoney(emp['totalAdditions']), color: CeladonColors.primary),
+                _metricCol('Deductions', _formatMoney(emp['totalDeductions']), color: const Color(0xFFDC2626)),
+                _metricCol('Remaining', _formatMoney(remaining), bold: true),
+              ],
+            ),
+          ),
+          if ((emp['previousPendingAmount'] as num? ?? 0) > 0) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Previous Pending: ${_formatMoney(emp['previousPendingAmount'])}',
+              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFFB45309)),
+            ),
+          ],
+          if (!_isFutureMonth) ...[
+            const SizedBox(height: 10),
             Row(
               children: [
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('${emp['name']}', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-                      Text('${emp['staffId'] ?? emp['userId']} • ${emp['department'] ?? 'Staff'}', style: const TextStyle(fontSize: 11.5, color: CeladonColors.textSecondary)),
-                    ],
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+                    onPressed: () => _showEmployeeBreakdownModal(emp),
+                    child: const Text('Details'),
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: paidStatus == 'paid' ? CeladonColors.primaryLight : const Color(0xFFFEF3C7),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    paidStatus.toUpperCase(),
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w800,
-                      color: paidStatus == 'paid' ? CeladonColors.primary : const Color(0xFF92400E),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: CeladonColors.primary,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     ),
+                    onPressed: remaining > 0.01 ? () => _showPayDialog(emp) : null,
+                    child: Text(remaining > 0.01 ? 'Pay' : 'Paid'),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                _miniChip('Monthly: ${_formatMoney(emp['baseSalary'])}'),
-                _miniChip('Additions: ${_formatMoney(emp['totalAdditions'])}'),
-                _miniChip('Deductions: ${_formatMoney(emp['totalDeductions'])}'),
-                _miniChip('Remaining: ${_formatMoney(remaining)}'),
-              ],
-            ),
-            if ((emp['previousPendingAmount'] as num? ?? 0) > 0) ...[
-              const SizedBox(height: 6),
-              Text(
-                'Previous Pending: ${_formatMoney(emp['previousPendingAmount'])}',
-                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFFB45309)),
-              ),
-            ],
-            if (!_isFutureMonth) ...[
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => _showEmployeeBreakdownModal(emp),
-                      child: const Text('Details'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: CeladonColors.primary, foregroundColor: Colors.white),
-                      onPressed: remaining > 0.01 ? () => _showPayDialog(emp) : null,
-                      child: Text(remaining > 0.01 ? 'Pay' : 'Paid'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
           ],
-        ),
+        ],
+      ),
+    );
+  }
+
+  Widget _metricCol(String label, String value, {Color? color, bool bold = false}) {
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 10, color: CeladonColors.textMuted, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: bold ? FontWeight.w800 : FontWeight.w700,
+              color: color ?? CeladonColors.textPrimary,
+            ),
+          ),
+        ],
       ),
     );
   }

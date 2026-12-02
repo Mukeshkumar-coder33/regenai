@@ -28,6 +28,7 @@ import holidayRoutes from './routes/holidays.js';
 import payrollRoutes from './routes/payroll.js';
 import policyRoutes from './routes/policyRoutes.js';
 import projectRoutes from './routes/projects.js';
+import supportRoutes from './routes/support.js';
 import { runBirthdayReminderJob } from './controllers/notificationController.js';
 import { finalizeDayEndAttendance } from './controllers/attendanceController.js';
 import { runDailyPayrollProcessing } from './controllers/payrollController.js';
@@ -632,16 +633,20 @@ app.post('/api/auth/change-password', authLimiter, async (req, res) => {
 
     user.password = await bcrypt.hash(newPassword, 10);
     user.mustChangePassword = newPassword === DEFAULT_PASSWORD;
+    user.tokenVersion = Number(user.tokenVersion || 0) + 1;
     user.resetTokenHash = undefined;
     user.resetTokenExpiresAt = undefined;
     await user.save();
 
     // Synchronize new password to PostgreSQL Auth Service
-    syncMongoUserToPg(user, newPassword).catch(err => {
+    await syncMongoUserToPg(user, newPassword).catch(err => {
       console.warn('[AUTH-INTEGRATION] PG sync on password change failed:', err.message);
     });
 
-    res.status(200).json({ message: 'Password changed successfully' });
+    res.status(200).json({
+      message: 'Password changed successfully',
+      token: signToken(user),
+    });
   } catch (e) {
     res.status(500).json({ message: e.message });
   }
@@ -677,6 +682,7 @@ app.post('/api/auth/admin-reset-password', verifyToken, async (req, res) => {
 
     target.password = await bcrypt.hash(newPassword, 10);
     target.mustChangePassword = newPassword === DEFAULT_PASSWORD;
+    target.tokenVersion = Number(target.tokenVersion || 0) + 1;
     target.resetTokenHash = undefined;
     target.resetTokenExpiresAt = undefined;
     await target.save();
@@ -759,6 +765,7 @@ app.post('/api/auth/reset-password', authLimiter, async (req, res) => {
 
     user.password = await bcrypt.hash(newPassword, 10);
     user.mustChangePassword = newPassword === DEFAULT_PASSWORD;
+    user.tokenVersion = Number(user.tokenVersion || 0) + 1;
     user.resetTokenHash = undefined;
     user.resetTokenExpiresAt = undefined;
     await user.save();
@@ -1202,6 +1209,7 @@ app.use('/api/holidays', holidayRoutes);
 app.use('/api/payroll', payrollRoutes);
 app.use('/api/policies', policyRoutes);
 app.use('/api/projects', projectRoutes);
+app.use('/api/support', supportRoutes);
 
 // === SuperAdmin Deploy Endpoints ===
 const execAsync = promisify(exec);

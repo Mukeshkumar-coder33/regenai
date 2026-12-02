@@ -15,12 +15,26 @@ import {
   paginateItems,
   buildCsvDocument,
   getTodayDateStr,
+  validateReportDates,
+  buildExcelWorkbookBuffer,
 } from '../utils/reportHelpers.js';
 
 export const createTask = async (req, res) => {
   try {
     const body = { ...req.body };
     body.companyId = await resolveCompanyId(req, body);
+    if (!Array.isArray(body.statusHistory) || body.statusHistory.length === 0) {
+      body.statusHistory = [{
+        action: 'created',
+        toStatus: body.status || 'todo',
+        toDueDate: body.dueDate || '',
+        toAssignee: body.assignedTo || '',
+        changedBy: req.user?.userId || '',
+        changedByName: req.user?.name || req.user?.username || body.assignorName || '',
+        note: body.isProjectTask ? 'Project task created' : 'General task created',
+        timestamp: new Date(),
+      }];
+    }
     const task = new Task(body);
     await task.save();
     emitToCompany('task:change', task.companyId, { action: 'create', id: task.id });
@@ -204,7 +218,49 @@ export const updateTask = async (req, res) => {
       req.body.progressPercentage = Number(req.body.progressPercentage);
     }
 
-    const task = await Task.findOneAndUpdate(findFilter, req.body, { new: true });
+    const historyEntries = [];
+    const actorId = req.user?.userId || '';
+    const actorName = req.user?.name || req.user?.username || '';
+    if (req.body.status !== undefined && req.body.status !== previous.status) {
+      const isReopen = (previous.status === 'done' || previous.status === 'not_completed') &&
+        ['todo', 'in_progress', 'paused', 'review'].includes(req.body.status);
+      historyEntries.push({
+        action: req.body.status === 'done' ? 'completed' : (isReopen ? 'reopened' : 'status_changed'),
+        fromStatus: previous.status,
+        toStatus: req.body.status,
+        changedBy: actorId,
+        changedByName: actorName,
+        timestamp: new Date(),
+      });
+    }
+    if (req.body.assignedTo !== undefined && String(req.body.assignedTo || '') !== String(previous.assignedTo || '')) {
+      historyEntries.push({
+        action: 'assigned',
+        fromAssignee: previous.assignedTo || '',
+        toAssignee: req.body.assignedTo || '',
+        changedBy: actorId,
+        changedByName: actorName,
+        timestamp: new Date(),
+      });
+    }
+    if (req.body.dueDate !== undefined && String(req.body.dueDate || '') !== String(previous.dueDate || '')) {
+      historyEntries.push({
+        action: 'due_date_changed',
+        fromDueDate: previous.dueDate || '',
+        toDueDate: req.body.dueDate || '',
+        changedBy: actorId,
+        changedByName: actorName,
+        timestamp: new Date(),
+      });
+    }
+
+    const updateDoc = { ...req.body };
+    delete updateDoc.statusHistory;
+    const mongoUpdate = historyEntries.length > 0
+      ? { $set: updateDoc, $push: { statusHistory: { $each: historyEntries } } }
+      : updateDoc;
+
+    const task = await Task.findOneAndUpdate(findFilter, mongoUpdate, { new: true });
     if (!task) return res.status(404).json({ message: 'Task not found' });
 
     // Remove pending extension request notifications once reviewed so they never linger
@@ -511,6 +567,8 @@ export const buildSchedulesReportData = async (companyId, query = {}) => {
   const priorityFilter = String(query.priority || 'all').toLowerCase().trim();
   const employeeFilter = query.userId || query.employeeId || 'all';
   const scopeFilter = String(query.scope || 'all').toLowerCase().trim(); // 'general' excludes project tasks
+  const assignedDateFilter = normalizeDateOnly(query.assignedDate);
+  const dueDateFilter = normalizeDateOnly(query.dueDate);
   const searchQuery = String(query.search || '').trim().toLowerCase();
 
   const [company, earliestTask, userLookup] = await Promise.all([
@@ -711,8 +769,25 @@ export const buildSchedulesReportData = async (companyId, query = {}) => {
       progressUpdates: taskDetail.progressUpdates,
       completionReport: taskDetail.completionReport,
       extensionRequest: taskDetail.extensionRequest,
+      statusHistory: t.statusHistory || [],
+      attachments: (t.attachments || []).map((a) => ({
+        name: a.name || '',
+        url: a.url || '',
+        fileType: a.fileType || '',
+        size: a.size || 0,
+      })),
       activityHistory,
     });
+  }
+
+  let filteredFlatRecords = flatRecords;
+  if (assignedDateFilter) {
+    filteredFlatRecords = filteredFlatRecords.filter((r) =>
+      r.startDate === assignedDateFilter || r.createdDate === assignedDateFilter || r.date === assignedDateFilter,
+    );
+  }
+  if (dueDateFilter) {
+    filteredFlatRecords = filteredFlatRecords.filter((r) => r.dueDate === dueDateFilter);
   }
 
   const employeeStats = Array.from(groupedByEmp.values()).map((e) => ({
@@ -766,7 +841,7 @@ export const buildSchedulesReportData = async (companyId, query = {}) => {
     csvRows,
   );
 
-  const paged = paginateItems(flatRecords, query);
+  const paged = paginateItems(filteredFlatRecords, query);
 
   return {
     companyName,
@@ -799,6 +874,53 @@ export const buildSchedulesReportData = async (companyId, query = {}) => {
 export const getSchedulesReport = async (req, res) => {
   try {
     if (!assertCompanyReportAccess(req, res)) return;
+    const dateCheck = validateReportDates(req.query);
+    if (!dateCheck.valid) {
+      return res.status(400).json({ message: dateCheck.message });
+    }
+
+    const format = String(req.query.format || '').toLowerCase().trim();
+    if (format === 'xlsx') {
+      const report = await buildSchedulesReportData(req.companyId, { ...req.query, limit: 'all' });
+      const columns = [
+        'Task ID', 'Task Title', 'Description', 'Assigned Employee', 'Employee ID',
+        'Department', 'Assigned By', 'Created Date', 'Assigned Date', 'Start Date',
+        'Due Date', 'Completion Date', 'Task Status', 'Priority', 'Progress (%)',
+        'Working Time', 'Remarks / Completion Report', 'Attachments', 'Status Changes',
+      ];
+      const excelRows = (report.records || []).map((r) => [
+        r.id || '',
+        r.taskTitle || '',
+        r.description || '',
+        r.employeeName || '',
+        r.employeeId || '',
+        r.department || '',
+        r.assignorName || '',
+        r.createdDate || '',
+        r.startDate || r.createdDate || '',
+        r.startDate || '',
+        r.dueDate || '',
+        r.completedDate || '',
+        r.status || '',
+        String(r.priority || '').toUpperCase(),
+        `${r.progressPercentage ?? 0}%`,
+        r.workingTime || '',
+        r.completionReport?.reportText || r.overdueLabel || '',
+        (r.attachments || []).map((a) => a.name).filter(Boolean).join(', '),
+        (r.statusHistory || []).map((h) => `${h.action || ''}:${h.toStatus || ''}`).filter(Boolean).join(' -> '),
+      ]);
+      const buffer = await buildExcelWorkbookBuffer({
+        sheetName: 'General Task Report',
+        title: `${report.companyName || 'Company'} - General Task Report`,
+        subtitle: `Period: ${report.periodLabel || ''} | Tasks: ${excelRows.length}`,
+        columns,
+        rows: excelRows,
+      });
+      const fileName = `ReGen_General_Task_Report_${getTodayDateStr()}.xlsx`;
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      return res.status(200).send(Buffer.from(buffer));
+    }
 
     const report = await buildSchedulesReportData(req.companyId, req.query);
     res.status(200).json(report);

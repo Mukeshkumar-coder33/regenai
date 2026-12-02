@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 import '../../../app/app_config.dart';
 import '../../../core/storage/session_storage.dart';
 import '../../auth/data/auth_service.dart';
@@ -334,8 +337,14 @@ class PayrollService {
     }
   }
 
-  /// Download Monthly Payslip PDF to device Downloads/Documents directory
-  Future<File> downloadPayslipPdf({String? payrollId, String? userId, required String month}) async {
+  static const MethodChannel _mediaChannel = MethodChannel('com.mukeshkumar_coder33.regen_mobile/media_download');
+
+  /// Download Monthly Payslip PDF and save to device public Downloads folder
+  Future<Map<String, dynamic>> downloadPayslipToDevice({
+    String? payrollId,
+    String? userId,
+    required String month,
+  }) async {
     final headers = await _getHeaders();
     headers['Accept'] = 'application/pdf';
     final Uri url;
@@ -353,19 +362,109 @@ class PayrollService {
         throw AuthException(message: 'Failed to download payslip (${res.statusCode})', statusCode: res.statusCode);
       }
 
+      final safeUser = (userId ?? 'self').replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final fileName = 'ReGen_Payslip_${safeUser}_${month}_$stamp.pdf';
+
+      if (!kIsWeb && Platform.isAndroid) {
+        try {
+          await [Permission.storage].request();
+        } catch (_) {}
+
+        final tempDir = await getTemporaryDirectory();
+        final tempFile = File('${tempDir.path}${Platform.pathSeparator}$fileName');
+        await tempFile.writeAsBytes(res.bodyBytes, flush: true);
+
+        try {
+          final saved = await _mediaChannel.invokeMethod<Map<dynamic, dynamic>>('saveMediaFile', {
+            'tempPath': tempFile.path,
+            'fileName': fileName,
+            'mimeType': 'application/pdf',
+            'kind': 'document',
+          });
+          final savedUri = saved?['uri']?.toString();
+          final savedPath = saved?['filePath']?.toString();
+          final resolvedPath = savedPath ?? '/storage/emulated/0/Download/$fileName';
+          await _notifyPdfDownloaded(uri: savedUri, filePath: resolvedPath, fileName: fileName);
+          return {
+            'file': tempFile,
+            'uri': savedUri,
+            'filePath': resolvedPath,
+            'fileName': fileName,
+          };
+        } catch (_) {
+          // Fallback to public Download directory directly
+          final pubDownload = Directory('/storage/emulated/0/Download');
+          if (await pubDownload.exists()) {
+            final outFile = File('${pubDownload.path}${Platform.pathSeparator}$fileName');
+            await outFile.writeAsBytes(res.bodyBytes, flush: true);
+            await _notifyPdfDownloaded(uri: null, filePath: outFile.path, fileName: fileName);
+            return {
+              'file': outFile,
+              'uri': null,
+              'filePath': outFile.path,
+              'fileName': fileName,
+            };
+          }
+        }
+      }
+
       Directory? targetDir;
       try {
         targetDir = await getDownloadsDirectory();
       } catch (_) {}
       targetDir ??= await getApplicationDocumentsDirectory();
 
-      final safeUser = (userId ?? 'self').replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-      final file = File('${targetDir.path}${Platform.pathSeparator}ReGen_Payslip_${safeUser}_$month.pdf');
+      final file = File('${targetDir.path}${Platform.pathSeparator}$fileName');
       await file.writeAsBytes(res.bodyBytes, flush: true);
-      return file;
+      return {
+        'file': file,
+        'uri': null,
+        'filePath': file.path,
+        'fileName': fileName,
+      };
     } on SocketException {
       throw const AuthException(message: 'Server connection unreachable', statusCode: 0);
     }
+  }
+
+  /// Show an Android notification that opens the downloaded PDF when tapped
+  Future<void> _notifyPdfDownloaded({
+    String? uri,
+    String? filePath,
+    required String fileName,
+  }) async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      await _mediaChannel.invokeMethod('showPdfDownloadNotification', {
+        'uri': uri,
+        'filePath': filePath,
+        'fileName': fileName,
+        'title': 'Payslip Downloaded',
+        'body': 'Successfully downloaded $fileName. Tap to open.',
+      });
+    } catch (_) {}
+  }
+
+  /// Open a saved PDF payslip on the device
+  Future<bool> openSavedPayslip({String? uri, String? filePath}) async {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    try {
+      final opened = await _mediaChannel.invokeMethod<bool>('openSavedFile', {
+        'uri': uri,
+        'filePath': filePath,
+        'mimeType': 'application/pdf',
+      });
+      return opened == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Download Monthly Payslip PDF to device Downloads/Documents directory
+  Future<File> downloadPayslipPdf({String? payrollId, String? userId, required String month}) async {
+    final result = await downloadPayslipToDevice(payrollId: payrollId, userId: userId, month: month);
+    return result['file'] as File;
   }
 
   /// Fetch 12-Month Annual Payroll Dashboard (`GET /api/payroll/year-dashboard?year=YYYY`)

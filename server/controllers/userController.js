@@ -380,13 +380,21 @@ export const updateUser = async (req, res) => {
       body.phone = body.contact;
       delete body.contact;
     }
+    const rawCurrentPassword = body.currentPassword !== undefined ? String(body.currentPassword) : null;
+    delete body.currentPassword;
+
+    let rawPassword = null;
+    let passwordChanged = false;
     if (body.password !== undefined) {
       const pwd = String(body.password || '').trim();
       if (!pwd) {
         delete body.password;
       } else {
-        body.password = await bcrypt.hash(pwd, 10);
-        body.mustChangePassword = pwd === DEFAULT_PASSWORD;
+        if (pwd.length < 4) {
+          return res.status(400).json({ message: 'Password must be at least 4 characters' });
+        }
+        rawPassword = pwd;
+        passwordChanged = true;
       }
     }
     if (body.joiningDate) body.joiningDate = normalizeIsoDate(body.joiningDate);
@@ -404,10 +412,13 @@ export const updateUser = async (req, res) => {
     }
     // Remove skills if present (no longer supported)
     delete body.skills;
+    // Never overwrite immutable Employee ID / Staff ID during update
+    delete body.userId;
+    delete body.StaffId;
     // Status can only be changed by Super Admin via toggleUserStatus
     delete body.status;
 
-    // FIND EXISTING USER TO CHECK AVATAR CHANGE
+    // FIND EXISTING USER TO CHECK AUTHORIZATION, UNIQUENESS & AVATAR CHANGE
     const isPrivileged = ['admin', 'owner', 'param'].includes(req.user?.role);
     const isSuperOrAdmin = req.user?.role === 'param' || req.user?.role === 'admin';
     const findFilter = {
@@ -418,8 +429,105 @@ export const updateUser = async (req, res) => {
       ]
     };
     if (req.companyId && !isSuperOrAdmin) findFilter.companyId = req.companyId;
-    const existingUser = await User.findOne(findFilter);
+    const existingUser = await User.findOne(findFilter).select('+password');
     if (!existingUser) return res.status(404).json({ message: 'User not found' });
+
+    // Non-privileged employees can only edit their own profile & cannot change username/role/company/salary
+    if (!isPrivileged) {
+      const isSelf =
+        (req.user?.id && String(existingUser._id) === String(req.user.id)) ||
+        (req.user?.userId && String(existingUser.userId) === String(req.user.userId));
+      if (!isSelf) {
+        return res.status(403).json({ message: 'Forbidden: You can only edit your own profile' });
+      }
+      if (
+        body.username !== undefined &&
+        String(body.username).trim() !== String(existingUser.username || '').trim()
+      ) {
+        return res.status(400).json({ message: 'Username cannot be changed in employee profile' });
+      }
+      delete body.username;
+      delete body.role;
+      delete body.companyId;
+      delete body.company;
+      delete body.salary;
+      delete body.department;
+      delete body.designation;
+      delete body.joiningDate;
+    }
+
+    // Verify current password if employee supplied it when changing password
+    if (passwordChanged && rawCurrentPassword !== null) {
+      const storedHash = existingUser.password ? String(existingUser.password) : '';
+      const ok = storedHash.startsWith('$2')
+        ? await bcrypt.compare(rawCurrentPassword, storedHash)
+        : storedHash === rawCurrentPassword;
+      if (!ok) {
+        return res.status(401).json({ message: 'Current password is incorrect' });
+      }
+    }
+
+    if (passwordChanged && rawPassword) {
+      body.password = await bcrypt.hash(rawPassword, 10);
+      body.mustChangePassword = rawPassword === DEFAULT_PASSWORD;
+    }
+
+    // Username validation & case-insensitive uniqueness check
+    let usernameChanged = false;
+    if (body.username !== undefined) {
+      const nextUsername = String(body.username || '').trim();
+      if (!nextUsername) {
+        return res.status(400).json({ message: 'Username cannot be empty' });
+      }
+      body.username = nextUsername;
+      if (nextUsername.toLowerCase() !== String(existingUser.username || '').trim().toLowerCase()) {
+        const escapedU = nextUsername.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const dupUser = await User.findOne({
+          _id: { $ne: existingUser._id },
+          username: new RegExp(`^${escapedU}$`, 'i')
+        }).select('_id').lean();
+        if (dupUser) {
+          return res.status(409).json({ message: 'Username is already taken' });
+        }
+        usernameChanged = true;
+      }
+    }
+
+    // Email validation & uniqueness check
+    if (body.email !== undefined) {
+      const nextEmail = String(body.email || '').trim().toLowerCase();
+      body.email = nextEmail;
+      if (nextEmail) {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
+          return res.status(400).json({ message: 'Invalid email address format' });
+        }
+        if (nextEmail !== String(existingUser.email || '').trim().toLowerCase()) {
+          const escapedE = nextEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const dupEmail = await User.findOne({
+            _id: { $ne: existingUser._id },
+            email: new RegExp(`^${escapedE}$`, 'i')
+          }).select('_id').lean();
+          if (dupEmail) {
+            return res.status(409).json({ message: 'Email address is already in use' });
+          }
+          body.emailVerified = false;
+        }
+      }
+    }
+
+    // Phone validation
+    if (body.phone !== undefined) {
+      const nextPhone = String(body.phone || '').trim();
+      body.phone = nextPhone;
+      if (nextPhone && !/^[\d+\-\s()]{7,18}$/.test(nextPhone)) {
+        return res.status(400).json({ message: 'Invalid phone number format' });
+      }
+    }
+
+    // Invalidate obsolete sessions/tokens whenever username or password changes
+    if (usernameChanged || passwordChanged) {
+      body.tokenVersion = Number(existingUser.tokenVersion || 0) + 1;
+    }
 
     if (body.avatar !== undefined) {
       if (!body.avatar || body.avatar === 'null') {
@@ -463,10 +571,12 @@ export const updateUser = async (req, res) => {
     const user = await User.findOneAndUpdate(updateFilter, body, { new: true });
     if (!user) return res.status(404).json({ message: 'User not found' });
 
-    // Keep PostgreSQL synchronized on updates
-    syncMongoUserToPg(user).catch(err => {
+    // Keep PostgreSQL synchronized on updates (including new rawPassword & username)
+    try {
+      await syncMongoUserToPg(user, rawPassword);
+    } catch (err) {
       console.warn('[AUTH-INTEGRATION] PG sync on update failed:', err.message);
-    });
+    }
 
     res.status(200).json(sanitizeUser(user));
   } catch (error) {
@@ -564,6 +674,7 @@ export const toggleUserStatus = async (req, res) => {
 
     if (targetAction === 'suspend') {
       user.status = 'inactive';
+      user.deactivatedAt = new Date();
       // Preserve company affiliation on suspension so they can be reinstated with their company intact
       user.tokenVersion = Number(user.tokenVersion || 0) + 1;
       await user.save();
@@ -578,6 +689,7 @@ export const toggleUserStatus = async (req, res) => {
       });
     } else {
       user.status = 'active';
+      user.deactivatedAt = undefined;
       if (companyId) {
         if (companyId === 'none' || companyId === 'null') {
           user.companyId = null;

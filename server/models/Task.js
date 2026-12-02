@@ -58,6 +58,19 @@ const taskSchema = new mongoose.Schema({
     reviewedAt: { type: String },
     companyResponse: { type: String },
   },
+  statusHistory: [{
+    action: { type: String },
+    fromStatus: { type: String },
+    toStatus: { type: String },
+    fromDueDate: { type: String },
+    toDueDate: { type: String },
+    fromAssignee: { type: String },
+    toAssignee: { type: String },
+    changedBy: { type: String },
+    changedByName: { type: String },
+    note: { type: String },
+    timestamp: { type: Date, default: Date.now },
+  }],
 }, { timestamps: true });
 
 taskSchema.index({ companyId: 1, projectId: 1, createdAt: -1 });

@@ -212,8 +212,12 @@ class _ProfileViewState extends State<ProfileView> {
     final nameController = TextEditingController(text: _currentUser.name);
     final phoneController = TextEditingController(text: _currentUser.phone ?? '');
     final emailController = TextEditingController(text: _currentUser.email ?? '');
+    final currentPasswordController = TextEditingController();
+    final newPasswordController = TextEditingController();
+    final confirmPasswordController = TextEditingController();
     final formKey = GlobalKey<FormState>();
     bool isSaving = false;
+    bool obscurePwd = true;
 
     showModalBottomSheet(
       context: context,
@@ -272,10 +276,31 @@ class _ProfileViewState extends State<ProfileView> {
                         ],
                       ),
                       const Text(
-                        'Update your personal contact information. Company and administrative details remain locked.',
+                        'Update your personal details or password. Username, employee ID, and company details remain locked.',
                         style: TextStyle(fontSize: 12.5, color: CeladonColors.textSecondary),
                       ),
-                      const SizedBox(height: 20),
+                      const SizedBox(height: 12),
+
+                      // Read-only Username Display
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: CeladonColors.background,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: CeladonColors.borderLight),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.lock_outline_rounded, size: 16, color: CeladonColors.textSecondary),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Username: ${_currentUser.username}',
+                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: CeladonColors.textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
 
                       // Full Name Field
                       const Text(
@@ -325,6 +350,13 @@ class _ProfileViewState extends State<ProfileView> {
                             borderSide: const BorderSide(color: CeladonColors.borderLight),
                           ),
                         ),
+                        validator: (val) {
+                          final v = (val ?? '').trim();
+                          if (v.isNotEmpty && !RegExp(r'^[\d+\-\s()]{7,18}$').hasMatch(v)) {
+                            return 'Enter a valid phone number';
+                          }
+                          return null;
+                        },
                       ),
                       const SizedBox(height: 16),
 
@@ -349,6 +381,104 @@ class _ProfileViewState extends State<ProfileView> {
                             borderSide: const BorderSide(color: CeladonColors.borderLight),
                           ),
                         ),
+                        validator: (val) {
+                          final v = (val ?? '').trim();
+                          if (v.isNotEmpty && !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(v)) {
+                            return 'Enter a valid email address';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 18),
+
+                      const Divider(color: CeladonColors.borderLight),
+                      const SizedBox(height: 10),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Change Password (Optional)',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: CeladonColors.textPrimary),
+                          ),
+                          IconButton(
+                            icon: Icon(
+                              obscurePwd ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+                              size: 18,
+                              color: CeladonColors.textSecondary,
+                            ),
+                            onPressed: () => setSheetState(() => obscurePwd = !obscurePwd),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      TextFormField(
+                        controller: currentPasswordController,
+                        obscureText: obscurePwd,
+                        style: const TextStyle(fontSize: 14, color: CeladonColors.textPrimary, fontWeight: FontWeight.w600),
+                        decoration: InputDecoration(
+                          prefixIcon: const Icon(Icons.lock_outline_rounded, color: CeladonColors.primary),
+                          hintText: 'Current password (required if changing)',
+                          fillColor: CeladonColors.background,
+                          filled: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: const BorderSide(color: CeladonColors.borderLight),
+                          ),
+                        ),
+                        validator: (val) {
+                          if (newPasswordController.text.trim().isNotEmpty && (val ?? '').isEmpty) {
+                            return 'Enter your current password';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: newPasswordController,
+                        obscureText: obscurePwd,
+                        style: const TextStyle(fontSize: 14, color: CeladonColors.textPrimary, fontWeight: FontWeight.w600),
+                        decoration: InputDecoration(
+                          prefixIcon: const Icon(Icons.vpn_key_outlined, color: CeladonColors.primary),
+                          hintText: 'New password (leave blank to keep current)',
+                          fillColor: CeladonColors.background,
+                          filled: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: const BorderSide(color: CeladonColors.borderLight),
+                          ),
+                        ),
+                        validator: (val) {
+                          final v = (val ?? '').trim();
+                          if (v.isNotEmpty && v.length < 4) {
+                            return 'Password must be at least 4 characters';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: confirmPasswordController,
+                        obscureText: obscurePwd,
+                        style: const TextStyle(fontSize: 14, color: CeladonColors.textPrimary, fontWeight: FontWeight.w600),
+                        decoration: InputDecoration(
+                          prefixIcon: const Icon(Icons.check_circle_outline_rounded, color: CeladonColors.primary),
+                          hintText: 'Confirm new password',
+                          fillColor: CeladonColors.background,
+                          filled: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: const BorderSide(color: CeladonColors.borderLight),
+                          ),
+                        ),
+                        validator: (val) {
+                          if (newPasswordController.text.trim().isNotEmpty && val != newPasswordController.text) {
+                            return 'Passwords do not match';
+                          }
+                          return null;
+                        },
                       ),
                       const SizedBox(height: 24),
 
@@ -381,11 +511,18 @@ class _ProfileViewState extends State<ProfileView> {
                                           name: nameController.text.trim(),
                                           phone: phoneController.text.trim(),
                                           email: emailController.text.trim(),
+                                          password: newPasswordController.text.trim().isNotEmpty
+                                              ? newPasswordController.text.trim()
+                                              : null,
+                                          currentPassword: currentPasswordController.text.isNotEmpty
+                                              ? currentPasswordController.text
+                                              : null,
                                         );
 
                                         if (!mounted) return;
                                         setState(() => _currentUser = updated);
                                         widget.onUserUpdated?.call(updated);
+                                        _refreshProfileData();
                                         if (sheetContext.mounted) {
                                           Navigator.of(sheetContext).pop();
                                         }
@@ -594,25 +731,16 @@ class _ProfileViewState extends State<ProfileView> {
   /// Executive Office Header with Exact Dashboard Background & Subtle Overlay
   Widget _buildProfileHeader(String displayName, String roleName) {
     return Container(
-      decoration: const BoxDecoration(
-        color: CeladonColors.primary,
-        borderRadius: BorderRadius.only(
-          bottomLeft: Radius.circular(32),
-          bottomRight: Radius.circular(32),
-        ),
-      ),
+      color: CeladonColors.background,
       child: SafeArea(
         bottom: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 26),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: Column(
             children: [
-              // Top App Bar Row matching Company Calendar header & subheader
               ReGenPageHeader(
                 title: 'Profile',
-                subtitle: 'View and manage your employee account details.',
-                foregroundColor: Colors.white,
-                subtitleColor: Colors.white70,
+                subtitle: 'Manage personal credentials and account.',
                 onBack: () {
                   if (widget.onNavigateToTab != null) {
                     widget.onNavigateToTab!(0);
@@ -626,61 +754,60 @@ class _ProfileViewState extends State<ProfileView> {
                   constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                   icon: const Icon(
                     Icons.logout_rounded,
-                    color: Colors.white,
+                    color: CeladonColors.primary,
                     size: 22,
                   ),
                   tooltip: 'Log Out',
                   onPressed: () => _confirmLogout(context),
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
 
-              // Profile Avatar with Edit Badge
+              // Profile Avatar with Tap-to-View & Camera Edit Badge
               Center(
                 child: Stack(
                   children: [
-                    Container(
-                      width: 104,
-                      height: 104,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 3.5),
-                        color: CeladonColors.lightGreen,
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x30000000),
-                            blurRadius: 18,
-                            offset: Offset(0, 6),
+                    GestureDetector(
+                      onTap: () => _showCurrentProfileImageDialog(displayName),
+                      child: Container(
+                        width: 88,
+                        height: 88,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: CeladonColors.primary,
+                            width: 2.5,
                           ),
-                        ],
-                      ),
-                      child: ClipOval(
-                        child: _isLoadingProfile
-                            ? const Center(
-                                child: SizedBox(
-                                  width: 28,
-                                  height: 28,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.5,
-                                    color: CeladonColors.primary,
-                                  ),
-                                ),
-                              )
-                            : (_currentUser.avatar != null &&
-                                    _currentUser.avatar!.isNotEmpty)
-                                ? _buildAvatarImage(_currentUser.avatar!)
-                                : Center(
-                                    child: Text(
-                                      displayName
-                                          .substring(0, 1)
-                                          .toUpperCase(),
-                                      style: const TextStyle(
-                                        fontSize: 40,
-                                        fontWeight: FontWeight.w800,
-                                        color: CeladonColors.primary,
-                                      ),
+                          color: CeladonColors.lightGreen,
+                        ),
+                        child: ClipOval(
+                          child: _isLoadingProfile
+                              ? const Center(
+                                  child: SizedBox(
+                                    width: 24,
+                                    height: 24,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.2,
+                                      color: CeladonColors.primary,
                                     ),
                                   ),
+                                )
+                              : (_currentUser.avatar != null &&
+                                      _currentUser.avatar!.isNotEmpty)
+                                  ? _buildAvatarImage(_currentUser.avatar!)
+                                  : Center(
+                                      child: Text(
+                                        displayName
+                                            .substring(0, 1)
+                                            .toUpperCase(),
+                                        style: const TextStyle(
+                                          fontSize: 34,
+                                          fontWeight: FontWeight.w800,
+                                          color: CeladonColors.primary,
+                                        ),
+                                      ),
+                                    ),
+                        ),
                       ),
                     ),
                     Positioned(
@@ -688,25 +815,17 @@ class _ProfileViewState extends State<ProfileView> {
                       right: 0,
                       child: InkWell(
                         onTap: _handlePickProfileImage,
-                        borderRadius: BorderRadius.circular(18),
+                        borderRadius: BorderRadius.circular(16),
                         child: Container(
-                          width: 34,
-                          height: 34,
+                          padding: const EdgeInsets.all(6),
                           decoration: BoxDecoration(
                             color: CeladonColors.primary,
                             shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 2.2),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: Color(0x30000000),
-                                blurRadius: 6,
-                                offset: Offset(0, 2),
-                              ),
-                            ],
+                            border: Border.all(color: Colors.white, width: 2),
                           ),
                           child: const Icon(
                             Icons.camera_alt_rounded,
-                            size: 17,
+                            size: 14,
                             color: Colors.white,
                           ),
                         ),
@@ -715,31 +834,26 @@ class _ProfileViewState extends State<ProfileView> {
                   ],
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
 
               // Employee Name
               Text(
                 displayName,
                 textAlign: TextAlign.center,
                 style: const TextStyle(
-                  fontSize: 22,
+                  fontSize: 19,
                   fontWeight: FontWeight.w800,
-                  color: Colors.white,
-                  letterSpacing: -0.2,
-                  shadows: [
-                    Shadow(offset: Offset(0, 1), blurRadius: 4, color: Color(0x70000000)),
-                  ],
+                  color: CeladonColors.textPrimary,
                 ),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
 
-              // Employee Badge
+              // Employee Role
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.22),
+                  color: CeladonColors.lightGreen,
                   borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.35)),
                 ),
                 child: Text(
                   roleName,
@@ -747,7 +861,89 @@ class _ProfileViewState extends State<ProfileView> {
                   style: const TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
-                    color: Colors.white,
+                    color: CeladonColors.primary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showCurrentProfileImageDialog(String displayName) {
+    final avatar = _currentUser.avatar;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      displayName,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: CeladonColors.textPrimary,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    icon: const Icon(Icons.close_rounded),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Container(
+                width: 220,
+                height: 220,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: CeladonColors.primary, width: 3),
+                  color: CeladonColors.lightGreen,
+                ),
+                child: ClipOval(
+                  child: (avatar != null && avatar.isNotEmpty)
+                      ? _buildAvatarImage(avatar)
+                      : Center(
+                          child: Text(
+                            displayName.substring(0, 1).toUpperCase(),
+                            style: const TextStyle(
+                              fontSize: 72,
+                              fontWeight: FontWeight.w800,
+                              color: CeladonColors.primary,
+                            ),
+                          ),
+                        ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    _handlePickProfileImage();
+                  },
+                  icon: const Icon(Icons.camera_alt_rounded, size: 18),
+                  label: const Text('Change Photo'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: CeladonColors.primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                 ),
               ),

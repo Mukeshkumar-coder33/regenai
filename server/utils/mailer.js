@@ -197,3 +197,69 @@ export const sendReportEmail = async ({
   }
 };
 
+const escHtml = (v) => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/**
+ * Send a Help & Support ticket email to the ReGen support team.
+ */
+export const sendSupportTicketEmail = async ({
+  to = 'mukesh@krishub.in',
+  ticketId,
+  subject,
+  category,
+  description,
+  userInfo = {},
+  attachment = null,
+}) => {
+  const t = getTransporter();
+  if (!t) {
+    console.warn(`[MAILER] Skipped support email (${ticketId}) – SMTP not configured`);
+    return { sent: false, reason: 'SMTP not configured' };
+  }
+
+  const from = process.env.SMTP_FROM || process.env.SMTP_USER;
+  const html = `
+    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 640px; margin: 0 auto; background: #ffffff; color: #1e293b; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
+      <div style="background: #14532d; padding: 20px 24px; color: #ffffff;">
+        <h2 style="margin: 0; font-size: 18px;">ReGen Help &amp; Support Ticket</h2>
+        <p style="margin: 4px 0 0; font-size: 13px; color: #bbf7d0;">Ticket ID: ${escHtml(ticketId)} &bull; Category: ${escHtml(category)}</p>
+      </div>
+      <div style="padding: 20px 24px;">
+        <h3 style="margin: 0 0 8px; font-size: 16px; color: #0f172a;">${escHtml(subject)}</h3>
+        <p style="margin: 0 0 18px; white-space: pre-wrap; line-height: 1.5; color: #334155;">${escHtml(description)}</p>
+        <table style="width: 100%; border-collapse: collapse; font-size: 13px; background: #f8fafc; border-radius: 8px;">
+          <tr><td style="padding: 8px 12px; font-weight: 600; color: #475569;">Name</td><td style="padding: 8px 12px;">${escHtml(userInfo.name || 'N/A')}</td></tr>
+          <tr><td style="padding: 8px 12px; font-weight: 600; color: #475569;">Employee ID</td><td style="padding: 8px 12px;">${escHtml(userInfo.userId || 'N/A')}</td></tr>
+          <tr><td style="padding: 8px 12px; font-weight: 600; color: #475569;">Company</td><td style="padding: 8px 12px;">${escHtml(userInfo.company || 'N/A')}</td></tr>
+          <tr><td style="padding: 8px 12px; font-weight: 600; color: #475569;">Role</td><td style="padding: 8px 12px;">${escHtml(userInfo.role || 'N/A')}</td></tr>
+          <tr><td style="padding: 8px 12px; font-weight: 600; color: #475569;">Email</td><td style="padding: 8px 12px;">${escHtml(userInfo.email || 'N/A')}</td></tr>
+          <tr><td style="padding: 8px 12px; font-weight: 600; color: #475569;">Phone</td><td style="padding: 8px 12px;">${escHtml(userInfo.phone || 'N/A')}</td></tr>
+        </table>
+      </div>
+    </div>
+  `;
+
+  try {
+    const attachments = [];
+    if (attachment && attachment.name && attachment.contentBase64) {
+      attachments.push({
+        filename: String(attachment.name),
+        content: Buffer.from(String(attachment.contentBase64), 'base64'),
+        contentType: attachment.mimeType || undefined,
+      });
+    }
+    const info = await t.sendMail({
+      from: `"ReGen Support" <${from}>`,
+      to,
+      replyTo: userInfo.email || undefined,
+      subject: `[ReGen Support][${category}] ${subject} (${ticketId})`,
+      html,
+      attachments,
+    });
+    return { sent: true, messageId: info.messageId };
+  } catch (err) {
+    console.error(`[MAILER] Support ticket email failed (${ticketId}):`, err.message);
+    return { sent: false, reason: err.message };
+  }
+};
+

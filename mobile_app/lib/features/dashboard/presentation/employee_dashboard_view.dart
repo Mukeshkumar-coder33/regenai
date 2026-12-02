@@ -14,6 +14,7 @@ import '../../messenger/data/call_notification_service.dart';
 import '../../notifications/data/notification_model.dart';
 import '../../notifications/data/notification_service.dart';
 import '../../notifications/data/notification_store.dart';
+import '../../policies/presentation/company_policy_view.dart';
 import '../../tasks/data/task_model.dart';
 import '../data/dashboard_service.dart';
 import '../data/leave_model.dart';
@@ -82,6 +83,11 @@ class _EmployeeDashboardViewState extends State<EmployeeDashboardView> with Auto
   List<LeaveModel> _myLeaves = [];
   List<Map<String, dynamic>> _payrollHistory = [];
   Map<String, dynamic>? _currentMonthPayroll;
+  double _currentMonthReceived = 0.0;
+  double _currentMonthPending = 0.0;
+  double _previousMonthsPending = 0.0;
+  double _totalPendingSalary = 0.0;
+  Map<String, dynamic>? _latestSalaryPayment;
 
   List<NotificationModel> _notifications = [];
   WorkScheduleModel _workSchedule = const WorkScheduleModel();
@@ -262,6 +268,13 @@ class _EmployeeDashboardViewState extends State<EmployeeDashboardView> with Auto
             ? payrollPayload['payroll'] as Map<String, dynamic>
             : null;
         _payrollHistory = rawHist.whereType<Map<String, dynamic>>().toList();
+        _currentMonthReceived = _toDouble(_currentMonthPayroll?['amountPaid']);
+        _currentMonthPending = _toDouble(payrollPayload['currentMonthPending'] ?? _currentMonthPayroll?['pendingAmount']);
+        _previousMonthsPending = _toDouble(payrollPayload['previousPendingBalance']);
+        _totalPendingSalary = _toDouble(payrollPayload['totalPendingBalance'] ?? _currentMonthPending);
+        _latestSalaryPayment = payrollPayload['transaction'] is Map<String, dynamic>
+            ? payrollPayload['transaction'] as Map<String, dynamic>
+            : null;
         NotificationStore.instance.setFromList(notifs);
         _notifications = NotificationStore.instance.items.toList();
         _workSchedule = schedule;
@@ -982,6 +995,17 @@ class _EmployeeDashboardViewState extends State<EmployeeDashboardView> with Auto
                                             ),
                                           ),
                                         );
+                                      } else if (notif.type.toLowerCase() == 'policy') {
+                                        final policyId = notif.metadata?['policyId']?.toString();
+                                        Navigator.of(context).push(
+                                          MaterialPageRoute(
+                                            builder: (pCtx) => CompanyPolicyView(
+                                              isOwner: false,
+                                              initialPolicyId: policyId,
+                                              onBack: () => Navigator.of(pCtx).pop(),
+                                            ),
+                                          ),
+                                        );
                                       } else if (notif.type.contains('leave')) {
                                         _navigateToPage('leave');
                                       } else if (notif.isPayment) {
@@ -1527,7 +1551,14 @@ class _EmployeeDashboardViewState extends State<EmployeeDashboardView> with Auto
 
   /// Card 3: Earned Payment in Selected Year (Replaced Summary, 2x2 Grid Amber Wave Style)
   Widget _buildEarnedPaymentCard() {
-    final earned = _earnedPaymentInYear;
+    final isCurrentYr = _selectedYear == DateTime.now().year;
+    final currentEarned = _toDouble(_currentMonthPayroll?['earnedSalary'] ?? _currentMonthPayroll?['totalAmount']);
+    final displayAmt = isCurrentYr && currentEarned > 0 ? currentEarned : _earnedPaymentInYear;
+    final latestAmt = _toDouble(_latestSalaryPayment?['amount']);
+    final subtitleText = isCurrentYr
+        ? 'Rec ${_formatInr(_currentMonthReceived)} • Due ${_formatInr(_totalPendingSalary)}${_previousMonthsPending > 0 ? " (Prev ${_formatInr(_previousMonthsPending)})" : (latestAmt > 0 ? " • Last ${_formatInr(latestAmt)}" : "")}'
+        : 'Total in $_selectedYear';
+
     return GestureDetector(
       onTap: () => _navigateToPage('payroll'),
       child: _buildAccentCard(
@@ -1574,7 +1605,7 @@ class _EmployeeDashboardViewState extends State<EmployeeDashboardView> with Auto
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  _formatInr(earned),
+                  _formatInr(displayAmt),
                   style: const TextStyle(
                     fontSize: 26,
                     fontWeight: FontWeight.w900,
@@ -1586,11 +1617,11 @@ class _EmployeeDashboardViewState extends State<EmployeeDashboardView> with Auto
               ),
               const SizedBox(height: 6),
               Text(
-                'Total in $_selectedYear',
+                subtitleText,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  fontSize: 11,
+                  fontSize: 10.5,
                   fontWeight: FontWeight.w700,
                   color: Color(0xFFB45309),
                 ),

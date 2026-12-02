@@ -7,6 +7,7 @@ import '../../../core/widgets/brand_logo.dart';
 import '../../auth/data/user_model.dart';
 import '../../auth/presentation/login_screen.dart';
 import '../../dashboard/presentation/dashboard_screen.dart';
+import '../../messenger/data/communication_coordinator.dart';
 
 /// ReGen Premium Celadon Splash Screen
 ///
@@ -71,6 +72,7 @@ class _SplashScreenState extends State<SplashScreen>
       await AppConfig.ensureReadyForRequest();
       final matchesServer = await SessionStorage.isSessionValidForCurrentServer();
       if (!matchesServer) {
+        await CommunicationCoordinator.instance.shutdownOnLogout();
         await SessionStorage.clearSession();
         _routeAfterSplash(null);
         return;
@@ -82,6 +84,7 @@ class _SplashScreenState extends State<SplashScreen>
       //    backend instance.
       final isBackendValid = await SessionStorage.validateTokenWithBackend();
       if (!isBackendValid) {
+        await CommunicationCoordinator.instance.shutdownOnLogout();
         await SessionStorage.clearSession();
         _routeAfterSplash(null);
         return;
@@ -119,6 +122,7 @@ class _SplashScreenState extends State<SplashScreen>
               key: ValueKey('dashboard_${effectiveUid}_${savedUser.role}_${savedUser.token.hashCode}'),
               user: savedUser,
               onLogout: () async {
+                await CommunicationCoordinator.instance.shutdownOnLogout();
                 await SessionStorage.clearSession();
               },
             ),

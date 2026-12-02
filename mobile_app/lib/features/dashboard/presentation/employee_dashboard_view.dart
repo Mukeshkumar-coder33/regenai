@@ -996,7 +996,7 @@ class _EmployeeDashboardViewState extends State<EmployeeDashboardView> with Auto
                                           ),
                                         );
                                       } else if (notif.type.toLowerCase() == 'policy') {
-                                        final policyId = notif.metadata?['policyId']?.toString();
+                                        final policyId = notif.metadata['policyId']?.toString();
                                         Navigator.of(context).push(
                                           MaterialPageRoute(
                                             builder: (pCtx) => CompanyPolicyView(

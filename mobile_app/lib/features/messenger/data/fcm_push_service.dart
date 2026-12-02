@@ -250,8 +250,36 @@ class FcmPushService {
     }
   }
 
+  bool _matchesActiveUser(Map<String, dynamic> data) {
+    final active = _activeUser;
+    if (active == null) return false;
+    final targetUid = (data['targetUserId'] ?? '').toString().trim().toLowerCase();
+    if (targetUid.isNotEmpty) {
+      final candidates = <String>{
+        active.userId.trim().toLowerCase(),
+        (active.staffId ?? '').trim().toLowerCase(),
+        active.id.trim().toLowerCase(),
+        active.username.trim().toLowerCase(),
+      }..remove('');
+      if (candidates.isNotEmpty && !candidates.contains(targetUid)) {
+        CommunicationDiagnostics.instance.log('fcm:dropped_cross_user_foreground', {
+          'targetUserId': targetUid,
+          'activeUserId': active.userId,
+        });
+        return false;
+      }
+    }
+    final targetCid = (data['companyId'] ?? '').toString().trim();
+    final activeCid = (active.companyId ?? '').trim();
+    if (targetCid.isNotEmpty && activeCid.isNotEmpty && targetCid != activeCid) {
+      return false;
+    }
+    return true;
+  }
+
   void _handleForegroundMessage(RemoteMessage message) {
     final data = message.data;
+    if (!_matchesActiveUser(data)) return;
     final type = (data['type'] ?? '').toString();
     final callId = (data['callId'] ?? data['meetingId'] ?? '').toString();
     final correlationId = (data['correlationId'] ?? '').toString();
@@ -352,8 +380,14 @@ class FcmPushService {
 
   /// Remove device push token from backend on logout or account switch.
   Future<void> unregisterOnLogout() async {
-    final user = _activeUser;
-    final token = _currentToken;
+    final user = _activeUser ?? await SessionStorage.getUserSession();
+    String? token = _currentToken;
+    if ((token == null || token.isEmpty) && !kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        await ensureFirebaseInitialized();
+        token = await FirebaseMessaging.instance.getToken();
+      } catch (_) {}
+    }
     _registeredUserId = null;
     _activeUser = null;
     if (user != null && token != null && token.isNotEmpty) {

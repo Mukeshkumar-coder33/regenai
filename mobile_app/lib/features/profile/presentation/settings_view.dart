@@ -1,12 +1,9 @@
 import 'package:flutter/material.dart';
-import '../../../app/app_config.dart';
 import '../../../core/navigation/bottom_nav_customizer.dart';
 import '../../../core/navigation/role_menu_registry.dart';
 import '../../../core/theme/celadon_colors.dart';
 import '../../../core/widgets/regen_page_header.dart';
-import '../../../core/widgets/server_connection_dialog.dart';
 import '../../auth/data/user_model.dart';
-import '../../messenger/data/communication_diagnostics.dart';
 import '../../policies/presentation/company_policy_view.dart';
 import 'app_info_about_view.dart';
 import 'help_support_view.dart';
@@ -41,11 +38,6 @@ class SettingsView extends StatefulWidget {
 }
 
 class _SettingsViewState extends State<SettingsView> {
-  bool _pushNotifications = true;
-  bool _soundAlerts = true;
-  bool _emailAlerts = true;
-  bool _biometricLogin = false;
-  bool _taskReminders = true;
   late List<String> _activeSlots;
 
   List<String> get _defaultSlots => RoleMenuRegistry.getDefaultSlotsForRole(widget.user);
@@ -61,19 +53,6 @@ class _SettingsViewState extends State<SettingsView> {
         ? List<String>.from(widget.currentSlots!)
         : List<String>.from(_defaultSlots);
     _loadSlots();
-    _loadNotificationPrefs();
-  }
-
-  Future<void> _loadNotificationPrefs() async {
-    final prefs = NotificationPreferences.instance;
-    await prefs.ensureLoaded();
-    if (!mounted) return;
-    setState(() {
-      _pushNotifications = prefs.isPushEnabled;
-      _soundAlerts = prefs.isSoundEnabled;
-      _emailAlerts = prefs.isEmailAlertsEnabled;
-      _taskReminders = prefs.isTaskRemindersEnabled;
-    });
   }
 
   @override
@@ -260,114 +239,6 @@ class _SettingsViewState extends State<SettingsView> {
       ),
       child: Column(
         children: children,
-      ),
-    );
-  }
-
-  Widget _buildSwitchTile({
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required bool value,
-    required ValueChanged<bool> onChanged,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: CeladonColors.primaryContainer,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(icon, color: CeladonColors.primary, size: 20),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w700,
-                    color: CeladonColors.textPrimary,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    color: CeladonColors.textMuted,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Switch(
-            value: value,
-            activeThumbColor: CeladonColors.primary,
-            activeTrackColor: CeladonColors.primaryLight.withValues(alpha: 0.4),
-            onChanged: onChanged,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _openServerConnectionDialog() async {
-    final changed = await showServerConnectionDialog(
-      context,
-      isAuthenticatedSession: widget.user != null,
-      onSessionResetRequired: widget.onSwitchServerLogout != null
-          ? () {
-              widget.onSwitchServerLogout!.call();
-            }
-          : null,
-    );
-    if (changed && mounted) {
-      setState(() {});
-    }
-  }
-
-  Future<void> _handleServerQuickSelect(ServerEnvironment target) async {
-    if (target == AppConfig.serverEnvironment || target == ServerEnvironment.local) {
-      await _openServerConnectionDialog();
-      return;
-    }
-
-    final previousUrl = AppConfig.activeBaseUrl;
-    await AppConfig.useCompanyServer();
-    final urlChanged = AppConfig.activeBaseUrl != previousUrl;
-    if (!mounted) return;
-
-    setState(() {});
-    if (urlChanged && widget.user != null) {
-      if (widget.onSwitchServerLogout != null) {
-        await widget.onSwitchServerLogout!();
-      } else {
-        await resetSessionForServerSwitch(context);
-      }
-    }
-  }
-
-  Widget _buildSelectionIndicator(bool selected) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: selected ? CeladonColors.primary : CeladonColors.primaryContainer,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Text(
-        selected ? 'Active' : 'Select',
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          color: selected ? Colors.white : CeladonColors.primary,
-        ),
       ),
     );
   }

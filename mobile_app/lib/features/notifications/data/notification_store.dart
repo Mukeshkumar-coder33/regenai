@@ -178,6 +178,7 @@ class NotificationStore extends ChangeNotifier {
     }
     _subs.clear();
     _listenersAttached = false;
+    _refreshInFlight = false;
     _activeUserId = null;
     _items.clear();
     notifyListeners();

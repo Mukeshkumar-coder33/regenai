@@ -78,9 +78,11 @@ class AuthController extends ChangeNotifier {
         }
         // Token rejected by server (expired, revoked, wrong backend, deleted user…)
         // Clear local session so the user is taken to the login screen.
+        await CommunicationCoordinator.instance.shutdownOnLogout();
         await SessionStorage.clearSession();
       }
     } catch (_) {
+      await CommunicationCoordinator.instance.shutdownOnLogout();
       await SessionStorage.clearSession();
     }
 

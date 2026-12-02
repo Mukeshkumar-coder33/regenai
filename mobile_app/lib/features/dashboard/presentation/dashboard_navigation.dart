@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 
 import '../../messenger/data/call_notification_service.dart';
+import '../../messenger/data/communication_coordinator.dart';
+import '../../messenger/data/communication_diagnostics.dart';
 import '../../messenger/data/webrtc_call_manager.dart';
 
 /// Central navigation coordinator for routing notifications (both in-app banners,
@@ -18,8 +20,8 @@ class DashboardNavigation {
   static final Map<String, DateTime> _recentTapTimestamps =
       <String, DateTime>{};
 
-  @visibleForTesting
-  static void resetForTest() {
+  /// Clear all pending navigation/notification state on logout or account switch.
+  static void resetOnLogout() {
     navigateToPage = null;
     onOpenConversation = null;
     pendingTargetPage = null;
@@ -27,6 +29,9 @@ class DashboardNavigation {
     pendingCallWakeupPayload = null;
     _recentTapTimestamps.clear();
   }
+
+  @visibleForTesting
+  static void resetForTest() => resetOnLogout();
 
   /// Replay a call/meeting notification wakeup queued during cold start or before login,
   /// once [WebRtcCallManager] is bound to the authenticated user and Socket.IO is ready.
@@ -162,9 +167,43 @@ class DashboardNavigation {
     return false;
   }
 
+  static bool _matchesActiveUser(Map<String, dynamic> payload) {
+    final active = CommunicationCoordinator.instance.activeUser;
+    if (active == null) return true; // Pre-login cold-start wakeup; checked after bind
+    final targetUid = (payload['targetUserId'] ?? '').toString().trim().toLowerCase();
+    if (targetUid.isNotEmpty) {
+      final candidates = <String>{
+        active.userId.trim().toLowerCase(),
+        (active.staffId ?? '').trim().toLowerCase(),
+        active.id.trim().toLowerCase(),
+        active.username.trim().toLowerCase(),
+      }..remove('');
+      if (candidates.isNotEmpty && !candidates.contains(targetUid)) {
+        CommunicationDiagnostics.instance.log('notif:dropped_cross_user_tap', {
+          'targetUserId': targetUid,
+          'activeUserId': active.userId,
+        });
+        return false;
+      }
+    }
+    final targetCid = (payload['companyId'] ?? '').toString().trim();
+    final activeCid = (active.companyId ?? '').trim();
+    if (targetCid.isNotEmpty && activeCid.isNotEmpty && targetCid != activeCid) {
+      CommunicationDiagnostics.instance.log('notif:dropped_cross_company_tap', {
+        'targetCompanyId': targetCid,
+        'activeCompanyId': activeCid,
+      });
+      return false;
+    }
+    return true;
+  }
+
   static void handleNotificationTap(Map<String, dynamic> payload) {
     final normalized = Map<String, dynamic>.from(payload);
     debugPrint('[DashboardNavigation] Routing notification: $normalized');
+    if (!_matchesActiveUser(normalized)) {
+      return;
+    }
     if (_shouldDeduplicateTap(normalized)) {
       return;
     }

@@ -502,6 +502,8 @@ export const createAndSendNotification = async (payload) => {
           callerName: isMissed ? (doc.senderName || '') : '',
           callId: doc.callId || '',
           meetingId: doc.meetingId || '',
+          targetUserId: String(doc.userId || ''),
+          companyId: doc.companyId ? String(doc.companyId) : '',
         },
       }).catch((err) => {
         logCommEvent('notif:fcm_error', { correlationId, error: err.message });
@@ -615,9 +617,10 @@ export const registerDeviceToken = async (req, res) => {
     if (!uid) return res.status(401).json({ message: 'Unauthorized' });
 
     // Remove this device token from any previous account on the same physical device before linking
+    const isParam = req.user?.role === 'param';
     await Promise.all([
-      User.updateMany({ userId: { $ne: uid } }, { $pull: { pushTokens: { token } } }),
-      SuperAdmin.updateMany({ adminId: { $ne: uid } }, { $pull: { pushTokens: { token } } }),
+      User.updateMany(isParam ? {} : { userId: { $ne: uid } }, { $pull: { pushTokens: { token } } }),
+      SuperAdmin.updateMany(isParam ? { adminId: { $ne: uid } } : {}, { $pull: { pushTokens: { token } } }),
     ]);
 
     if (req.user?.role === 'param') {
@@ -653,11 +656,10 @@ export const unregisterDeviceToken = async (req, res) => {
     const uid = String(req.user?.userId || '').trim();
     if (!uid || !token) return res.status(400).json({ message: 'Token is required' });
 
-    if (req.user?.role === 'param') {
-      await SuperAdmin.updateOne({ adminId: uid }, { $pull: { pushTokens: { token } } });
-    } else {
-      await User.updateOne({ userId: uid }, { $pull: { pushTokens: { token } } });
-    }
+    await Promise.all([
+      User.updateOne({ userId: uid }, { $pull: { pushTokens: { token } } }),
+      SuperAdmin.updateOne({ adminId: uid }, { $pull: { pushTokens: { token } } }),
+    ]);
 
     logCommEvent('fcm:token_unregistered', {
       userId: uid,

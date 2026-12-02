@@ -15,7 +15,6 @@ import '../../../core/services/location_service.dart';
 import '../../../core/theme/celadon_colors.dart';
 import '../../../core/widgets/brand_logo.dart';
 import '../../../core/widgets/regen_page_header.dart';
-import '../../../core/widgets/server_connection_dialog.dart';
 import '../../attendance/data/attendance_model.dart';
 import '../../attendance/data/attendance_service.dart';
 import '../../attendance/data/work_schedule_model.dart';
@@ -191,7 +190,6 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
   List<HolidayModel> _holidays = [];
   final List<CompanyEventModel> _companyEvents = [];
   final PolicyService _policyService = PolicyService();
-  List<PolicyReviewModel> _policyReviews = [];
 
   int _selectedYear = DateTime.now().year;
   String _selectedTrendFilter = 'Week'; // 'Week', 'Month', 'Year'
@@ -243,7 +241,10 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
   }
 
   Future<void> _initRealtimeCommunication(UserModel user) async {
-    await CommunicationCoordinator.instance.initializeForUser(user);
+    await CommunicationCoordinator.instance.initializeForUser(
+      user,
+      onSessionInvalidated: widget.onLogout,
+    );
   }
 
   Future<void> _loadCompanyBottomNavSlots() async {
@@ -395,10 +396,6 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
             }
           } catch (_) {}
         }
-        try {
-          final reviews = await _policyService.getCompanyPolicyReviews();
-          if (mounted) setState(() => _policyReviews = reviews);
-        } catch (_) {}
       }
     } catch (e) {
       if (mounted) {
@@ -990,8 +987,9 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
         return !_isAttendanceLate(a, _workSchedule);
       }).length;
       final leaveCount = _leaves.where((l) {
-        if (!_isQualifyingApprovedLeave(l) || !l.coversDate(dateStr))
+        if (!_isQualifyingApprovedLeave(l) || !l.coversDate(dateStr)) {
           return false;
+        }
         if (_allNonAdminEmployees.isEmpty) return true;
         final uid = l.userId.toLowerCase();
         return nonAdminIds.contains(uid) || nonAdminUsernames.contains(uid);
@@ -11354,7 +11352,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                                           onDismissed: (_) {
                                             NotificationStore.instance
                                                 .deleteNotification(notif.id);
-                                            if (mounted)
+                                            if (mounted) {
                                               setState(
                                                 () => _notifications =
                                                     NotificationStore
@@ -11362,6 +11360,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                                                         .items
                                                         .toList(),
                                               );
+                                            }
                                             setSheetState(() {});
                                           },
                                           child: _buildNotificationCard(
@@ -11376,7 +11375,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                                             onDismiss: () {
                                               NotificationStore.instance
                                                   .deleteNotification(notif.id);
-                                              if (mounted)
+                                              if (mounted) {
                                                 setState(
                                                   () => _notifications =
                                                       NotificationStore
@@ -11384,6 +11383,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                                                           .items
                                                           .toList(),
                                                 );
+                                              }
                                               setSheetState(() {});
                                             },
                                             onTap: () {
@@ -12250,417 +12250,6 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
         ),
       ),
     );
-  }
-
-  void _showCreatePolicyDialog() {
-    final titleCtrl = TextEditingController();
-    final contentCtrl = TextEditingController();
-    final now = DateTime.now();
-    final dateStr =
-        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-    final dateCtrl = TextEditingController(text: dateStr);
-    bool isSaving = false;
-
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setDlgState) => AlertDialog(
-          backgroundColor: CeladonColors.cardBackground,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(22),
-            side: const BorderSide(color: CeladonColors.border),
-          ),
-          title: const Row(
-            children: [
-              Icon(
-                Icons.policy_rounded,
-                color: CeladonColors.primary,
-                size: 22,
-              ),
-              SizedBox(width: 10),
-              Text(
-                'Publish Company Policy',
-                style: TextStyle(
-                  color: CeladonColors.textPrimary,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 17,
-                ),
-              ),
-            ],
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  'Once published, this policy will be sent to all employees. Employees must allow/acknowledge it before continuing work.',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: CeladonColors.textSecondary,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                _buildCompanyTypingBox(
-                  controller: titleCtrl,
-                  labelText: 'Policy Title',
-                  hintText: 'e.g. Workplace Code of Conduct & Remote Policy',
-                  prefixIcon: Icons.title_rounded,
-                ),
-                const SizedBox(height: 12),
-                _buildCompanyTypingBox(
-                  controller: dateCtrl,
-                  labelText: 'Effective Date',
-                  hintText: 'YYYY-MM-DD',
-                  prefixIcon: Icons.calendar_today_rounded,
-                ),
-                const SizedBox(height: 12),
-                _buildCompanyTypingBox(
-                  controller: contentCtrl,
-                  labelText: 'Policy Terms & Description',
-                  hintText: 'Outline the requirements, conduct guidelines, and compliance terms...',
-                  prefixIcon: Icons.description_rounded,
-                  maxLines: 5,
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text(
-                'Cancel',
-                style: TextStyle(color: Color(0xFF88A89A)),
-              ),
-            ),
-            ElevatedButton(
-              onPressed: isSaving
-                  ? null
-                  : () async {
-                      final title = titleCtrl.text.trim();
-                      final content = contentCtrl.text.trim();
-                      if (title.isEmpty || content.isEmpty) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            backgroundColor: Colors.red,
-                            content: Text(
-                              'Please enter policy title and terms.',
-                            ),
-                          ),
-                        );
-                        return;
-                      }
-                      final compId = _company?.id;
-                      if (compId == null || compId.isEmpty) return;
-                      final nav = Navigator.of(ctx);
-                      final messenger = ScaffoldMessenger.of(context);
-                      setDlgState(() => isSaving = true);
-                      try {
-                        final updatedComp = await _policyService
-                            .addCompanyPolicy(
-                              companyId: compId,
-                              title: title,
-                              content: content,
-                              effectiveDate: dateCtrl.text.trim(),
-                              existingPolicies: _company?.companyPolicies ?? [],
-                            );
-
-                        nav.pop();
-                        messenger.showSnackBar(
-                          const SnackBar(
-                            backgroundColor: CeladonColors.primary,
-                            content: Text(
-                              'Policy published! Notification sent to all employees.',
-                            ),
-                          ),
-                        );
-                        if (updatedComp != null && mounted) {
-                          setState(() => _company = updatedComp);
-                        }
-                        _loadCompanyData();
-                      } catch (e) {
-                        setDlgState(() => isSaving = false);
-                        messenger.showSnackBar(
-                          SnackBar(
-                            backgroundColor: Colors.red,
-                            content: Text('Error publishing policy: $e'),
-                          ),
-                        );
-                      }
-                    },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: CeladonColors.primary,
-                foregroundColor: Colors.white,
-              ),
-              child: isSaving
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Text('Publish Policy'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPolicyItemCard(CompanyPolicyItem p) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: CeladonColors.cardBackground,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: CeladonColors.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  color: CeladonColors.lightGreen,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Icon(
-                  Icons.verified_user_rounded,
-                  color: CeladonColors.primary,
-                  size: 16,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  p.title,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: CeladonColors.textPrimary,
-                  ),
-                ),
-              ),
-              if (p.effectiveDate != null && p.effectiveDate!.isNotEmpty)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: CeladonColors.lightGreen,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    p.effectiveDate!,
-                    style: const TextStyle(
-                      color: CeladonColors.primary,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          if (p.content.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              p.content,
-              style: const TextStyle(
-                fontSize: 12,
-                color: CeladonColors.textSecondary,
-                height: 1.4,
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPolicyReviewCard(PolicyReviewModel rev) {
-    final isDeclined = rev.isDeclined;
-    final isAllowed = rev.isAllowed;
-    final isAccepted = rev.isAccepted;
-
-    Color badgeColor = const Color(0xFFF59E0B);
-    String statusText = 'Pending';
-    if (isDeclined) {
-      badgeColor = const Color(0xFFEF4444);
-      statusText = 'Declined / Access Paused';
-    } else if (isAllowed) {
-      badgeColor = CeladonColors.primary;
-      statusText = 'Allowed to Work';
-    } else if (isAccepted) {
-      badgeColor = CeladonColors.primary;
-      statusText = 'Accepted';
-    }
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: isDeclined
-            ? const Color(0xFFFEF2F2)
-            : CeladonColors.cardBackground,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isDeclined ? const Color(0xFFFCA5A5) : CeladonColors.border,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              CircleAvatar(
-                radius: 14,
-                backgroundColor: CeladonColors.lightGreen,
-                child: Text(
-                  rev.userName.isNotEmpty ? rev.userName[0].toUpperCase() : 'E',
-                  style: const TextStyle(
-                    color: CeladonColors.primary,
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      rev.userName,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: CeladonColors.textPrimary,
-                      ),
-                    ),
-                    Text(
-                      '${rev.department} • Policy: ${rev.policyTitle}',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: CeladonColors.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: badgeColor.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  statusText,
-                  style: TextStyle(
-                    color: badgeColor,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (rev.declineReason != null && rev.declineReason!.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFEF2F2),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFFFCA5A5)),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Icon(
-                    Icons.chat_bubble_outline_rounded,
-                    color: Color(0xFFDC4C4C),
-                    size: 14,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      'Decline Reason: "${rev.declineReason!}"',
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        color: Color(0xFF991B1B),
-                        fontStyle: FontStyle.italic,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          if (isDeclined) ...[
-            const SizedBox(height: 12),
-            Align(
-              alignment: Alignment.centerRight,
-              child: ElevatedButton.icon(
-                onPressed: () async {
-                  final messenger = ScaffoldMessenger.of(context);
-                  final ok = await _policyService.allowEmployeeWorkForward(
-                    rev.id,
-                  );
-                  if (ok) {
-                    messenger.showSnackBar(
-                      SnackBar(
-                        backgroundColor: CeladonColors.primary,
-                        content: Text(
-                          'Allowed ${rev.userName} to work forward! Access restored.',
-                        ),
-                      ),
-                    );
-                    final reviews = await _policyService
-                        .getCompanyPolicyReviews();
-                    if (mounted) {
-                      setState(() => _policyReviews = reviews);
-                    }
-                  } else {
-                    messenger.showSnackBar(
-                      const SnackBar(
-                        backgroundColor: Colors.red,
-                        content: Text('Failed to update employee status.'),
-                      ),
-                    );
-                  }
-                },
-                icon: const Icon(Icons.check_circle_outline_rounded, size: 15),
-                label: const Text(
-                  'Allow to Work',
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: CeladonColors.primary,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 8,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  void _showShiftSettingsDialog() {
-    _showWorkScheduleAndBreakPolicySheet();
   }
 
   void _showAttendanceReportSheet() {

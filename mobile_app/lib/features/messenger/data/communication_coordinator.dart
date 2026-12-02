@@ -181,6 +181,7 @@ class CommunicationCoordinator with WidgetsBindingObserver {
   }
 
   Future<void> _cleanupForAccountSwitch() async {
+    DashboardNavigation.resetOnLogout();
     await FcmPushService.instance.unregisterOnLogout();
     await WebRtcCallManager.instance.resetOnLogout();
     MessengerSocketService.instance.disconnect();

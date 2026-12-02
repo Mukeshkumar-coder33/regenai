@@ -48,5 +48,6 @@ const userSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 userSchema.index({ companyId: 1, status: 1 });
+userSchema.index({ 'pushTokens.token': 1 });
 
 export default mongoose.model('User', userSchema);

@@ -318,6 +318,7 @@ async function resolvePushTargets(userIdentifiers = []) {
         { username: { $in: ids } },
         ...(objectIds.length ? [{ _id: { $in: objectIds } }] : []),
       ],
+      status: { $ne: 'inactive' },
     }).select('adminId pushTokens').lean(),
   ]);
 

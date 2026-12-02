@@ -3,11 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../../app/app_config.dart';
 import '../../features/auth/presentation/login_screen.dart';
-import '../../features/messenger/data/call_notification_service.dart';
-import '../../features/messenger/data/messenger_service.dart';
-import '../../features/messenger/data/messenger_socket_service.dart';
-import '../../features/messenger/data/messenger_store.dart';
-import '../../features/messenger/data/webrtc_call_manager.dart';
+import '../../features/messenger/data/communication_coordinator.dart';
 import '../storage/session_storage.dart';
 import '../theme/celadon_colors.dart';
 
@@ -82,11 +78,7 @@ Future<void> resetSessionForServerSwitch(
   BuildContext context, {
   VoidCallback? onAfterClear,
 }) async {
-  await WebRtcCallManager.instance.resetOnLogout();
-  MessengerSocketService.instance.disconnect();
-  MessengerStore.instance.reset();
-  MessengerService.clearKeysCache();
-  await CallNotificationService.instance.cancelAll();
+  await CommunicationCoordinator.instance.shutdownOnLogout();
   await SessionStorage.clearSession();
   try {
     onAfterClear?.call();

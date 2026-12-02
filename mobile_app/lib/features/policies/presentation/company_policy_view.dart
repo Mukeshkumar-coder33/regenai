@@ -92,6 +92,10 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
     try {
       final res = await _service.downloadCompletePolicyPdf(
         companyName: _companyName,
+        workPolicyText: _workPolicyText,
+        leavePolicyText: _leavePolicyText,
+        payrollPolicyText: _payrollPolicyText,
+        policies: _policies,
         employeePublishedOnly: !widget.isOwner,
       );
       if (!mounted) return;
@@ -130,6 +134,9 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
         policyId: policy.policyId,
         policyTitle: policy.policyTitle,
         version: policy.version,
+        companyName: _companyName,
+        policyContent: policy.policyContent,
+        categoryLabel: policy.categoryLabel,
         employeePublishedOnly: !widget.isOwner,
       );
       if (!mounted) return;

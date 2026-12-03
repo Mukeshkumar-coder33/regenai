@@ -151,6 +151,12 @@ class AuthController extends ChangeNotifier {
     }
   }
 
+  /// Set an explicit error message (e.g. startup production health failure)
+  void setError(String message) {
+    _errorMessage = message;
+    notifyListeners();
+  }
+
   /// Clear any error message
   void clearError() {
     if (_errorMessage != null) {

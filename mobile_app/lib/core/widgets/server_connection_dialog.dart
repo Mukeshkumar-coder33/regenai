@@ -1,6 +1,4 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 import '../../app/app_config.dart';
 import '../../features/auth/presentation/login_screen.dart';
 import '../../features/messenger/data/communication_coordinator.dart';
@@ -19,59 +17,21 @@ class ServerHealthCheckResult {
   });
 }
 
-/// Verifies `/api/health` reachability (and local port 3000 auth server for Local mode).
+/// Verifies `/api/health` reachability, server identity, and database status.
 Future<ServerHealthCheckResult> checkReGenServerHealth(String baseUrl) async {
   final normalized = AppConfig.normalizeServerUrl(baseUrl);
-  final isLocal = !AppConfig.isCompanyHostUrl(normalized);
-  try {
-    final response = await http
-        .get(
-          Uri.parse('$normalized/api/health'),
-          headers: const {'Accept': 'application/json'},
-        )
-        .timeout(const Duration(seconds: 5));
-
-    if (response.statusCode == 200) {
-      try {
-        final decoded = jsonDecode(response.body);
-        if (decoded is Map<String, dynamic>) {
-          final mongoConnected = decoded['mongoConnected'] == true;
-          final authReachable = decoded['authServerReachable'] != false;
-          if (isLocal && !authReachable) {
-            return const ServerHealthCheckResult(
-              isReachable: false,
-              message:
-                  'Local Authentication Server is not running or reachable. Start the local authentication server on port 3004.',
-            );
-          }
-          return ServerHealthCheckResult(
-            isReachable: true,
-            message: isLocal
-                ? (mongoConnected
-                    ? 'LOCAL OK: Backend :5006, Auth :3004 & MongoDB online'
-                    : 'LOCAL OK: Backend :5006 & Auth :3004 online (MongoDB connecting)')
-                : (mongoConnected
-                    ? 'PRODUCTION OK: Company API & Database online'
-                    : 'PRODUCTION OK: Server reachable'),
-          );
-        }
-      } catch (_) {}
-      return ServerHealthCheckResult(
-        isReachable: true,
-        message: isLocal ? 'LOCAL OK: Backend reachable' : 'PRODUCTION OK: Server online',
-      );
-    }
-
+  if (AppConfig.isCompanyHostUrl(normalized)) {
+    final res = await AppConfig.verifyProductionHealth();
     return ServerHealthCheckResult(
-      isReachable: false,
-      message: 'Server responded with HTTP ${response.statusCode}',
-    );
-  } catch (_) {
-    return ServerHealthCheckResult(
-      isReachable: false,
-      message: 'Cannot reach $normalized',
+      isReachable: res.ok,
+      message: res.message,
     );
   }
+  final res = await AppConfig.verifyLocalHealth(localUrlOrIp: normalized);
+  return ServerHealthCheckResult(
+    isReachable: res.ok,
+    message: res.message,
+  );
 }
 
 /// Clears active session & Socket.IO state when switching servers while signed in.
@@ -350,30 +310,50 @@ Future<bool> showServerConnectionDialog(
               ),
             ),
             ElevatedButton(
-              onPressed: () async {
-                final previousUrl = AppConfig.activeBaseUrl;
-                if (selectedMode == ServerEnvironment.company) {
-                  await AppConfig.useCompanyServer();
-                } else {
-                  await AppConfig.useLocalServer(localUrlOrIp: localCtrl.text);
-                }
-                final switchedUrl = AppConfig.activeBaseUrl != previousUrl;
-                if (switchedUrl) {
-                  await SessionStorage.clearSession();
-                }
-                if (ctx.mounted) Navigator.pop(ctx, true);
+              onPressed: isTesting
+                  ? null
+                  : () async {
+                      final previousUrl = AppConfig.activeBaseUrl;
+                      if (selectedMode == ServerEnvironment.company) {
+                        setDialogState(() {
+                          isTesting = true;
+                          healthResult = null;
+                        });
+                        final prodHealth = await AppConfig.verifyProductionHealth();
+                        if (!prodHealth.ok) {
+                          if (dialogCtx.mounted) {
+                            setDialogState(() {
+                              isTesting = false;
+                              healthResult = ServerHealthCheckResult(
+                                isReachable: false,
+                                message: prodHealth.message,
+                              );
+                            });
+                          }
+                          return;
+                        }
+                        await AppConfig.useCompanyServer();
+                        AppConfig.productionVerified = true;
+                      } else {
+                        await AppConfig.useLocalServer(localUrlOrIp: localCtrl.text);
+                      }
+                      final switchedUrl = AppConfig.activeBaseUrl != previousUrl;
+                      if (switchedUrl) {
+                        await SessionStorage.clearSession();
+                      }
+                      if (ctx.mounted) Navigator.pop(ctx, true);
 
-                if (switchedUrl && isAuthenticatedSession && context.mounted) {
-                  if (onSessionResetRequired != null) {
-                    MessengerSocketService.instance.disconnect();
-                    onSessionResetRequired();
-                  } else {
-                    await resetSessionForServerSwitch(context);
-                  }
-                } else if (isAuthenticatedSession) {
-                  await MessengerSocketService.instance.ensureConnected();
-                }
-              },
+                      if (switchedUrl && isAuthenticatedSession && context.mounted) {
+                        if (onSessionResetRequired != null) {
+                          MessengerSocketService.instance.disconnect();
+                          onSessionResetRequired();
+                        } else {
+                          await resetSessionForServerSwitch(context);
+                        }
+                      } else if (isAuthenticatedSession) {
+                        await MessengerSocketService.instance.ensureConnected();
+                      }
+                    },
               style: ElevatedButton.styleFrom(
                 backgroundColor: CeladonColors.primary,
                 foregroundColor: Colors.white,

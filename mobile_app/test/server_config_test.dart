@@ -5,9 +5,9 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:regen_mobile/app/app_config.dart';
 import 'package:regen_mobile/core/storage/session_storage.dart';
+import 'package:regen_mobile/core/widgets/server_connection_dialog.dart';
 import 'package:regen_mobile/features/auth/data/auth_service.dart';
 import 'package:regen_mobile/features/auth/data/user_model.dart';
-import 'package:regen_mobile/features/profile/presentation/settings_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -93,28 +93,28 @@ void main() {
       );
     });
 
-    testWidgets('SettingsView displays PRODUCTION and LOCAL options', (tester) async {
+    testWidgets('ServerConnectionDialog displays PRODUCTION and LOCAL options', (tester) async {
       SharedPreferences.setMockInitialValues({});
       await AppConfig.initCustomUrl(autoProbe: false);
 
       await tester.pumpWidget(
         MaterialApp(
-          home: SettingsView(
-            user: const UserModel(
-              id: 'u1',
-              userId: 'EMP1',
-              username: 'emp1',
-              name: 'Employee One',
-              role: 'staff',
-              token: 'tok',
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () => showServerConnectionDialog(context),
+                child: const Text('Open Server Dialog'),
+              ),
             ),
           ),
         ),
       );
+      await tester.tap(find.text('Open Server Dialog'));
       await tester.pumpAndSettle();
 
       expect(find.text('Server Connection'), findsOneWidget);
       expect(find.text('PRODUCTION'), findsOneWidget);
+      expect(find.text('LOCAL'), findsOneWidget);
       expect(find.text('https://regen.krishub.in'), findsOneWidget);
     });
 
@@ -153,6 +153,7 @@ void main() {
 
     test('AuthService surfaces 403 server message on JSON and proxy responses cleanly', () async {
       await AppConfig.useCompanyServer();
+      AppConfig.productionVerified = true;
       final json403Client = MockClient((req) async {
         return http.Response(
           jsonEncode({'message': 'Your account is blocked', 'code': 'USER_SUSPENDED'}),
@@ -183,6 +184,62 @@ void main() {
               .having((e) => e.message, 'message', contains('HTTP 403')),
         ),
       );
+    });
+
+    test('Production health verification enforces environment, serverId, databaseConnected, and no local fallback', () async {
+      await AppConfig.useCompanyServer();
+
+      final prodOkClient = MockClient((req) async {
+        expect(req.url.toString(), 'https://regen.krishub.in/api/health');
+        return http.Response(
+          jsonEncode({
+            'status': 'ok',
+            'service': 'regen-backend',
+            'environment': 'production',
+            'serverId': 'regen-prod-krishub',
+            'database': 'regen_db',
+            'databaseConnected': true,
+          }),
+          200,
+        );
+      });
+      final okRes = await AppConfig.verifyProductionHealth(client: prodOkClient);
+      expect(okRes.ok, isTrue);
+      expect(AppConfig.productionVerified, isTrue);
+      expect(AppConfig.activeBaseUrl, 'https://regen.krishub.in');
+
+      // Scenario C & E: Production stopped or wrong identity -> Company server is unavailable, stays pinned to production
+      final prodDownClient = MockClient((req) async {
+        throw Exception('Connection refused');
+      });
+      final failRes = await AppConfig.verifyProductionHealth(client: prodDownClient);
+      expect(failRes.ok, isFalse);
+      expect(failRes.message, 'Company server is unavailable');
+      expect(AppConfig.productionVerified, isFalse);
+      expect(AppConfig.serverEnvironment, ServerEnvironment.company);
+      expect(AppConfig.activeBaseUrl, 'https://regen.krishub.in');
+
+      // Wrong environment ('local') or disconnected DB must fail production verification
+      final spoofedEnvClient = MockClient((req) async {
+        return http.Response(
+          jsonEncode({
+            'status': 'ok',
+            'service': 'regen-backend',
+            'environment': 'local',
+            'serverId': 'regen-local-pc',
+            'databaseConnected': true,
+          }),
+          200,
+        );
+      });
+      final spoofRes = await AppConfig.verifyProductionHealth(client: spoofedEnvClient);
+      expect(spoofRes.ok, isFalse);
+      expect(spoofRes.message, 'Company server is unavailable');
+
+      // Persists production mode across restart even when production is down
+      await AppConfig.initCustomUrl(autoProbe: false, probeClient: prodDownClient);
+      expect(AppConfig.serverEnvironment, ServerEnvironment.company);
+      expect(AppConfig.activeBaseUrl, 'https://regen.krishub.in');
     });
   });
 }

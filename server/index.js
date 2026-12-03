@@ -780,19 +780,27 @@ app.post('/api/auth/reset-password', authLimiter, async (req, res) => {
 app.get('/api/health', async (req, res) => {
   try {
     const state = mongoose.connection.readyState; // 1=connected
+    const isProd = process.env.NODE_ENV === 'production';
+    const environment = isProd ? 'production' : 'local';
+    const serverId = (process.env.SERVER_ID || (isProd ? 'regen-prod-krishub' : 'regen-local-pc')).trim();
+    const database = mongoose.connection?.name || 'regen_db';
+    const databaseConnected = state === 1;
     const authServerReachable = await isPort3004Reachable(false).catch(() => false);
     res.json({
       status: 'ok',
       service: 'regen-backend',
-      environment: process.env.NODE_ENV === 'production' ? 'production' : 'local',
-      mongoConnected: state === 1,
-      mongoDbName: mongoose.connection?.name || null,
+      environment,
+      serverId,
+      database,
+      databaseConnected,
+      mongoConnected: databaseConnected,
+      mongoDbName: database,
       authPort: Number(process.env.AUTH_PORT || 3004),
       authServerReachable,
       timestamp: new Date().toISOString(),
     });
   } catch (_) {
-    res.status(503).json({ status: 'error', service: 'regen-backend' });
+    res.status(503).json({ status: 'error', service: 'regen-backend', databaseConnected: false });
   }
 });
 

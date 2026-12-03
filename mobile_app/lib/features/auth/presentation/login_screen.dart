@@ -21,8 +21,9 @@ import '../../../app/app_config.dart';
 /// - Full connection to the Node.js/Express dual-sync backend
 class LoginScreen extends StatefulWidget {
   final AuthController? controller;
+  final String? initialErrorMessage;
 
-  const LoginScreen({super.key, this.controller});
+  const LoginScreen({super.key, this.controller, this.initialErrorMessage});
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -43,6 +44,10 @@ class _LoginScreenState extends State<LoginScreen> {
     AppConfig.baseUrlNotifier.addListener(_onBaseUrlChanged);
     AppConfig.resolveBestBackend();
     _authController = widget.controller ?? AuthController();
+    if (widget.initialErrorMessage != null &&
+        widget.initialErrorMessage!.isNotEmpty) {
+      _authController.setError(widget.initialErrorMessage!);
+    }
     _authController.addListener(_onAuthStateChanged);
   }
 
@@ -218,37 +223,77 @@ class _LoginScreenState extends State<LoginScreen> {
                                   if (_authController.errorMessage!.contains('Cannot reach') ||
                                       _authController.errorMessage!.contains('Network connection error') ||
                                       _authController.errorMessage!.contains('SocketException') ||
+                                      _authController.errorMessage!.contains('Company server is unavailable') ||
                                       _authController.errorMessage!.contains('192.168.')) ...[
                                     const SizedBox(height: 8),
-                                    Align(
-                                      alignment: Alignment.centerRight,
-                                      child: InkWell(
-                                        onTap: _showServerUrlDialog,
-                                        borderRadius: BorderRadius.circular(8),
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                          decoration: BoxDecoration(
-                                            color: CeladonColors.primaryLight,
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.end,
+                                      children: [
+                                        if (AppConfig.isCompanyServer) ...[
+                                          InkWell(
+                                            onTap: () async {
+                                              _authController.clearError();
+                                              final res = await AppConfig.verifyProductionHealth();
+                                              if (!mounted) return;
+                                              if (!res.ok) {
+                                                _authController.setError(res.message);
+                                              }
+                                            },
                                             borderRadius: BorderRadius.circular(8),
-                                            border: Border.all(color: CeladonColors.primary.withValues(alpha: 0.3)),
-                                          ),
-                                          child: const Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Icon(Icons.settings_ethernet_rounded, size: 15, color: CeladonColors.primary),
-                                              SizedBox(width: 6),
-                                              Text(
-                                                'Switch Server',
-                                                style: TextStyle(
-                                                  fontSize: 11.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: CeladonColors.primary,
-                                                ),
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFECFDF3),
+                                                borderRadius: BorderRadius.circular(8),
+                                                border: Border.all(color: CeladonColors.primary.withValues(alpha: 0.3)),
                                               ),
-                                            ],
+                                              child: const Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(Icons.refresh_rounded, size: 15, color: CeladonColors.primary),
+                                                  SizedBox(width: 5),
+                                                  Text(
+                                                    'Retry',
+                                                    style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      fontWeight: FontWeight.w700,
+                                                      color: CeladonColors.primary,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                        ],
+                                        InkWell(
+                                          onTap: _showServerUrlDialog,
+                                          borderRadius: BorderRadius.circular(8),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                            decoration: BoxDecoration(
+                                              color: CeladonColors.primaryLight,
+                                              borderRadius: BorderRadius.circular(8),
+                                              border: Border.all(color: CeladonColors.primary.withValues(alpha: 0.3)),
+                                            ),
+                                            child: const Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(Icons.settings_ethernet_rounded, size: 15, color: CeladonColors.primary),
+                                                SizedBox(width: 6),
+                                                Text(
+                                                  'Switch Server',
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: CeladonColors.primary,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
                                           ),
                                         ),
-                                      ),
+                                      ],
                                     ),
                                   ],
                                 ],

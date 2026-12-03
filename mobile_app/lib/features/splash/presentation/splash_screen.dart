@@ -65,6 +65,15 @@ class _SplashScreenState extends State<SplashScreen>
 
   Future<void> _checkInitialRoute() async {
     await AppConfig.initCustomUrl(autoProbe: false);
+
+    if (widget.onInitializationComplete == null && AppConfig.isCompanyServer) {
+      final prodHealth = await AppConfig.verifyProductionHealth();
+      if (!prodHealth.ok) {
+        _routeAfterSplash(null, initialError: prodHealth.message);
+        return;
+      }
+    }
+
     final savedUser = await SessionStorage.getUserSession();
 
     if (savedUser != null && savedUser.token.isNotEmpty) {
@@ -99,7 +108,7 @@ class _SplashScreenState extends State<SplashScreen>
     _routeAfterSplash(null);
   }
 
-  void _routeAfterSplash(UserModel? savedUser) {
+  void _routeAfterSplash(UserModel? savedUser, {String? initialError}) {
     if (!mounted) return;
 
     if (widget.onInitializationComplete != null) {
@@ -131,7 +140,9 @@ class _SplashScreenState extends State<SplashScreen>
         );
       } else {
         Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const LoginScreen()),
+          MaterialPageRoute(
+            builder: (_) => LoginScreen(initialErrorMessage: initialError),
+          ),
           (route) => false,
         );
       }

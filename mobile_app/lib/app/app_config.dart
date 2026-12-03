@@ -10,6 +10,25 @@ enum ServerEnvironment {
   local,
 }
 
+/// Result of strict `/api/health` environment & database verification.
+class ServerHealthVerificationResult {
+  final bool ok;
+  final String message;
+  final String? environment;
+  final String? serverId;
+  final String? database;
+  final bool databaseConnected;
+
+  const ServerHealthVerificationResult({
+    required this.ok,
+    required this.message,
+    this.environment,
+    this.serverId,
+    this.database,
+    this.databaseConnected = false,
+  });
+}
+
 /// Central API, Media & Socket.IO Configuration for ReGen Mobile.
 ///
 /// Supports automatic dual-environment resolution without reinstalling or
@@ -53,6 +72,7 @@ abstract final class AppConfig {
   static ServerEnvironment _serverEnvironment = _initialEnvironment();
   static String _localServerUrl = _initialLocalUrl();
   static String activeBaseUrl = defaultBaseUrl;
+  static bool productionVerified = false;
   static DateTime? _lastProbeAt;
   static Future<String>? _inFlightProbe;
   static http.Client? _probeClientOverride;
@@ -190,6 +210,153 @@ abstract final class AppConfig {
         RegExp(r'^172\.(1[6-9]|2\d|3[0-1])\.').hasMatch(host);
   }
 
+  /// Strict production server health verification against `https://regen.krishub.in/api/health`.
+  /// Verifies HTTP 200, expected production environment, server identity, and database status.
+  static Future<ServerHealthVerificationResult> verifyProductionHealth({
+    http.Client? client,
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
+    final c = client ?? _probeClientOverride ?? http.Client();
+    final shouldClose = client == null && _probeClientOverride == null;
+    try {
+      final res = await c
+          .get(
+            Uri.parse('$companyServerUrl/api/health'),
+            headers: const {'Accept': 'application/json'},
+          )
+          .timeout(timeout);
+      if (res.statusCode != 200) {
+        productionVerified = false;
+        return const ServerHealthVerificationResult(
+          ok: false,
+          message: 'Company server is unavailable',
+        );
+      }
+      final decoded = jsonDecode(res.body);
+      if (decoded is! Map) {
+        productionVerified = false;
+        return const ServerHealthVerificationResult(
+          ok: false,
+          message: 'Company server is unavailable',
+        );
+      }
+      final status = decoded['status']?.toString().toLowerCase();
+      final service = decoded['service']?.toString().toLowerCase();
+      final env = decoded['environment']?.toString().toLowerCase();
+      final sid = decoded['serverId']?.toString().trim() ?? '';
+      final db = (decoded['database'] ?? decoded['mongoDbName'])?.toString();
+      final dbConnected =
+          decoded['databaseConnected'] == true || decoded['mongoConnected'] == true;
+
+      final validIdentity = status == 'ok' &&
+          service == 'regen-backend' &&
+          env == 'production' &&
+          sid.isNotEmpty &&
+          !sid.toLowerCase().contains('local') &&
+          dbConnected;
+
+      if (!validIdentity) {
+        productionVerified = false;
+        return ServerHealthVerificationResult(
+          ok: false,
+          message: 'Company server is unavailable',
+          environment: env,
+          serverId: sid,
+          database: db,
+          databaseConnected: dbConnected,
+        );
+      }
+
+      productionVerified = true;
+      return ServerHealthVerificationResult(
+        ok: true,
+        message: 'PRODUCTION OK: Company API & Database online',
+        environment: env,
+        serverId: sid,
+        database: db,
+        databaseConnected: true,
+      );
+    } catch (_) {
+      productionVerified = false;
+      return const ServerHealthVerificationResult(
+        ok: false,
+        message: 'Company server is unavailable',
+      );
+    } finally {
+      if (shouldClose) c.close();
+    }
+  }
+
+  /// Strict local server health verification against `<localUrl>/api/health`.
+  static Future<ServerHealthVerificationResult> verifyLocalHealth({
+    String? localUrlOrIp,
+    http.Client? client,
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
+    final target = (localUrlOrIp != null && localUrlOrIp.trim().isNotEmpty)
+        ? normalizeLocalUrl(localUrlOrIp)
+        : _localServerUrl;
+    final c = client ?? _probeClientOverride ?? http.Client();
+    final shouldClose = client == null && _probeClientOverride == null;
+    try {
+      final res = await c
+          .get(
+            Uri.parse('$target/api/health'),
+            headers: const {'Accept': 'application/json'},
+          )
+          .timeout(timeout);
+      if (res.statusCode != 200) {
+        return ServerHealthVerificationResult(
+          ok: false,
+          message: 'Local server responded with HTTP ${res.statusCode}',
+        );
+      }
+      final decoded = jsonDecode(res.body);
+      if (decoded is! Map) {
+        return ServerHealthVerificationResult(
+          ok: false,
+          message: 'Invalid local server health response',
+        );
+      }
+      final env = decoded['environment']?.toString().toLowerCase();
+      if (env == 'production') {
+        return const ServerHealthVerificationResult(
+          ok: false,
+          message: 'Target responded as production instead of local backend',
+        );
+      }
+      final authReachable = decoded['authServerReachable'] != false;
+      if (!authReachable) {
+        return const ServerHealthVerificationResult(
+          ok: false,
+          message:
+              'Local Authentication Server is not running or reachable. Start the local authentication server on port 3004.',
+        );
+      }
+      final dbConnected =
+          decoded['databaseConnected'] == true || decoded['mongoConnected'] == true;
+      final sid = decoded['serverId']?.toString();
+      final db = (decoded['database'] ?? decoded['mongoDbName'])?.toString();
+      return ServerHealthVerificationResult(
+        ok: true,
+        message: dbConnected
+            ? 'LOCAL OK: Backend :5006, Auth :3004 & MongoDB online'
+            : 'LOCAL OK: Backend :5006 & Auth :3004 online (MongoDB connecting)',
+        environment: env,
+        serverId: sid,
+        database: db,
+        databaseConnected: dbConnected,
+      );
+    } catch (_) {
+      return ServerHealthVerificationResult(
+        ok: false,
+        message: 'Cannot reach $target',
+      );
+    } finally {
+      if (shouldClose) c.close();
+    }
+  }
+
   /// Checks `<baseUrl>/api/health` with a short timeout to confirm live backend reachability.
   static Future<bool> isBackendHealthy(
     String baseUrl, {
@@ -197,23 +364,16 @@ abstract final class AppConfig {
     Duration timeout = _healthProbeTimeout,
   }) async {
     final normalized = normalizeServerUrl(baseUrl);
-    final c = client ?? _probeClientOverride ?? http.Client();
-    final shouldClose = client == null && _probeClientOverride == null;
-    try {
-      final res = await c
-          .get(
-            Uri.parse('$normalized/api/health'),
-            headers: const {'Accept': 'application/json'},
-          )
-          .timeout(timeout);
-      if (res.statusCode != 200) return false;
-      final decoded = jsonDecode(res.body);
-      return decoded is Map && decoded['status'] == 'ok';
-    } catch (_) {
-      return false;
-    } finally {
-      if (shouldClose) c.close();
+    if (isCompanyHostUrl(normalized)) {
+      final res = await verifyProductionHealth(client: client, timeout: timeout);
+      return res.ok;
     }
+    final res = await verifyLocalHealth(
+      localUrlOrIp: normalized,
+      client: client,
+      timeout: timeout,
+    );
+    return res.ok;
   }
 
   /// Strictly resolves the selected environment without cross-environment fallback.
@@ -284,10 +444,8 @@ abstract final class AppConfig {
         return;
       }
       if (savedMode == 'auto') {
-        _applyState(mode: ServerEnvironment.auto, resolvedOverride: activeBaseUrl);
-        if (autoProbe) {
-          await resolveBestBackend(forceProbe: forceProbe, client: probeClient);
-        }
+        // Legacy auto-failover is disabled: pin strictly to Production without local fallback.
+        _applyState(mode: ServerEnvironment.company);
         return;
       }
 
@@ -344,12 +502,14 @@ abstract final class AppConfig {
 
   /// Pin and persist the deployed Company Server (`https://regen.krishub.in`).
   static Future<void> useCompanyServer() async {
+    productionVerified = false;
     _applyState(mode: ServerEnvironment.company);
     await _persistSelection();
   }
 
   /// Pin and persist the Local Server (`http://<LAN_IP>:5006`).
   static Future<void> useLocalServer({String? localUrlOrIp}) async {
+    productionVerified = false;
     final targetLocal =
         localUrlOrIp != null && localUrlOrIp.trim().isNotEmpty
             ? normalizeLocalUrl(localUrlOrIp)
@@ -384,8 +544,9 @@ abstract final class AppConfig {
     _probeClientOverride = probeClient;
     _lastProbeAt = null;
     _inFlightProbe = null;
+    productionVerified = false;
     _localServerUrl = defaultLocalServerUrl;
-    _serverEnvironment = ServerEnvironment.auto;
+    _serverEnvironment = ServerEnvironment.company;
     _setResolvedUrl(companyServerUrl);
   }
 

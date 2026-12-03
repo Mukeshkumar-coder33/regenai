@@ -69,16 +69,13 @@ class AuthService {
 
     try {
       await AppConfig.ensureReadyForRequest();
-      http.Response response;
-      try {
-        response = await sendLoginRequest();
-      } catch (e) {
-        if (await AppConfig.handleConnectionErrorFailover()) {
-          response = await sendLoginRequest();
-        } else {
-          rethrow;
+      if (AppConfig.isCompanyServer && !AppConfig.productionVerified) {
+        final health = await AppConfig.verifyProductionHealth();
+        if (!health.ok) {
+          throw AuthException(message: health.message);
         }
       }
+      final response = await sendLoginRequest();
 
       final Map<String, dynamic> body;
       try {

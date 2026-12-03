@@ -33,7 +33,7 @@ export function getMaxAllowedAccuracyMetres(radiusMetres) {
   const envLimit = Number(process.env.MAX_GPS_ACCURACY_METRES);
   if (Number.isFinite(envLimit) && envLimit > 0) return envLimit;
   const r = Number(radiusMetres) || GEOFENCE_RADIUS_METRES;
-  return Math.max(25, Math.min(100, r * 2));
+  return Math.max(100, Math.min(250, r * 3));
 }
 
 /**

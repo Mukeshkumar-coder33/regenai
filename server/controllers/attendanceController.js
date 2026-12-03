@@ -169,20 +169,6 @@ export const recordAttendance = async (req, res) => {
     }
     body.companyId = await resolveCompanyId(req, body);
 
-    // Prevent modifying/creating attendance inside a finalized/closed payroll month
-    if (body.companyId && body.userId && body.date) {
-      const targetMonth = String(body.date).slice(0, 7);
-      const lockedPayroll = await Payroll.findOne({
-        companyId: body.companyId,
-        userId: body.userId,
-        month: targetMonth,
-        $or: [{ status: 'finalized' }, { isClosed: true }, { paymentStatus: { $in: ['paid', 'partially_paid'] } }],
-      }).lean();
-      if (lockedPayroll) {
-        return res.status(400).json({ message: `Payroll for ${targetMonth} is finalized/closed. Cannot record or alter attendance.` });
-      }
-    }
-
     // Resolve employee name for direct persistence
     if (!body.employeeName && !body.userName && body.userId) {
       try {
@@ -366,20 +352,6 @@ export const updateAttendance = async (req, res) => {
 
     const companyId = existing.companyId || req.companyId;
     const userId = existing.userId || updateData.userId;
-
-    // Lock check: prevent modifying attendance inside a finalized/closed payroll month
-    const existingMonth = existing.date ? String(existing.date).slice(0, 7) : null;
-    if (companyId && userId && existingMonth) {
-      const lockedPayroll = await Payroll.findOne({
-        companyId,
-        userId,
-        month: existingMonth,
-        $or: [{ status: 'finalized' }, { isClosed: true }, { paymentStatus: { $in: ['paid', 'partially_paid'] } }],
-      }).lean();
-      if (lockedPayroll) {
-        return res.status(400).json({ message: `Payroll for ${existingMonth} is finalized/closed and attendance cannot be modified.` });
-      }
-    }
     const settings = companyId ? await PayrollSetting.findOne({ companyId }).lean() : null;
 
     // Detect restricted attendance actions requiring 15-metre geofence validation:

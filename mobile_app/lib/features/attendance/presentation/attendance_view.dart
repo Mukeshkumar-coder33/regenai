@@ -201,7 +201,7 @@ class _AttendanceViewState extends State<AttendanceView> {
     try {
       final pos = await LocationService.getFreshPosition();
       final maxAllowed = (_userCompany?.radius ?? 5).toDouble();
-      final maxAllowedAcc = (maxAllowed * 2).clamp(25.0, 100.0);
+      final maxAllowedAcc = (maxAllowed * 3).clamp(100.0, 250.0);
 
       if (_userCompany?.geolocationEnabled != false && pos.accuracy > maxAllowedAcc) {
         if (mounted) {

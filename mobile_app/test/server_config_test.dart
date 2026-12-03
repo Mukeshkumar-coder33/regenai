@@ -8,6 +8,7 @@ import 'package:regen_mobile/core/storage/session_storage.dart';
 import 'package:regen_mobile/core/widgets/server_connection_dialog.dart';
 import 'package:regen_mobile/features/auth/data/auth_service.dart';
 import 'package:regen_mobile/features/auth/data/user_model.dart';
+import 'package:regen_mobile/features/messenger/data/fcm_push_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -255,6 +256,36 @@ void main() {
       await AppConfig.initCustomUrl(autoProbe: false, probeClient: prodDownClient);
       expect(AppConfig.serverEnvironment, ServerEnvironment.company);
       expect(AppConfig.activeBaseUrl, 'https://regen.krishub.in');
+    });
+
+    test('FcmPushService.matchesActiveEnvironment blocks cross-environment notifications', () async {
+      await AppConfig.useLocalServer(localUrlOrIp: '192.168.1.45');
+      expect(
+        FcmPushService.matchesActiveEnvironment({'environment': 'local', 'serverId': 'regen-local-pc'}),
+        isTrue,
+      );
+      expect(
+        FcmPushService.matchesActiveEnvironment({'environment': 'production', 'serverId': 'regen-prod-krishub'}),
+        isFalse,
+      );
+      expect(
+        FcmPushService.matchesActiveEnvironment({'serverId': 'regen-prod-krishub'}),
+        isFalse,
+      );
+
+      await AppConfig.useCompanyServer();
+      expect(
+        FcmPushService.matchesActiveEnvironment({'environment': 'production', 'serverId': 'regen-prod-krishub'}),
+        isTrue,
+      );
+      expect(
+        FcmPushService.matchesActiveEnvironment({'environment': 'local', 'serverId': 'regen-local-pc'}),
+        isFalse,
+      );
+      expect(
+        FcmPushService.matchesActiveEnvironment({'type': 'voice_call'}),
+        isTrue,
+      );
     });
   });
 }

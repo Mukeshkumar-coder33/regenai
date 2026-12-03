@@ -332,9 +332,19 @@ Future<bool> showServerConnectionDialog(
                           }
                           return;
                         }
+                        if (willChangeActiveServer && isAuthenticatedSession) {
+                          try {
+                            await CommunicationCoordinator.instance.shutdownOnLogout();
+                          } catch (_) {}
+                        }
                         await AppConfig.useCompanyServer();
                         AppConfig.productionVerified = true;
                       } else {
+                        if (willChangeActiveServer && isAuthenticatedSession) {
+                          try {
+                            await CommunicationCoordinator.instance.shutdownOnLogout();
+                          } catch (_) {}
+                        }
                         await AppConfig.useLocalServer(localUrlOrIp: localCtrl.text);
                       }
                       final switchedUrl = AppConfig.activeBaseUrl != previousUrl;

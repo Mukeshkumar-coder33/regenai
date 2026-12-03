@@ -18,11 +18,15 @@ import 'webrtc_call_manager.dart';
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   try {
     WidgetsFlutterBinding.ensureInitialized();
+    await AppConfig.init(autoProbe: false);
     await FcmPushService.ensureFirebaseInitialized();
     await CallNotificationService.instance.initialize(isBackgroundIsolate: true);
     await NotificationPreferences.instance.ensureLoaded();
 
     final data = message.data;
+    if (!FcmPushService.matchesActiveEnvironment(data)) {
+      return;
+    }
     final type = (data['type'] ?? '').toString();
     final callId = (data['callId'] ?? data['meetingId'] ?? '').toString();
     final callerName = (data['callerName'] ?? data['title'] ?? 'Someone').toString();
@@ -250,6 +254,30 @@ class FcmPushService {
     }
   }
 
+  /// Returns `true` only when an incoming FCM payload belongs to the APK's
+  /// persisted environment (`local` vs `production`). Legacy payloads without
+  /// `environment`/`serverId` remain accepted during rollout.
+  static bool matchesActiveEnvironment(Map<String, dynamic> data) {
+    final activeEnv = AppConfig.isCurrentlyUsingLocal ? 'local' : 'production';
+    final msgEnv = (data['environment'] ?? '').toString().trim().toLowerCase();
+    if (msgEnv.isNotEmpty) {
+      final normalizedMsgEnv = msgEnv == 'company' ? 'production' : msgEnv;
+      if (normalizedMsgEnv != activeEnv) {
+        CommunicationDiagnostics.instance.log('fcm:dropped_cross_env', {
+          'msgEnv': normalizedMsgEnv,
+          'activeEnv': activeEnv,
+        });
+        return false;
+      }
+    }
+    final msgSid = (data['serverId'] ?? '').toString().trim().toLowerCase();
+    if (msgSid.isNotEmpty) {
+      if (activeEnv == 'local' && msgSid.contains('prod')) return false;
+      if (activeEnv == 'production' && msgSid.contains('local')) return false;
+    }
+    return true;
+  }
+
   bool _matchesActiveUser(Map<String, dynamic> data) {
     final active = _activeUser;
     if (active == null) return false;
@@ -278,6 +306,7 @@ class FcmPushService {
 
   void _handleForegroundMessage(RemoteMessage message) {
     final data = message.data;
+    if (!matchesActiveEnvironment(data)) return;
     if (!_matchesActiveUser(data)) return;
     final type = (data['type'] ?? '').toString();
     final callId = (data['callId'] ?? data['meetingId'] ?? '').toString();
@@ -369,6 +398,7 @@ class FcmPushService {
   }
 
   void _handleNotificationOpen(RemoteMessage message) {
+    if (!matchesActiveEnvironment(message.data)) return;
     final data = Map<String, dynamic>.from(message.data);
     CommunicationDiagnostics.instance.log('fcm:opened_from_push', {
       'type': data['type'] ?? '',

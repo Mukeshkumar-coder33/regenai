@@ -392,12 +392,20 @@ export async function sendFcmPushToUsers({
     };
   }
 
+  const isProd = process.env.NODE_ENV === 'production';
+  const environment = isProd ? 'production' : 'local';
+  const serverId = (
+    process.env.SERVER_ID || (isProd ? 'regen-prod-krishub' : 'regen-local-pc')
+  ).trim();
+
   const stringData = {};
   for (const [k, v] of Object.entries(data || {})) {
     if (v !== undefined && v !== null) {
       stringData[k] = typeof v === 'string' ? v : JSON.stringify(v);
     }
   }
+  stringData.environment = environment;
+  stringData.serverId = serverId;
   if (title && !stringData.title) stringData.title = String(title);
   if (body && !stringData.body) stringData.body = String(body);
   if (correlationId) stringData.correlationId = String(correlationId);

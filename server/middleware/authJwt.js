@@ -7,9 +7,27 @@ const getSecret = () => {
   return secret;
 };
 
+const getEnvironmentIdentity = () => {
+  const isProd = process.env.NODE_ENV === 'production';
+  const env = isProd ? 'production' : 'local';
+  const serverId = (
+    process.env.SERVER_ID || (isProd ? 'regen-prod-krishub' : 'regen-local-pc')
+  ).trim();
+  return { env, serverId };
+};
+
 export const signToken = (user) => {
+  const { env, serverId } = getEnvironmentIdentity();
   return jwt.sign(
-    { userId: user.userId, username: user.username, role: user.role, companyId: user.companyId || null, tokenVersion: Number(user.tokenVersion || 0) },
+    {
+      userId: user.userId,
+      username: user.username,
+      role: user.role,
+      companyId: user.companyId || null,
+      tokenVersion: Number(user.tokenVersion || 0),
+      env,
+      serverId,
+    },
     getSecret(),
     { expiresIn: '7d' }
   );
@@ -37,6 +55,12 @@ export const verifyToken = async (req, res, next) => {
 
   try {
     const decoded = jwt.verify(token, getSecret());
+    const { env: expectedEnv } = getEnvironmentIdentity();
+    if (decoded.env && decoded.env !== expectedEnv) {
+      return res.status(401).json({
+        message: 'Session belongs to a different environment. Please login again.',
+      });
+    }
     let dbUser = null;
 
     if (decoded.role === 'param') {

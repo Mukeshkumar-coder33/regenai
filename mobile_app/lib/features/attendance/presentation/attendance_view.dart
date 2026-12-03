@@ -31,7 +31,8 @@ class AttendanceView extends StatefulWidget {
   State<AttendanceView> createState() => _AttendanceViewState();
 }
 
-class _AttendanceViewState extends State<AttendanceView> {
+class _AttendanceViewState extends State<AttendanceView>
+    with WidgetsBindingObserver {
   final AttendanceService _attendanceService = AttendanceService();
   final DashboardService _dashboardService = DashboardService();
 
@@ -46,6 +47,7 @@ class _AttendanceViewState extends State<AttendanceView> {
 
   DateTime _now = DateTime.now();
   Timer? _tickerTimer;
+  Timer? _policySyncTimer;
 
   int _workingSecondsElapsed = 0;
   int _lunchBreakSecondsElapsed = 0;
@@ -55,14 +57,42 @@ class _AttendanceViewState extends State<AttendanceView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _tickerTimer = Timer.periodic(const Duration(seconds: 1), _onTick);
+    _policySyncTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => _refreshWorkPolicy(),
+    );
     _loadAllData();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tickerTimer?.cancel();
+    _policySyncTimer?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshWorkPolicy();
+    }
+  }
+
+  Future<void> _refreshWorkPolicy() async {
+    try {
+      final schedule = await _attendanceService.getWorkSchedule();
+      if (!mounted) return;
+      if (schedule.checkInTime != _workSchedule.checkInTime ||
+          schedule.checkOutTime != _workSchedule.checkOutTime ||
+          schedule.workingHoursPerDay != _workSchedule.workingHoursPerDay ||
+          schedule.breakTime != _workSchedule.breakTime ||
+          schedule.casualBreakTime != _workSchedule.casualBreakTime) {
+        setState(() => _workSchedule = schedule);
+      }
+    } catch (_) {}
   }
 
   void _onTick(Timer timer) {

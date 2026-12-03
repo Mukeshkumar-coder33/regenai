@@ -84,13 +84,38 @@ class _AttendanceViewState extends State<AttendanceView>
   Future<void> _refreshWorkPolicy() async {
     try {
       final schedule = await _attendanceService.getWorkSchedule();
+      CompanyModel? updatedCompany = _userCompany;
+      if (_userCompany != null) {
+        final loc = await _attendanceService.getAttendanceLocation(_userCompany!.id);
+        if (loc != null) {
+          final lat = loc['latitude'] != null ? double.tryParse(loc['latitude'].toString()) : null;
+          final lon = loc['longitude'] != null ? double.tryParse(loc['longitude'].toString()) : null;
+          final rad = loc['radius'] != null ? num.tryParse(loc['radius'].toString())?.round() : null;
+          updatedCompany = _userCompany!.copyWithLocation(
+            latitude: lat,
+            longitude: lon,
+            radius: rad,
+            attendanceAddress: loc['address']?.toString(),
+            geolocationEnabled: loc['enabled'] != false,
+          );
+        }
+      }
       if (!mounted) return;
-      if (schedule.checkInTime != _workSchedule.checkInTime ||
+      final policyChanged = schedule.checkInTime != _workSchedule.checkInTime ||
           schedule.checkOutTime != _workSchedule.checkOutTime ||
           schedule.workingHoursPerDay != _workSchedule.workingHoursPerDay ||
           schedule.breakTime != _workSchedule.breakTime ||
-          schedule.casualBreakTime != _workSchedule.casualBreakTime) {
-        setState(() => _workSchedule = schedule);
+          schedule.casualBreakTime != _workSchedule.casualBreakTime;
+      final locChanged = updatedCompany != null &&
+          _userCompany != null &&
+          (updatedCompany.radius != _userCompany!.radius ||
+              updatedCompany.latitude != _userCompany!.latitude ||
+              updatedCompany.longitude != _userCompany!.longitude);
+      if (policyChanged || locChanged) {
+        setState(() {
+          _workSchedule = schedule;
+          if (updatedCompany != null) _userCompany = updatedCompany;
+        });
       }
     } catch (_) {}
   }
@@ -616,9 +641,15 @@ class _AttendanceViewState extends State<AttendanceView>
 
   String _formatShiftTimeString(String timeStr) {
     if (timeStr.isEmpty) return '09:30 AM';
-    final parts = timeStr.trim().split(':');
-    final hRaw = int.tryParse(parts[0]) ?? 9;
+    final upper = timeStr.trim().toUpperCase();
+    final isPM = upper.contains('PM');
+    final isAM = upper.contains('AM');
+    final clean = upper.replaceAll(RegExp(r'[^0-9:]'), '');
+    final parts = clean.split(':');
+    var hRaw = int.tryParse(parts[0]) ?? 9;
     final mRaw = parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
+    if (isPM && hRaw < 12) hRaw += 12;
+    if (isAM && hRaw == 12) hRaw = 0;
     final h = hRaw % 12 == 0 ? 12 : hRaw % 12;
     final ampm = hRaw >= 12 ? 'PM' : 'AM';
     return '${h.toString().padLeft(2, '0')}:${mRaw.toString().padLeft(2, '0')} $ampm';
@@ -1118,9 +1149,9 @@ class _AttendanceViewState extends State<AttendanceView>
           const SizedBox(height: 12),
 
           if (!isCheckedIn) ...[
-            const Text(
-              'Verify you are within 5 metres of the office location and tap Check-In.',
-              style: TextStyle(fontSize: 11.5, color: CeladonColors.textSecondary),
+            Text(
+              'Verify you are within ${_userCompany?.radius ?? 5} metres of the office location and tap Check-In.',
+              style: const TextStyle(fontSize: 11.5, color: CeladonColors.textSecondary),
             ),
             const SizedBox(height: 12),
             ElevatedButton.icon(
@@ -1475,7 +1506,7 @@ class _AttendanceViewState extends State<AttendanceView>
                   ? 'Please finish and stop your active break before checking out.'
                   : !isCheckedIn
                       ? 'Check-out will become available after you check in.'
-                      : 'Ensure you are within 5 metres of the office to stop working hours.',
+                      : 'Ensure you are within ${_userCompany?.radius ?? 5} metres of the office to stop working hours.',
               style: const TextStyle(fontSize: 11.5, color: CeladonColors.textSecondary),
             ),
             const SizedBox(height: 12),

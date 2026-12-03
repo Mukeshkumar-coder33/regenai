@@ -211,10 +211,12 @@ abstract final class AppConfig {
   }
 
   /// Strict production server health verification against `https://regen.krishub.in/api/health`.
-  /// Verifies HTTP 200, expected production environment, server identity, and database status.
+  /// Verifies HTTP 200, `status == 'ok'`, `service == 'regen-backend'`, non-local environment/serverId
+  /// (accepting both existing live production responses and new `environment: 'production'` payloads),
+  /// and database connectivity (`databaseConnected` / `mongoConnected == true`).
   static Future<ServerHealthVerificationResult> verifyProductionHealth({
     http.Client? client,
-    Duration timeout = const Duration(seconds: 5),
+    Duration timeout = const Duration(seconds: 8),
   }) async {
     final c = client ?? _probeClientOverride ?? http.Client();
     final shouldClose = client == null && _probeClientOverride == null;
@@ -248,11 +250,12 @@ abstract final class AppConfig {
       final dbConnected =
           decoded['databaseConnected'] == true || decoded['mongoConnected'] == true;
 
+      final envValid = env == null || env.isEmpty || env == 'production';
+      final sidValid = sid.isEmpty || !sid.toLowerCase().contains('local');
       final validIdentity = status == 'ok' &&
           service == 'regen-backend' &&
-          env == 'production' &&
-          sid.isNotEmpty &&
-          !sid.toLowerCase().contains('local') &&
+          envValid &&
+          sidValid &&
           dbConnected;
 
       if (!validIdentity) {

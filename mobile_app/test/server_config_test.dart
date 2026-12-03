@@ -208,6 +208,21 @@ void main() {
       expect(AppConfig.productionVerified, isTrue);
       expect(AppConfig.activeBaseUrl, 'https://regen.krishub.in');
 
+      // Existing live production /api/health payload (before environment/serverId fields) must also pass
+      final legacyProdClient = MockClient((req) async {
+        return http.Response(
+          jsonEncode({
+            'status': 'ok',
+            'service': 'regen-backend',
+            'mongoConnected': true,
+          }),
+          200,
+        );
+      });
+      final legacyOkRes = await AppConfig.verifyProductionHealth(client: legacyProdClient);
+      expect(legacyOkRes.ok, isTrue);
+      expect(AppConfig.productionVerified, isTrue);
+
       // Scenario C & E: Production stopped or wrong identity -> Company server is unavailable, stays pinned to production
       final prodDownClient = MockClient((req) async {
         throw Exception('Connection refused');

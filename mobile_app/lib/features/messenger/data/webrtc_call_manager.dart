@@ -303,8 +303,7 @@ class WebRtcCallManager extends ChangeNotifier {
     if (_callMediaType == 'video' &&
         _remoteRenderer != null &&
         _remoteStream != null &&
-        (_remoteRenderer!.videoWidth == 0 || _remoteRenderer!.videoHeight == 0)) {
-      _remoteRenderer!.srcObject = null;
+        _remoteRenderer!.srcObject == null) {
       _remoteRenderer!.srcObject = _remoteStream;
     }
     CommunicationDiagnostics.instance.log('call_mgr:connected', {
@@ -352,11 +351,14 @@ class WebRtcCallManager extends ChangeNotifier {
     }
     _remoteStream = stream;
     if (stream != null && _remoteRenderer != null) {
-      // Force texture re-bind when a video track arrives after audio already bound the same stream
-      if (event.track.kind == 'video' && _remoteRenderer!.srcObject != null) {
-        _remoteRenderer!.srcObject = null;
+      _remoteRenderer!.onFirstFrameRendered = () {
+        if (_callId == callId) {
+          notifyListeners();
+        }
+      };
+      if (_remoteRenderer!.srcObject?.id != stream.id) {
+        _remoteRenderer!.srcObject = stream;
       }
-      _remoteRenderer!.srcObject = stream;
     }
     debugPrint(
       '[REGEN_VIDEO_DEBUG] 1to1 onTrack callId=$callId kind=${event.track.kind} '
@@ -522,6 +524,14 @@ class WebRtcCallManager extends ChangeNotifier {
 
       pc.onTrack = (RTCTrackEvent event) async {
         await _attachRemoteTrack(event, newCallId);
+      };
+      pc.onAddStream = (MediaStream stream) {
+        if (_callId != newCallId) return;
+        _remoteStream = stream;
+        if (_remoteRenderer != null && _remoteRenderer!.srcObject?.id != stream.id) {
+          _remoteRenderer!.srcObject = stream;
+          notifyListeners();
+        }
       };
 
       pc.onIceCandidate = (RTCIceCandidate candidate) {
@@ -699,8 +709,11 @@ class WebRtcCallManager extends ChangeNotifier {
       );
     } else if (_callId == callId) {
       _pendingOffer ??= resolvedOffer;
-      if (_callPhase == CallPhase.incoming && resolvedMedia.isNotEmpty) {
+      if (_callPhase == CallPhase.incoming &&
+          resolvedMedia.isNotEmpty &&
+          _callMediaType != resolvedMedia) {
         _callMediaType = resolvedMedia;
+        notifyListeners();
       }
     }
 
@@ -919,6 +932,14 @@ class WebRtcCallManager extends ChangeNotifier {
 
       pc.onTrack = (RTCTrackEvent event) async {
         await _attachRemoteTrack(event, currentCallId);
+      };
+      pc.onAddStream = (MediaStream stream) {
+        if (_callId != currentCallId) return;
+        _remoteStream = stream;
+        if (_remoteRenderer != null && _remoteRenderer!.srcObject?.id != stream.id) {
+          _remoteRenderer!.srcObject = stream;
+          notifyListeners();
+        }
       };
 
       pc.onIceCandidate = (RTCIceCandidate candidate) {

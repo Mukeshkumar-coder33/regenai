@@ -573,7 +573,7 @@ class _CallOverlayState extends State<CallOverlay> {
                     ? RTCVideoView(
                         _manager.remoteRenderer!,
                         key: ValueKey(
-                          'remote_${_manager.callId}_${_manager.remoteRenderer!.textureId}_${_manager.callPhase.name}',
+                          'remote_${_manager.callId}_${_manager.remoteRenderer!.textureId}',
                         ),
                         objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
                       )

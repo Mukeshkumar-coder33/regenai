@@ -201,13 +201,14 @@ class _AttendanceViewState extends State<AttendanceView> {
     try {
       final pos = await LocationService.getFreshPosition();
       final maxAllowed = (_userCompany?.radius ?? 5).toDouble();
-      final maxAllowedAcc = (maxAllowed * 4).clamp(100.0, 250.0);
+      final maxAllowedAcc = (maxAllowed * 4).clamp(1000.0, 2000.0);
 
       if (_userCompany?.geolocationEnabled != false && pos.accuracy > maxAllowedAcc) {
         if (mounted) {
           _showLocationMessageDialog(
             title: 'GPS Accuracy Insufficient',
-            message: 'Unable to verify your exact location. Please move to an open area and try again.',
+            message:
+                'Current GPS accuracy is ±${pos.accuracy.toInt()}m (required ≤ ${maxAllowedAcc.toInt()}m). Please enable High Accuracy Location or move near a window and try again.',
           );
         }
         setState(() => _isActionInProgress = false);

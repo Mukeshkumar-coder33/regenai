@@ -350,13 +350,17 @@ class WebRtcCallManager extends ChangeNotifier {
       stream = _remoteStream;
     }
     _remoteStream = stream;
+    if (event.track.kind == 'video') {
+      event.track.enabled = true;
+    }
     if (stream != null && _remoteRenderer != null) {
       _remoteRenderer!.onFirstFrameRendered = () {
         if (_callId == callId) {
           notifyListeners();
         }
       };
-      if (_remoteRenderer!.srcObject?.id != stream.id) {
+      if (event.track.kind == 'video' ||
+          _remoteRenderer!.srcObject?.id != stream.id) {
         _remoteRenderer!.srcObject = stream;
       }
     }
@@ -528,7 +532,9 @@ class WebRtcCallManager extends ChangeNotifier {
       pc.onAddStream = (MediaStream stream) {
         if (_callId != newCallId) return;
         _remoteStream = stream;
-        if (_remoteRenderer != null && _remoteRenderer!.srcObject?.id != stream.id) {
+        if (_remoteRenderer != null &&
+            (_remoteRenderer!.srcObject?.id != stream.id ||
+                stream.getVideoTracks().isNotEmpty)) {
           _remoteRenderer!.srcObject = stream;
           notifyListeners();
         }
@@ -936,7 +942,9 @@ class WebRtcCallManager extends ChangeNotifier {
       pc.onAddStream = (MediaStream stream) {
         if (_callId != currentCallId) return;
         _remoteStream = stream;
-        if (_remoteRenderer != null && _remoteRenderer!.srcObject?.id != stream.id) {
+        if (_remoteRenderer != null &&
+            (_remoteRenderer!.srcObject?.id != stream.id ||
+                stream.getVideoTracks().isNotEmpty)) {
           _remoteRenderer!.srcObject = stream;
           notifyListeners();
         }

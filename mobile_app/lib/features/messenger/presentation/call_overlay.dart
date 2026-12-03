@@ -914,6 +914,7 @@ class _CallOverlayState extends State<CallOverlay> {
                   itemBuilder: (context, index) {
                     if (index == 0) {
                       return _meetingTile(
+                        tileKey: 'meeting_local_${_manager.meetingLocalRenderer?.textureId}',
                         name: 'You',
                         status: 'connected',
                         muted: _manager.meetingMuted,
@@ -926,6 +927,7 @@ class _CallOverlayState extends State<CallOverlay> {
                     }
                     final p = participants[index - 1];
                     return _meetingTile(
+                      tileKey: 'meeting_${p.userId}_${p.renderer.textureId}',
                       name: p.username,
                       status: p.connectionStatus,
                       muted: false,
@@ -989,6 +991,7 @@ class _CallOverlayState extends State<CallOverlay> {
   }
 
   Widget _meetingTile({
+    required String tileKey,
     required String name,
     required String status,
     required bool muted,
@@ -1009,6 +1012,7 @@ class _CallOverlayState extends State<CallOverlay> {
           if (showVideo && renderer != null)
             RTCVideoView(
               renderer,
+              key: ValueKey(tileKey),
               mirror: mirror,
               objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
             )

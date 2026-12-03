@@ -126,6 +126,7 @@ class WebRtcCallManager extends ChangeNotifier {
   final Set<String> _remoteMeetingDescSet = <String>{};
   final Set<String> _handledTerminalMeetingIds = <String>{};
   RTCVideoRenderer? _meetingLocalRenderer;
+  bool _isJoiningMeeting = false;
 
   // Public getters
   CallPhase get callPhase => _callPhase;
@@ -1662,67 +1663,73 @@ class WebRtcCallManager extends ChangeNotifier {
   }
 
   Future<bool> joinGroupMeeting(MeetingInvitePayload invite) async {
-    final socket = MessengerSocketService.instance;
-    if (!socket.isConnected) {
-      final ok = await socket.waitUntilConnected(timeout: const Duration(seconds: 4));
-      if (!ok) {
-        _statusMessage = 'Real-time connection unavailable.';
+    if (_isJoiningMeeting) return false;
+    _isJoiningMeeting = true;
+    try {
+      final socket = MessengerSocketService.instance;
+      if (!socket.isConnected) {
+        final ok = await socket.waitUntilConnected(timeout: const Duration(seconds: 4));
+        if (!ok) {
+          _statusMessage = 'Real-time connection unavailable.';
+          notifyListeners();
+          return false;
+        }
+      }
+      _handledTerminalMeetingIds.add(invite.meetingId);
+      await MessengerSoundService.instance.stopRingtone(
+        reason: 'join_meeting',
+        suppressCallId: invite.meetingId,
+      );
+      await CallNotificationService.instance.cancelCallNotification(
+        invite.meetingId,
+      );
+
+      final wantVideo = invite.mediaType == 'video';
+      final perm = await _requestMediaPermissions(requireVideo: wantVideo);
+      if (!perm.granted) {
+        _statusMessage = perm.error;
+        _meetingPhase = MeetingPhase.idle;
+        _activeMeeting = null;
         notifyListeners();
         return false;
       }
-    }
-    _handledTerminalMeetingIds.add(invite.meetingId);
-    await MessengerSoundService.instance.stopRingtone(
-      reason: 'join_meeting',
-      suppressCallId: invite.meetingId,
-    );
-    await CallNotificationService.instance.cancelCallNotification(
-      invite.meetingId,
-    );
 
-    final wantVideo = invite.mediaType == 'video';
-    final perm = await _requestMediaPermissions(requireVideo: wantVideo);
-    if (!perm.granted) {
-      _statusMessage = perm.error;
-      _meetingPhase = MeetingPhase.idle;
-      _activeMeeting = null;
-      notifyListeners();
-      return false;
-    }
+      try {
+        final effectiveVideo = wantVideo && perm.videoAllowed;
+        final stream = await _openLocalMediaStream(video: effectiveVideo);
+        _localStream = stream;
 
-    try {
-      final effectiveVideo = wantVideo && perm.videoAllowed;
-      final stream = await _openLocalMediaStream(video: effectiveVideo);
-      _localStream = stream;
+        _meetingLocalRenderer = RTCVideoRenderer();
+        await _meetingLocalRenderer!.initialize();
+        _meetingLocalRenderer!.srcObject = stream;
 
-      _meetingLocalRenderer = RTCVideoRenderer();
-      await _meetingLocalRenderer!.initialize();
-      _meetingLocalRenderer!.srcObject = stream;
+        _remoteMeetingDescSet.clear();
+        _activeMeeting = invite;
+        _meetingMuted = false;
+        _meetingVideoOff = !effectiveVideo;
+        _meetingSpeakerOn = true;
+        _meetingPhase = MeetingPhase.inMeeting;
+        _meetingDurationSeconds = 0;
+        _meetingTimer?.cancel();
+        _meetingTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+          _meetingDurationSeconds++;
+          notifyListeners();
+        });
+        await _setAudioOutput(speaker: true);
 
-      _remoteMeetingDescSet.clear();
-      _activeMeeting = invite;
-      _meetingMuted = false;
-      _meetingVideoOff = !effectiveVideo;
-      _meetingSpeakerOn = true;
-      _meetingPhase = MeetingPhase.inMeeting;
-      _meetingDurationSeconds = 0;
-      _meetingTimer?.cancel();
-      _meetingTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-        _meetingDurationSeconds++;
+        socket.emit('meeting:join', {
+          'meetingId': invite.meetingId,
+          'userInfo': {'userId': _myUserId, 'username': _myDisplayName},
+        });
         notifyListeners();
-      });
-      await _setAudioOutput(speaker: true);
-
-      socket.emit('meeting:join', {
-        'meetingId': invite.meetingId,
-        'userInfo': {'userId': _myUserId, 'username': _myDisplayName},
-      });
-      notifyListeners();
-      return true;
-    } catch (e) {
-      _statusMessage = 'Could not join group call: $e';
-      await leaveGroupMeeting();
-      return false;
+        return true;
+      } catch (e) {
+        _statusMessage = 'Could not join group call: $e';
+        await leaveGroupMeeting();
+        return false;
+      }
+    } finally {
+      _isJoiningMeeting = false;
     }
   }
 
@@ -1867,10 +1874,18 @@ class WebRtcCallManager extends ChangeNotifier {
           await remoteStream.addTrack(event.track);
         } catch (_) {}
       }
-      if (event.track.kind == 'video' && existing.renderer.srcObject != null) {
-        existing.renderer.srcObject = null;
+      if (event.track.kind == 'video') {
+        event.track.enabled = true;
       }
-      existing.renderer.srcObject = remoteStream;
+      existing.renderer.onFirstFrameRendered = () {
+        if (_meetingPhase == MeetingPhase.inMeeting) {
+          notifyListeners();
+        }
+      };
+      if (event.track.kind == 'video' ||
+          existing.renderer.srcObject?.id != remoteStream.id) {
+        existing.renderer.srcObject = remoteStream;
+      }
       final hasVideo = remoteStream.getVideoTracks().isNotEmpty ||
           event.track.kind == 'video';
       debugPrint(
@@ -1879,7 +1894,20 @@ class WebRtcCallManager extends ChangeNotifier {
         'textureId=${existing.renderer.textureId}',
       );
       _meetingParticipants[peerUserId] = existing.copyWith(
-        hasVideo: hasVideo,
+        hasVideo: existing.hasVideo || hasVideo,
+        connectionStatus: 'connected',
+      );
+      notifyListeners();
+    };
+    pc.onAddStream = (MediaStream stream) {
+      final existing = _meetingParticipants[peerUserId];
+      if (existing == null) return;
+      if (existing.renderer.srcObject?.id != stream.id ||
+          stream.getVideoTracks().isNotEmpty) {
+        existing.renderer.srcObject = stream;
+      }
+      _meetingParticipants[peerUserId] = existing.copyWith(
+        hasVideo: existing.hasVideo || stream.getVideoTracks().isNotEmpty,
         connectionStatus: 'connected',
       );
       notifyListeners();
@@ -1931,7 +1959,10 @@ class WebRtcCallManager extends ChangeNotifier {
     };
 
     if (isInitiator) {
-      final offer = await pc.createOffer();
+      final offer = await pc.createOffer({
+        'offerToReceiveAudio': true,
+        'offerToReceiveVideo': _activeMeeting?.mediaType == 'video',
+      });
       await pc.setLocalDescription(offer);
       MessengerSocketService.instance.emit('meeting:signal', {
         'targetUserId': peerUserId,

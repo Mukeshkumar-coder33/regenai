@@ -20,8 +20,10 @@ import {
   calculateHaversineDistance,
   GEOFENCE_RADIUS_METRES,
   DEFAULT_MAX_LOCATION_AGE_MS,
+  MAX_FUTURE_TIMESTAMP_DRIFT_MS,
   parseStrictCoordinate,
   getMaxAllowedAccuracyMetres,
+  isSuspiciousLocationJump,
 } from '../utils/geofence.js';
 import {
   assertCompanyReportAccess,
@@ -39,7 +41,7 @@ import {
   getTodayDateStr,
 } from '../utils/reportHelpers.js';
 
-export const verifyGeofenceOrThrow = async (companyId, coords) => {
+export const verifyGeofenceOrThrow = async (companyId, coords, previousActions = []) => {
   if (!companyId) {
     const err = new Error('Company context required');
     err.statusCode = 400;
@@ -82,14 +84,27 @@ export const verifyGeofenceOrThrow = async (companyId, coords) => {
     throw err;
   }
 
+  let parsedTimestampMs = Date.now();
   if (coords?.timestamp) {
     const tsMs = new Date(coords.timestamp).getTime();
-    if (!Number.isFinite(tsMs) || Math.abs(Date.now() - tsMs) > DEFAULT_MAX_LOCATION_AGE_MS) {
-      const err = new Error('Location reading is stale. Please capture a fresh GPS location and try again.');
+    if (
+      !Number.isFinite(tsMs) ||
+      (Date.now() - tsMs) > DEFAULT_MAX_LOCATION_AGE_MS ||
+      (tsMs - Date.now()) > MAX_FUTURE_TIMESTAMP_DRIFT_MS
+    ) {
+      const err = new Error('Location reading is stale or invalid. Please capture a fresh GPS location and try again.');
       err.statusCode = 400;
       err.code = 'STALE_LOCATION';
       throw err;
     }
+    parsedTimestampMs = tsMs;
+  }
+
+  if (isSuspiciousLocationJump(previousActions, lat, lon, parsedTimestampMs)) {
+    const err = new Error('Suspicious location jump detected. Please capture a fresh GPS reading from your device.');
+    err.statusCode = 403;
+    err.code = 'SUSPICIOUS_LOCATION_JUMP';
+    throw err;
   }
 
   const allowedRadius = Number(office.radius) > 0 ? Number(office.radius) : GEOFENCE_RADIUS_METRES;
@@ -98,7 +113,7 @@ export const verifyGeofenceOrThrow = async (companyId, coords) => {
 
   if (office.enabled !== false && accuracy !== null && accuracy > maxAccuracy) {
     const err = new Error(
-      `GPS accuracy is ±${Math.round(accuracy)}m (needs ≤ ${Math.round(maxAccuracy)}m). Please move to an open area or near a window and try again.`
+      `Your GPS accuracy is currently ${Math.round(accuracy)} metres (needs ≤ ${Math.round(maxAccuracy)}m). Please move to an open area and try again.`
     );
     err.statusCode = 400;
     err.code = 'INSUFFICIENT_GPS_ACCURACY';
@@ -397,7 +412,7 @@ export const updateAttendance = async (req, res) => {
         accuracy: updateData.accuracy ?? req.body.accuracy ?? req.body.coords?.accuracy,
         timestamp: updateData.locationTimestamp ?? req.body.locationTimestamp ?? req.body.coords?.timestamp,
         isMock: updateData.isMock ?? req.body.isMock ?? req.body.coords?.isMock,
-      });
+      }, existing.actionLocations || []);
       updateData.locationCoords = geo.coords;
       const actionLabel = isCheckOut
         ? 'check_out'

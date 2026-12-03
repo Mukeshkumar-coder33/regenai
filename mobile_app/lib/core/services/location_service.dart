@@ -74,12 +74,30 @@ class LocationService {
     }
   }
 
-  /// Acquires a strictly fresh, high-precision GPS fix (never reuses stale cached coordinates).
-  static Future<Position> getFreshPosition() async {
+  /// Computes the maximum acceptable GPS accuracy (in metres) for a given geofence radius.
+  /// Aligned with backend `getMaxAllowedAccuracyMetres` so a 5m geofence never accepts
+  /// coarse 100m-250m readings while allowing realistic precision for larger radii.
+  static double getMaxAcceptableAccuracy(double radiusMetres) {
+    final r = radiusMetres > 0 ? radiusMetres : 5.0;
+    return (r * 3).clamp(15.0, 80.0);
+  }
+
+  static bool _isFreshReading(Position pos, {int maxAgeSeconds = 15}) {
+    final ageSec = DateTime.now().difference(pos.timestamp).abs().inSeconds;
+    return ageSec <= maxAgeSeconds;
+  }
+
+  /// Acquires a fresh, high-accuracy GPS fix on demand (never continuous tracking,
+  /// never reuses stale cached coordinates) and retries automatically when accuracy
+  /// is moderate or poor.
+  static Future<Position> getFreshPosition({
+    double? maxAcceptableAccuracy,
+    int maxRetries = 2,
+  }) async {
     final serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) {
       throw const LocationCustomException(
-        'Location services are turned off. Please enable GPS to record attendance.',
+        'Unable to retrieve your current location. Please enable GPS and try again.',
         code: 'LOCATION_DISABLED',
       );
     }
@@ -89,73 +107,62 @@ class LocationService {
       permission = await Geolocator.requestPermission();
       if (permission == LocationPermission.denied) {
         throw const LocationCustomException(
-          'Location permission is required to verify your attendance location.',
+          'Location permission is required for attendance.',
           code: 'PERMISSION_DENIED',
         );
       }
     }
     if (permission == LocationPermission.deniedForever) {
       throw const LocationCustomException(
-        'Location permissions are permanently denied. Please enable location access in system settings.',
+        'Location permission is required for attendance.',
         code: 'PERMISSION_DENIED_FOREVER',
       );
     }
 
-    Position? bestPos;
-    try {
-      final now = DateTime.now();
-      await for (final candidate in Geolocator.getPositionStream(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.bestForNavigation,
-          distanceFilter: 0,
-        ),
-      ).timeout(const Duration(seconds: 7))) {
+    final targetAcc = maxAcceptableAccuracy ?? 25.0;
+    Position? bestFresh;
+
+    for (var attempt = 0; attempt <= maxRetries; attempt++) {
+      final accuracyMode =
+          attempt == 0 ? LocationAccuracy.high : LocationAccuracy.best;
+      final timeoutSec = attempt == 0 ? 8 : 6;
+      try {
+        final candidate = await Geolocator.getCurrentPosition(
+          locationSettings: LocationSettings(
+            accuracy: accuracyMode,
+            timeLimit: Duration(seconds: timeoutSec),
+          ),
+        );
         if (candidate.isMocked) {
           throw const LocationCustomException(
             'Mock or spoofed GPS locations are not permitted for attendance.',
             code: 'MOCK_LOCATION',
           );
         }
-        // Reject stale cached fused fixes older than 15 seconds
-        final ageSec = now.difference(candidate.timestamp).inSeconds.abs();
-        if (ageSec > 15 && bestPos != null) continue;
-
-        if (bestPos == null || candidate.accuracy < bestPos.accuracy) {
-          bestPos = candidate;
+        if (!_isFreshReading(candidate)) {
+          continue;
         }
-        if (bestPos.accuracy <= 15.0) {
-          break;
+        if (bestFresh == null || candidate.accuracy < bestFresh.accuracy) {
+          bestFresh = candidate;
         }
-      }
-    } on LocationCustomException {
-      rethrow;
-    } catch (_) {
-      // Stream timed out or ended; fall back to best single fix if needed
-    }
-
-    if (bestPos == null) {
-      try {
-        bestPos = await Geolocator.getCurrentPosition(
-          locationSettings: const LocationSettings(
-            accuracy: LocationAccuracy.best,
-            timeLimit: Duration(seconds: 6),
-          ),
-        );
+        if (bestFresh.accuracy <= targetAcc) {
+          return bestFresh;
+        }
+      } on LocationCustomException {
+        rethrow;
       } catch (_) {
-        throw const LocationCustomException(
-          'Unable to acquire a fresh GPS fix. Please ensure Location is ON and try again.',
-          code: 'GPS_FIX_FAILED',
-        );
+        // Retry on transient timeout if attempts remain
       }
     }
 
-    if (bestPos.isMocked) {
+    if (bestFresh == null) {
       throw const LocationCustomException(
-        'Mock or spoofed GPS locations are not permitted for attendance.',
-        code: 'MOCK_LOCATION',
+        'Unable to retrieve your current location. Please enable GPS and try again.',
+        code: 'GPS_FIX_FAILED',
       );
     }
-    return bestPos;
+
+    return bestFresh;
   }
 
   /// Calculates geodesic Haversine distance in metres between two coordinates

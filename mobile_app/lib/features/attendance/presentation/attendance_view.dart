@@ -254,16 +254,30 @@ class _AttendanceViewState extends State<AttendanceView>
   Future<Position?> _validateGeofenceAndGetPosition({required String actionName}) async {
     setState(() => _isActionInProgress = true);
     try {
-      final pos = await LocationService.getFreshPosition();
       final maxAllowed = (_userCompany?.radius ?? 5).toDouble();
-      final maxAllowedAcc = (maxAllowed * 3).clamp(100.0, 250.0);
+      final maxAllowedAcc = LocationService.getMaxAcceptableAccuracy(maxAllowed);
+      final pos = await LocationService.getFreshPosition(
+        maxAcceptableAccuracy: maxAllowedAcc,
+      );
+
+      if (_userCompany?.geolocationEnabled != false && pos.accuracy > 150.0) {
+        if (mounted) {
+          _showLocationMessageDialog(
+            title: 'GPS Accuracy Insufficient',
+            message:
+                'Your GPS accuracy is currently ${pos.accuracy.round()} metres, which is too low to verify your location. Please move to an open area and try again.',
+          );
+        }
+        setState(() => _isActionInProgress = false);
+        return null;
+      }
 
       if (_userCompany?.geolocationEnabled != false && pos.accuracy > maxAllowedAcc) {
         if (mounted) {
           _showLocationMessageDialog(
             title: 'GPS Accuracy Insufficient',
             message:
-                'Current GPS accuracy is ±${pos.accuracy.toInt()}m (needs ≤ ${maxAllowedAcc.toInt()}m). Please move to an open area or near a window and try again.',
+                'Your GPS accuracy is currently ${pos.accuracy.round()} metres (needs ≤ ${maxAllowedAcc.round()}m). Please move to an open area and try again.',
           );
         }
         setState(() => _isActionInProgress = false);
@@ -290,6 +304,7 @@ class _AttendanceViewState extends State<AttendanceView>
               actionName: actionName,
               measuredDistance: dist,
               maxAllowed: maxAllowed,
+              accuracyMetres: pos.accuracy,
             );
           }
           setState(() => _isActionInProgress = false);
@@ -312,6 +327,7 @@ class _AttendanceViewState extends State<AttendanceView>
     required String actionName,
     required double measuredDistance,
     required double maxAllowed,
+    double? accuracyMetres,
   }) {
     showDialog(
       context: context,
@@ -334,8 +350,8 @@ class _AttendanceViewState extends State<AttendanceView>
             ),
             const SizedBox(height: 8),
             Text(
-              'You are currently ${measuredDistance.toStringAsFixed(1)} metres away from your registered workplace. '
-              'Company policy strictly requires being within ${maxAllowed.toInt()} metres of the office.',
+              "You are outside your company's permitted attendance location. "
+              'Current distance: ${measuredDistance.toStringAsFixed(1)}m (Allowed: ${maxAllowed.toInt()}m).',
               style: const TextStyle(fontSize: 12.5, color: CeladonColors.textSecondary, height: 1.35),
             ),
             const SizedBox(height: 12),
@@ -352,7 +368,9 @@ class _AttendanceViewState extends State<AttendanceView>
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      'Distance measured: ${measuredDistance.toStringAsFixed(1)}m (Allowed: ${maxAllowed.toInt()}m)',
+                      accuracyMetres != null
+                          ? 'Distance: ${measuredDistance.toStringAsFixed(1)}m • GPS Accuracy: ±${accuracyMetres.round()}m (Allowed: ${maxAllowed.toInt()}m)'
+                          : 'Distance measured: ${measuredDistance.toStringAsFixed(1)}m (Allowed: ${maxAllowed.toInt()}m)',
                       style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: CeladonColors.textPrimary),
                     ),
                   ),
@@ -405,6 +423,8 @@ class _AttendanceViewState extends State<AttendanceView>
         latitude: pos.latitude,
         longitude: pos.longitude,
         accuracy: pos.accuracy,
+        locationTimestamp: pos.timestamp,
+        isMock: pos.isMocked,
         checkInTargetTime: _workSchedule.checkInTime,
       );
 
@@ -444,6 +464,8 @@ class _AttendanceViewState extends State<AttendanceView>
         latitude: pos.latitude,
         longitude: pos.longitude,
         accuracy: pos.accuracy,
+        locationTimestamp: pos.timestamp,
+        isMock: pos.isMocked,
       );
 
       if (!mounted) return;
@@ -482,6 +504,8 @@ class _AttendanceViewState extends State<AttendanceView>
         latitude: pos.latitude,
         longitude: pos.longitude,
         accuracy: pos.accuracy,
+        locationTimestamp: pos.timestamp,
+        isMock: pos.isMocked,
       );
 
       if (!mounted) return;
@@ -528,6 +552,8 @@ class _AttendanceViewState extends State<AttendanceView>
         latitude: pos.latitude,
         longitude: pos.longitude,
         accuracy: pos.accuracy,
+        locationTimestamp: pos.timestamp,
+        isMock: pos.isMocked,
       );
 
       if (!mounted) return;

@@ -24,6 +24,8 @@ router.post('/admin', superAdminCreateCompany);
 router.get('/', getAllCompanies);
 router.get('/:id/office-location', getOfficeLocation);
 router.put('/:id/office-location', updateOfficeLocation);
+router.get('/:id/attendance-location', getOfficeLocation);
+router.put('/:id/attendance-location', updateOfficeLocation);
 router.get('/totp-setup', getTotpQr);
 router.get('/backups', listBackups);
 router.get('/backups/:filename/download', downloadBackup);

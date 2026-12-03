@@ -16,7 +16,13 @@ import {
 } from '../utils/payrollCalculator.js';
 import { createAndSendNotification } from './notificationController.js';
 import { sendReportEmail } from '../utils/mailer.js';
-import { calculateHaversineDistance, GEOFENCE_RADIUS_METRES } from '../utils/geofence.js';
+import {
+  calculateHaversineDistance,
+  GEOFENCE_RADIUS_METRES,
+  DEFAULT_MAX_LOCATION_AGE_MS,
+  parseStrictCoordinate,
+  getMaxAllowedAccuracyMetres,
+} from '../utils/geofence.js';
 import {
   assertCompanyReportAccess,
   resolveReportWindow,
@@ -40,14 +46,18 @@ export const verifyGeofenceOrThrow = async (companyId, coords) => {
     throw err;
   }
 
-  const company = await Company.findById(companyId).select('officeLocation name').lean();
+  const company = await Company.findById(companyId).select('attendanceLocation officeLocation name').lean();
   if (!company) {
     const err = new Error('Company record not found');
     err.statusCode = 404;
     throw err;
   }
 
-  const office = company.officeLocation;
+  const office =
+    company.attendanceLocation && typeof company.attendanceLocation.latitude === 'number'
+      ? company.attendanceLocation
+      : company.officeLocation;
+
   if (!office || typeof office.latitude !== 'number' || typeof office.longitude !== 'number') {
     const err = new Error('Company office location has not been configured. Please ask your company administrator to configure it in Company Settings.');
     err.statusCode = 400;
@@ -55,25 +65,55 @@ export const verifyGeofenceOrThrow = async (companyId, coords) => {
     throw err;
   }
 
-  const lat = Number(coords?.latitude ?? coords?.lat);
-  const lon = Number(coords?.longitude ?? coords?.lon ?? coords?.lng);
+  const lat = parseStrictCoordinate(coords?.latitude ?? coords?.lat, -90, 90);
+  const lon = parseStrictCoordinate(coords?.longitude ?? coords?.lon ?? coords?.lng, -180, 180);
 
-  if (isNaN(lat) || lat < -90 || lat > 90 || isNaN(lon) || lon < -180 || lon > 180) {
+  if (lat === null || lon === null) {
     const err = new Error('Valid location coordinates (latitude and longitude) are required for attendance actions.');
     err.statusCode = 400;
     err.code = 'INVALID_COORDINATES';
     throw err;
   }
 
+  if (coords?.isMock === true) {
+    const err = new Error('Mock or spoofed GPS locations are not permitted for attendance.');
+    err.statusCode = 403;
+    err.code = 'MOCK_LOCATION_DETECTED';
+    throw err;
+  }
+
+  if (coords?.timestamp) {
+    const tsMs = new Date(coords.timestamp).getTime();
+    if (!Number.isFinite(tsMs) || Math.abs(Date.now() - tsMs) > DEFAULT_MAX_LOCATION_AGE_MS) {
+      const err = new Error('Location reading is stale. Please capture a fresh GPS location and try again.');
+      err.statusCode = 400;
+      err.code = 'STALE_LOCATION';
+      throw err;
+    }
+  }
+
+  const allowedRadius = Number(office.radius) > 0 ? Number(office.radius) : GEOFENCE_RADIUS_METRES;
+  const accuracy = parseStrictCoordinate(coords?.accuracy, 0, 100000);
+  const maxAccuracy = getMaxAllowedAccuracyMetres(allowedRadius);
+
+  if (office.enabled !== false && accuracy !== null && accuracy > maxAccuracy) {
+    const err = new Error('Unable to verify your exact location. Please move to an open area and try again.');
+    err.statusCode = 400;
+    err.code = 'INSUFFICIENT_GPS_ACCURACY';
+    err.accuracy = accuracy;
+    err.maxAllowedAccuracy = maxAccuracy;
+    throw err;
+  }
+
   const rawDistance = calculateHaversineDistance(lat, lon, office.latitude, office.longitude);
   const distance = Math.round(rawDistance * 10) / 10;
 
-  if (distance > GEOFENCE_RADIUS_METRES) {
-    const err = new Error('You must be within 5 metres of your registered office to perform this action.');
+  if (office.enabled !== false && distance > allowedRadius) {
+    const err = new Error("You are outside your company's permitted attendance location.");
     err.statusCode = 403;
     err.code = 'OUTSIDE_GEOFENCE';
     err.distance = distance;
-    err.maxAllowedDistance = GEOFENCE_RADIUS_METRES;
+    err.maxAllowedDistance = allowedRadius;
     throw err;
   }
 
@@ -83,9 +123,11 @@ export const verifyGeofenceOrThrow = async (companyId, coords) => {
     coords: {
       latitude: lat,
       longitude: lon,
-      accuracy: coords?.accuracy ? Number(coords.accuracy) : undefined,
-      distanceFromOffice: distance,
-    }
+      accuracy: accuracy ?? undefined,
+      distance,
+      timestamp: coords?.timestamp ? new Date(coords.timestamp) : new Date(),
+      isMock: Boolean(coords?.isMock),
+    },
   };
 };
 
@@ -174,8 +216,18 @@ export const recordAttendance = async (req, res) => {
         latitude: body.latitude ?? body.coords?.latitude ?? body.locationCoordinates?.latitude,
         longitude: body.longitude ?? body.coords?.longitude ?? body.locationCoordinates?.longitude,
         accuracy: body.accuracy ?? body.coords?.accuracy ?? body.locationCoordinates?.accuracy,
+        timestamp: body.locationTimestamp ?? body.coords?.timestamp ?? body.locationCoordinates?.timestamp,
+        isMock: body.isMock ?? body.coords?.isMock,
       });
       body.locationCoords = geo.coords;
+      body.actionLocations = [{
+        action: 'check_in',
+        latitude: geo.coords.latitude,
+        longitude: geo.coords.longitude,
+        accuracy: geo.coords.accuracy,
+        distance: geo.coords.distance,
+        timestamp: geo.coords.timestamp,
+      }];
     }
 
     // Prevent duplicate daily Attendance records for the same employee/date
@@ -348,13 +400,48 @@ export const updateAttendance = async (req, res) => {
 
     const isRestrictedAction = isCheckOut || isStartOfficial || isEndOfficial || isStartCasual || isEndCasual;
 
+    // Validate state transitions before updating database
+    if (isCheckOut && existing.checkOut) {
+      return res.status(409).json({ message: 'You have already checked out for this attendance record.' });
+    }
+    if ((isStartOfficial || isStartCasual) && existing.checkOut) {
+      return res.status(409).json({ message: 'Cannot start a break after final check-out.' });
+    }
+    if (isStartOfficial && existing.activeBreakType === 'casual') {
+      return res.status(409).json({ message: 'Please end your active casual break before starting lunch break.' });
+    }
+    if (isStartCasual && existing.activeBreakType === 'official') {
+      return res.status(409).json({ message: 'Please end your active lunch break before starting casual break.' });
+    }
+
     if (isRestrictedAction) {
       const geo = await verifyGeofenceOrThrow(companyId, {
         latitude: updateData.latitude ?? req.body.latitude ?? req.body.coords?.latitude,
         longitude: updateData.longitude ?? req.body.longitude ?? req.body.coords?.longitude,
         accuracy: updateData.accuracy ?? req.body.accuracy ?? req.body.coords?.accuracy,
+        timestamp: updateData.locationTimestamp ?? req.body.locationTimestamp ?? req.body.coords?.timestamp,
+        isMock: updateData.isMock ?? req.body.isMock ?? req.body.coords?.isMock,
       });
       updateData.locationCoords = geo.coords;
+      const actionLabel = isCheckOut
+        ? 'check_out'
+        : isStartOfficial
+          ? 'lunch_in'
+          : isEndOfficial
+            ? 'lunch_out'
+            : isStartCasual
+              ? 'casual_in'
+              : 'casual_out';
+      updateData.$push = {
+        actionLocations: {
+          action: actionLabel,
+          latitude: geo.coords.latitude,
+          longitude: geo.coords.longitude,
+          accuracy: geo.coords.accuracy,
+          distance: geo.coords.distance,
+          timestamp: geo.coords.timestamp,
+        },
+      };
     }
 
     // If starting official break, clear stale breakEnd
@@ -425,7 +512,9 @@ export const updateAttendance = async (req, res) => {
       } catch (_) {}
     }
 
-    const attendance = await Attendance.findOneAndUpdate(filter, updateData, { new: true });
+    const { $push: pushOps, ...setFields } = updateData;
+    const mongoUpdate = pushOps ? { $set: setFields, $push: pushOps } : setFields;
+    const attendance = await Attendance.findOneAndUpdate(filter, mongoUpdate, { new: true });
     if (!attendance) return res.status(404).json({ message: 'Attendance not found' });
 
     emitToCompany('attendance:change', attendance.companyId, { action: 'update', id: attendance.id, attendance });

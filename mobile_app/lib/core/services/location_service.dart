@@ -74,6 +74,66 @@ class LocationService {
     }
   }
 
+  /// Acquires a strictly fresh GPS fix (never reuses stale cached coordinates).
+  static Future<Position> getFreshPosition() async {
+    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+    if (!serviceEnabled) {
+      throw const LocationCustomException(
+        'Location services are turned off. Please enable GPS to record attendance.',
+        code: 'LOCATION_DISABLED',
+      );
+    }
+
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      permission = await Geolocator.requestPermission();
+      if (permission == LocationPermission.denied) {
+        throw const LocationCustomException(
+          'Location permission is required to verify your attendance location.',
+          code: 'PERMISSION_DENIED',
+        );
+      }
+    }
+    if (permission == LocationPermission.deniedForever) {
+      throw const LocationCustomException(
+        'Location permissions are permanently denied. Please enable location access in system settings.',
+        code: 'PERMISSION_DENIED_FOREVER',
+      );
+    }
+
+    Position pos;
+    try {
+      pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.best,
+          timeLimit: Duration(seconds: 10),
+        ),
+      );
+    } catch (_) {
+      try {
+        pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.high,
+            timeLimit: Duration(seconds: 6),
+          ),
+        );
+      } catch (_) {
+        throw const LocationCustomException(
+          'Unable to verify your exact location. Please move to an open area and try again.',
+          code: 'GPS_FIX_FAILED',
+        );
+      }
+    }
+
+    if (pos.isMocked) {
+      throw const LocationCustomException(
+        'Mock or spoofed GPS locations are not permitted for attendance.',
+        code: 'MOCK_LOCATION',
+      );
+    }
+    return pos;
+  }
+
   /// Calculates geodesic Haversine distance in metres between two coordinates
   static double distanceBetween({
     required double startLatitude,

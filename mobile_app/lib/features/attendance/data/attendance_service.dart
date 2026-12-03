@@ -130,6 +130,8 @@ class AttendanceService {
     String? workMode,
     String? status,
     String? checkInTargetTime,
+    DateTime? locationTimestamp,
+    bool isMock = false,
   }) async {
     final user = await SessionStorage.getUserSession();
     final userId = user?.userId ?? user?.id ?? '';
@@ -158,6 +160,8 @@ class AttendanceService {
       'latitude': latitude,
       'longitude': longitude,
       'accuracy': accuracy,
+      'locationTimestamp': (locationTimestamp ?? now).toIso8601String(),
+      'isMock': isMock,
       'workMode': workMode ?? 'office',
     });
 
@@ -191,6 +195,8 @@ class AttendanceService {
     required double latitude,
     required double longitude,
     double? accuracy,
+    DateTime? locationTimestamp,
+    bool isMock = false,
   }) async {
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/attendance/$attendanceId');
@@ -201,6 +207,8 @@ class AttendanceService {
       'latitude': latitude,
       'longitude': longitude,
       'accuracy': accuracy,
+      'locationTimestamp': (locationTimestamp ?? now).toIso8601String(),
+      'isMock': isMock,
     });
 
     try {
@@ -234,6 +242,8 @@ class AttendanceService {
     required double latitude,
     required double longitude,
     double? accuracy,
+    DateTime? locationTimestamp,
+    bool isMock = false,
   }) async {
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/attendance/$attendanceId');
@@ -244,6 +254,8 @@ class AttendanceService {
       'latitude': latitude,
       'longitude': longitude,
       'accuracy': accuracy,
+      'locationTimestamp': (locationTimestamp ?? now).toIso8601String(),
+      'isMock': isMock,
     };
     if (breakType == 'official') {
       payload['breakStart'] = now.toIso8601String();
@@ -282,6 +294,8 @@ class AttendanceService {
     required double latitude,
     required double longitude,
     double? accuracy,
+    DateTime? locationTimestamp,
+    bool isMock = false,
   }) async {
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/attendance/$attendanceId');
@@ -292,6 +306,8 @@ class AttendanceService {
       'latitude': latitude,
       'longitude': longitude,
       'accuracy': accuracy,
+      'locationTimestamp': (locationTimestamp ?? now).toIso8601String(),
+      'isMock': isMock,
     };
     if (breakType == 'official') {
       payload['breakEnd'] = now.toIso8601String();
@@ -495,29 +511,64 @@ class AttendanceService {
     }
   }
 
-  /// Configure Company Office Location & Geofence (`PUT /api/company/:id/office-location`)
+  Map<String, dynamic>? _tryDecodeJsonMap(String raw) {
+    if (raw.trim().isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Retrieve Company Attendance Location (`GET /api/company/:id/attendance-location` with `/office-location` fallback)
+  Future<Map<String, dynamic>?> getAttendanceLocation(String companyId) async {
+    final headers = await _getHeaders();
+    for (final suffix in ['attendance-location', 'office-location']) {
+      try {
+        final url = Uri.parse('${AppConfig.activeBaseUrl}/api/company/$companyId/$suffix');
+        final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 12));
+        if (res.statusCode == 200) {
+          final data = _tryDecodeJsonMap(res.body);
+          final loc = data?['attendanceLocation'] ?? data?['officeLocation'];
+          if (loc is Map<String, dynamic>) return loc;
+        }
+        if (res.statusCode != 404) break;
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  /// Configure Company Attendance Location & Geofence (`PUT /api/company/:id/attendance-location` with `/office-location` fallback)
   Future<void> updateOfficeLocation(
     String companyId, {
     required double latitude,
     required double longitude,
     String? address,
+    double radius = 5,
+    bool enabled = true,
   }) async {
     final headers = await _getHeaders();
-    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/company/$companyId/office-location');
-
     final body = jsonEncode({
       'latitude': latitude,
       'longitude': longitude,
       'address': address ?? 'Company Office',
+      'radius': radius,
+      'enabled': enabled,
     });
 
     try {
-      final res = await _client.put(url, headers: headers, body: body).timeout(const Duration(seconds: 12));
+      var url = Uri.parse('${AppConfig.activeBaseUrl}/api/company/$companyId/attendance-location');
+      var res = await _client.put(url, headers: headers, body: body).timeout(const Duration(seconds: 12));
+      if (res.statusCode == 404) {
+        url = Uri.parse('${AppConfig.activeBaseUrl}/api/company/$companyId/office-location');
+        res = await _client.put(url, headers: headers, body: body).timeout(const Duration(seconds: 12));
+      }
       if (res.statusCode == 200) {
         return;
       }
-      final data = jsonDecode(res.body);
-      final msg = data is Map ? (data['message'] ?? 'Failed to update office location') : 'Failed to update office location';
+      final data = _tryDecodeJsonMap(res.body);
+      final msg = data?['message'] ?? 'Failed to update office location (${res.statusCode})';
       throw AuthException(message: msg.toString());
     } on SocketException {
       throw const AuthException(message: 'Server unreachable');

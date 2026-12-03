@@ -1,14 +1,46 @@
 /**
  * Earth radius in metres
  */
-const EARTH_RADIUS_METRES = 6371000;
+export const EARTH_RADIUS_METRES = 6371000;
+
+/**
+ * Default attendance geofence radius in metres
+ */
+export const GEOFENCE_RADIUS_METRES = 5;
+
+/**
+ * Default max GPS location age in ms (2 minutes)
+ */
+export const DEFAULT_MAX_LOCATION_AGE_MS = Number(process.env.MAX_LOCATION_AGE_MS) || 120000;
+
+/**
+ * Strict coordinate parser that rejects null, undefined, empty strings, NaN, and Infinity.
+ */
+export function parseStrictCoordinate(raw, min, max) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  if (typeof raw === 'boolean') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < min || n > max) return null;
+  return n;
+}
+
+/**
+ * Computes maximum allowed GPS accuracy (in metres) for a given geofence radius.
+ * For a strict 5m radius, accuracy >= 25m is rejected; configurable via MAX_GPS_ACCURACY_METRES.
+ */
+export function getMaxAllowedAccuracyMetres(radiusMetres) {
+  const envLimit = Number(process.env.MAX_GPS_ACCURACY_METRES);
+  if (Number.isFinite(envLimit) && envLimit > 0) return envLimit;
+  const r = Number(radiusMetres) || GEOFENCE_RADIUS_METRES;
+  return Math.max(15, Math.min(50, r * 4));
+}
 
 /**
  * Calculates distance in metres between two GPS coordinates using the Haversine formula
- * @param {number} lat1 
- * @param {number} lon1 
- * @param {number} lat2 
- * @param {number} lon2 
+ * @param {number} lat1
+ * @param {number} lon1
+ * @param {number} lat2
+ * @param {number} lon2
  * @returns {number} distance in metres
  */
 export function calculateHaversineDistance(lat1, lon1, lat2, lon2) {
@@ -27,5 +59,3 @@ export function calculateHaversineDistance(lat1, lon1, lat2, lon2) {
 
   return EARTH_RADIUS_METRES * c;
 }
-
-export const GEOFENCE_RADIUS_METRES = 5;

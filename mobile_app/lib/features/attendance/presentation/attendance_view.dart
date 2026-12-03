@@ -181,9 +181,23 @@ class _AttendanceViewState extends State<AttendanceView> {
   Future<Position?> _validateGeofenceAndGetPosition({required String actionName}) async {
     setState(() => _isActionInProgress = true);
     try {
-      final pos = await LocationService.getCurrentPosition();
+      final pos = await LocationService.getFreshPosition();
+      final maxAllowed = (_userCompany?.radius ?? 5).toDouble();
+      final maxAllowedAcc = (maxAllowed * 4).clamp(15.0, 50.0);
+
+      if (_userCompany?.geolocationEnabled != false && pos.accuracy > maxAllowedAcc) {
+        if (mounted) {
+          _showLocationMessageDialog(
+            title: 'GPS Accuracy Insufficient',
+            message: 'Unable to verify your exact location. Please move to an open area and try again.',
+          );
+        }
+        setState(() => _isActionInProgress = false);
+        return null;
+      }
 
       if (_userCompany?.hasOfficeLocation == true &&
+          _userCompany?.geolocationEnabled != false &&
           _userCompany!.latitude != null &&
           _userCompany!.longitude != null &&
           (_userCompany!.latitude != 0 || _userCompany!.longitude != 0)) {
@@ -196,12 +210,12 @@ class _AttendanceViewState extends State<AttendanceView> {
 
         if (mounted) setState(() => _lastMeasuredDistance = dist);
 
-        if (dist > 5.0) {
+        if (dist > maxAllowed) {
           if (mounted) {
             _showGeofenceRestrictedDialog(
               actionName: actionName,
               measuredDistance: dist,
-              maxAllowed: 5.0,
+              maxAllowed: maxAllowed,
             );
           }
           setState(() => _isActionInProgress = false);
@@ -687,7 +701,7 @@ class _AttendanceViewState extends State<AttendanceView> {
               Text(
                 _lastMeasuredDistance != null
                     ? '${_lastMeasuredDistance!.toStringAsFixed(1)}m'
-                    : '5m Geofence',
+                    : '${_userCompany?.radius ?? 5}m Geofence',
                 style: const TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
@@ -723,39 +737,48 @@ class _AttendanceViewState extends State<AttendanceView> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: CeladonColors.primary.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(10),
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: CeladonColors.primary.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.calendar_today_rounded, color: CeladonColors.primary, size: 18),
                     ),
-                    child: const Icon(Icons.calendar_today_rounded, color: CeladonColors.primary, size: 18),
-                  ),
-                  const SizedBox(width: 10),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _formatTodayDate(_now),
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                          color: CeladonColors.textPrimary,
-                        ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _formatTodayDate(_now),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: CeladonColors.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _currentUser?.name.isNotEmpty == true
+                                ? 'Employee: ${_currentUser!.name}'
+                                : 'Workday Schedule',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11, color: CeladonColors.textMuted),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        _currentUser?.name.isNotEmpty == true
-                            ? 'Employee: ${_currentUser!.name}'
-                            : 'Workday Schedule',
-                        style: const TextStyle(fontSize: 11, color: CeladonColors.textMuted),
-                      ),
-                    ],
-                  ),
-                ],
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               // Live Clock Badge
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -830,9 +853,13 @@ class _AttendanceViewState extends State<AttendanceView> {
             children: [
               Icon(icon, size: 12, color: CeladonColors.primary),
               const SizedBox(width: 4),
-              Text(
-                label,
-                style: const TextStyle(fontSize: 10.5, color: CeladonColors.textMuted, fontWeight: FontWeight.w600),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 10.5, color: CeladonColors.textMuted, fontWeight: FontWeight.w600),
+                ),
               ),
             ],
           ),
@@ -912,34 +939,45 @@ class _AttendanceViewState extends State<AttendanceView> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                'Working Hours',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                  color: CeladonColors.textPrimary,
+              const Flexible(
+                child: Text(
+                  'Working Hours',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: CeladonColors.textPrimary,
+                  ),
                 ),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                  color: badgeBg,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(badgeIcon, size: 12, color: badgeColor),
-                    const SizedBox(width: 4),
-                    Text(
-                      badgeText,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: badgeColor,
+              const SizedBox(width: 8),
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: badgeBg,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(badgeIcon, size: 12, color: badgeColor),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          badgeText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: badgeColor,
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -1121,8 +1159,9 @@ class _AttendanceViewState extends State<AttendanceView> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: const [
+              const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
                   Icon(Icons.free_breakfast_rounded, size: 18, color: CeladonColors.primary),
                   SizedBox(width: 6),
                   Text(
@@ -1135,26 +1174,34 @@ class _AttendanceViewState extends State<AttendanceView> {
                   ),
                 ],
               ),
-              if (!isEnabled)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF1F5F9),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(isCheckedOut ? Icons.check_circle_outline : Icons.lock_outline_rounded,
-                          size: 11, color: const Color(0xFF64748B)),
-                      const SizedBox(width: 3),
-                      Text(
-                        isCheckedOut ? 'Concluded' : 'Locked until Check-In',
-                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
-                      ),
-                    ],
+              if (!isEnabled) ...[
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(isCheckedOut ? Icons.check_circle_outline : Icons.lock_outline_rounded,
+                            size: 11, color: const Color(0xFF64748B)),
+                        const SizedBox(width: 3),
+                        Flexible(
+                          child: Text(
+                            isCheckedOut ? 'Concluded' : 'Locked until Check-In',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
+              ],
             ],
           ),
           const SizedBox(height: 12),
@@ -1349,12 +1396,16 @@ class _AttendanceViewState extends State<AttendanceView> {
                     children: [
                       const Icon(Icons.verified_rounded, color: CeladonColors.primary, size: 20),
                       const SizedBox(width: 8),
-                      Text(
-                        'Checked out at ${_formatTime(_todayAttendance?.checkOut)}',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800,
-                          color: CeladonColors.textPrimary,
+                      Expanded(
+                        child: Text(
+                          'Checked out at ${_formatTime(_todayAttendance?.checkOut)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: CeladonColors.textPrimary,
+                          ),
                         ),
                       ),
                     ],

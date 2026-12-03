@@ -52,6 +52,8 @@ class CompanyModel {
   final double? latitude;
   final double? longitude;
   final int? radius;
+  final String? attendanceAddress;
+  final bool geolocationEnabled;
   final String? createdAt;
   final int? establishmentYear;
   final int? establishmentMonth;
@@ -77,6 +79,8 @@ class CompanyModel {
     this.latitude,
     this.longitude,
     this.radius,
+    this.attendanceAddress,
+    this.geolocationEnabled = true,
     this.createdAt,
     this.establishmentYear,
     this.establishmentMonth,
@@ -130,7 +134,9 @@ class CompanyModel {
 
   factory CompanyModel.fromJson(Map<String, dynamic> json) {
     Map<String, dynamic>? officeLoc;
-    if (json['officeLocation'] is Map<String, dynamic>) {
+    if (json['attendanceLocation'] is Map<String, dynamic>) {
+      officeLoc = json['attendanceLocation'] as Map<String, dynamic>;
+    } else if (json['officeLocation'] is Map<String, dynamic>) {
       officeLoc = json['officeLocation'] as Map<String, dynamic>;
     }
 
@@ -165,8 +171,10 @@ class CompanyModel {
           ? double.tryParse(officeLoc['longitude'].toString())
           : null,
       radius: officeLoc != null && officeLoc['radius'] != null
-          ? int.tryParse(officeLoc['radius'].toString())
+          ? num.tryParse(officeLoc['radius'].toString())?.round()
           : null,
+      attendanceAddress: officeLoc?['address']?.toString(),
+      geolocationEnabled: officeLoc == null ? true : (officeLoc['enabled'] != false),
       createdAt: (json['createdAt'] ?? json['created_at'])?.toString(),
       establishmentYear: json['establishmentYear'] != null
           ? int.tryParse(json['establishmentYear'].toString())

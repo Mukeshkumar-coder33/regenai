@@ -5,13 +5,13 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'company_location_settings_view.dart';
 import 'company_payroll_view.dart';
 import 'company_reports_view.dart';
 
 import '../../../app/app_config.dart';
 import '../../../core/navigation/bottom_nav_customizer.dart';
 import '../../../core/navigation/role_menu_registry.dart';
-import '../../../core/services/location_service.dart';
 import '../../../core/theme/celadon_colors.dart';
 import '../../../core/widgets/brand_logo.dart';
 import '../../../core/widgets/regen_page_header.dart';
@@ -10163,10 +10163,18 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                     : 'Not provided',
               ),
               _buildCompanyDetailRow(
-                'Office Geofence',
+                'Company Location',
+                _company?.attendanceAddress?.isNotEmpty == true
+                    ? _company!.attendanceAddress!
+                    : (_company?.latitude != null
+                          ? '${_company!.latitude!.toStringAsFixed(5)}, ${_company!.longitude!.toStringAsFixed(5)}'
+                          : 'Not configured'),
+              ),
+              _buildCompanyDetailRow(
+                'Attendance Radius',
                 _company?.latitude != null
-                    ? '5m Active (${_company!.latitude!.toStringAsFixed(3)}, ${_company!.longitude!.toStringAsFixed(3)})'
-                    : '5m Radius Configured',
+                    ? '${_company?.radius ?? 5} metres'
+                    : 'Not configured',
               ),
               const SizedBox(height: 16),
 
@@ -10916,7 +10924,25 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                   _bottomNavSlots = updated;
                 });
               },
+              );
+            },
+          ),
+        _buildSettingsMenuCard(
+          icon: Icons.location_on_outlined,
+          title: 'Location',
+          subtitle: _company?.attendanceAddress?.isNotEmpty == true
+              ? '${_company!.attendanceAddress!} (${_company?.radius ?? 5}m)'
+              : 'Configure company attendance location & radius',
+          onTap: () async {
+            if (_company == null) return;
+            final changed = await Navigator.of(context).push<bool>(
+              MaterialPageRoute(
+                builder: (_) => CompanyLocationSettingsView(company: _company!),
+              ),
             );
+            if (changed == true && mounted) {
+              _loadCompanyData();
+            }
           },
         ),
         _buildSettingsMenuCard(
@@ -11956,10 +11982,6 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
     final zipCtrl = TextEditingController(text: _company?.zip ?? '');
     final taxCtrl = TextEditingController(text: _company?.taxDetails ?? '');
     final aboutCtrl = TextEditingController(text: _company?.about ?? '');
-    double currentLat = _company?.latitude ?? 11.0168;
-    double currentLng = _company?.longitude ?? 76.9558;
-    final latCtrl = TextEditingController(text: currentLat.toStringAsFixed(6));
-    final lngCtrl = TextEditingController(text: currentLng.toStringAsFixed(6));
     bool isSaving = false;
 
     showDialog(
@@ -12085,78 +12107,6 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                     prefixIcon: Icons.info_outline_rounded,
                     maxLines: 3,
                   ),
-                  const SizedBox(height: 14),
-                  const Divider(color: Color(0xFF1E3A2E)),
-                  const SizedBox(height: 6),
-                  const Text(
-                    '5m Office GPS Geofence Coordinates',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: CeladonColors.primary,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _buildCompanyTypingBox(
-                          controller: latCtrl,
-                          labelText: 'Latitude',
-                          hintText: '11.016800',
-                          prefixIcon: Icons.location_on_outlined,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _buildCompanyTypingBox(
-                          controller: lngCtrl,
-                          labelText: 'Longitude',
-                          hintText: '76.955800',
-                          prefixIcon: Icons.my_location_outlined,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      try {
-                        final pos = await LocationService.getCurrentPosition();
-                        setDlgState(() {
-                          latCtrl.text = pos.latitude.toStringAsFixed(6);
-                          lngCtrl.text = pos.longitude.toStringAsFixed(6);
-                        });
-                      } catch (e) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              backgroundColor: Colors.red,
-                              content: Text('GPS error: $e'),
-                            ),
-                          );
-                        }
-                      }
-                    },
-                    icon: const Icon(
-                      Icons.my_location_rounded,
-                      size: 16,
-                      color: CeladonColors.primary,
-                    ),
-                    label: const Text(
-                      'Capture Current GPS Coordinates',
-                      style: TextStyle(
-                        color: CeladonColors.primary,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
                 ],
               ),
             ),
@@ -12179,9 +12129,6 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                       final messenger = ScaffoldMessenger.of(context);
                       setDlgState(() => isSaving = true);
                       try {
-                        final lat = double.tryParse(latCtrl.text.trim());
-                        final lng = double.tryParse(lngCtrl.text.trim());
-
                         final updates = <String, dynamic>{
                           'name': nameCtrl.text.trim(),
                           'category': catCtrl.text.trim(),
@@ -12194,15 +12141,6 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                           'taxDetails': taxCtrl.text.trim(),
                           'about': aboutCtrl.text.trim(),
                         };
-                        if (lat != null && lng != null) {
-                          updates['latitude'] = lat;
-                          updates['longitude'] = lng;
-                          await _attendanceService.updateOfficeLocation(
-                            compId,
-                            latitude: lat,
-                            longitude: lng,
-                          );
-                        }
 
                         final updatedComp = await _policyService
                             .updateCompanyDetails(

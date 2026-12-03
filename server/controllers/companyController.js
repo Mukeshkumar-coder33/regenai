@@ -693,33 +693,50 @@ export const updateOfficeLocation = async (req, res) => {
       return res.status(403).json({ message: 'Only owners and admins can update office location' });
     }
 
-    const { latitude, longitude, address } = req.body;
-    const lat = Number(latitude);
-    const lon = Number(longitude);
+    const { latitude, longitude, address, radius, enabled } = req.body;
+    const isNullOrEmpty = (v) => v === null || v === undefined || v === '';
+    const lat = isNullOrEmpty(latitude) ? NaN : Number(latitude);
+    const lon = isNullOrEmpty(longitude) ? NaN : Number(longitude);
 
-    if (isNaN(lat) || lat < -90 || lat > 90 || isNaN(lon) || lon < -180 || lon > 180) {
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lon) || lon < -180 || lon > 180) {
       return res.status(400).json({ message: 'Valid latitude (-90 to 90) and longitude (-180 to 180) are required' });
     }
 
-    const officeLocation = {
+    let parsedRadius = 5;
+    if (!isNullOrEmpty(radius)) {
+      const r = Number(radius);
+      if (!Number.isFinite(r) || r <= 0 || r > 50000) {
+        return res.status(400).json({ message: 'Attendance radius must be a positive number in metres (1 - 50000)' });
+      }
+      parsedRadius = Math.round(r * 100) / 100;
+    }
+
+    const locPayload = {
       latitude: lat,
       longitude: lon,
       address: address ? String(address).trim() : '',
-      radius: 5,
+      radius: parsedRadius,
+      enabled: enabled !== false,
       updatedAt: new Date(),
     };
 
     const isOid = mongoose.isValidObjectId(id);
     const filter = isOid ? { $or: [{ _id: new mongoose.Types.ObjectId(id) }, { ownerId: id }] } : { ownerId: id };
 
-    await Company.collection.updateOne(filter, { $set: { officeLocation } }).catch(() => {});
+    await Company.collection.updateOne(filter, {
+      $set: {
+        officeLocation: locPayload,
+        attendanceLocation: locPayload,
+      },
+    }).catch(() => {});
     const company = await Company.findOne(filter);
     if (!company) return res.status(404).json({ message: 'Company not found' });
 
     res.status(200).json({
-      message: 'Office location and 5-metre attendance geofence saved successfully',
-      officeLocation,
-      company
+      message: `Company attendance location and ${parsedRadius}-metre geofence saved successfully`,
+      officeLocation: locPayload,
+      attendanceLocation: locPayload,
+      company,
     });
   } catch (error) {
     res.status(400).json({ message: error.message });
@@ -729,9 +746,20 @@ export const updateOfficeLocation = async (req, res) => {
 export const getOfficeLocation = async (req, res) => {
   try {
     const { id } = req.params;
-    const company = await Company.findById(id).select('officeLocation name').lean();
+    const userRole = req.user?.role;
+    const userCompanyId = req.companyId ? req.companyId.toString() : null;
+    if (userRole !== 'param' && (!userCompanyId || userCompanyId !== id)) {
+      return res.status(403).json({ message: 'You can only view your own company attendance location' });
+    }
+    const company = await Company.findById(id).select('attendanceLocation officeLocation name').lean();
     if (!company) return res.status(404).json({ message: 'Company not found' });
-    res.status(200).json({ officeLocation: company.officeLocation || null });
+    const loc = company.attendanceLocation?.latitude != null
+      ? company.attendanceLocation
+      : (company.officeLocation || null);
+    res.status(200).json({
+      attendanceLocation: loc,
+      officeLocation: loc,
+    });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

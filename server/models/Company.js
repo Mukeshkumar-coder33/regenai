@@ -62,6 +62,15 @@ const companySchema = new mongoose.Schema({
     longitude: { type: Number },
     address: { type: String },
     radius: { type: Number, default: 5 },
+    enabled: { type: Boolean, default: true },
+    updatedAt: { type: Date },
+  },
+  attendanceLocation: {
+    latitude: { type: Number },
+    longitude: { type: Number },
+    address: { type: String },
+    radius: { type: Number, default: 5 },
+    enabled: { type: Boolean, default: true },
     updatedAt: { type: Date },
   },
 }, { timestamps: true });

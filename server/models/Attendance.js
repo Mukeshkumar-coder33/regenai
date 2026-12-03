@@ -38,7 +38,17 @@ const attendanceSchema = new mongoose.Schema({
     longitude: { type: Number },
     accuracy: { type: Number },
     distance: { type: Number },
+    timestamp: { type: Date },
+    isMock: { type: Boolean },
   },
+  actionLocations: [{
+    action: { type: String },
+    latitude: { type: Number },
+    longitude: { type: Number },
+    accuracy: { type: Number },
+    distance: { type: Number },
+    timestamp: { type: Date, default: Date.now },
+  }],
   notes: { type: String }
 }, { timestamps: true });
 

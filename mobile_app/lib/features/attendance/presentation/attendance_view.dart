@@ -139,8 +139,26 @@ class _AttendanceViewState extends State<AttendanceView> {
       final schedule = results[1] as WorkScheduleModel;
       final todayRecord = results[2] as AttendanceModel?;
 
+      CompanyModel? userCompany = companies.isNotEmpty ? companies.first : null;
+      if (userCompany != null) {
+        final loc = await _attendanceService.getAttendanceLocation(userCompany.id);
+        if (loc != null) {
+          final lat = loc['latitude'] != null ? double.tryParse(loc['latitude'].toString()) : null;
+          final lon = loc['longitude'] != null ? double.tryParse(loc['longitude'].toString()) : null;
+          final rad = loc['radius'] != null ? num.tryParse(loc['radius'].toString())?.round() : null;
+          userCompany = userCompany.copyWithLocation(
+            latitude: lat,
+            longitude: lon,
+            radius: rad,
+            attendanceAddress: loc['address']?.toString(),
+            geolocationEnabled: loc['enabled'] != false,
+          );
+        }
+      }
+      if (!mounted) return;
+
       setState(() {
-        if (companies.isNotEmpty) _userCompany = companies.first;
+        if (userCompany != null) _userCompany = userCompany;
         _workSchedule = schedule;
         _todayAttendance = todayRecord;
         _isLoading = false;
@@ -183,7 +201,7 @@ class _AttendanceViewState extends State<AttendanceView> {
     try {
       final pos = await LocationService.getFreshPosition();
       final maxAllowed = (_userCompany?.radius ?? 5).toDouble();
-      final maxAllowedAcc = (maxAllowed * 4).clamp(15.0, 50.0);
+      final maxAllowedAcc = (maxAllowed * 4).clamp(100.0, 250.0);
 
       if (_userCompany?.geolocationEnabled != false && pos.accuracy > maxAllowedAcc) {
         if (mounted) {
@@ -244,10 +262,10 @@ class _AttendanceViewState extends State<AttendanceView> {
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: Row(
-          children: const [
-            Icon(Icons.location_off_rounded, color: CeladonColors.error, size: 24),
-            SizedBox(width: 8),
-            Text('Outside 5m Geofence', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          children: [
+            const Icon(Icons.location_off_rounded, color: CeladonColors.error, size: 24),
+            const SizedBox(width: 8),
+            Text('Outside ${maxAllowed.toInt()}m Geofence', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
           ],
         ),
         content: Column(
@@ -1083,7 +1101,9 @@ class _AttendanceViewState extends State<AttendanceView> {
                     )
                   : const Icon(Icons.fingerprint_rounded, size: 20),
               label: Text(
-                _isActionInProgress ? 'Verifying 5m Geofence...' : 'Check In',
+                _isActionInProgress
+                    ? 'Verifying ${_userCompany?.radius ?? 5}m Geofence...'
+                    : 'Check In',
                 style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
               ),
               style: ElevatedButton.styleFrom(

@@ -101,12 +101,12 @@ class LocationService {
       );
     }
 
-    Position pos;
+    Position? pos;
     try {
       pos = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.best,
-          timeLimit: Duration(seconds: 10),
+          timeLimit: Duration(seconds: 8),
         ),
       );
     } catch (_) {
@@ -118,11 +118,29 @@ class LocationService {
           ),
         );
       } catch (_) {
-        throw const LocationCustomException(
-          'Unable to verify your exact location. Please move to an open area and try again.',
-          code: 'GPS_FIX_FAILED',
-        );
+        try {
+          pos = await Geolocator.getCurrentPosition(
+            locationSettings: const LocationSettings(
+              accuracy: LocationAccuracy.medium,
+              timeLimit: Duration(seconds: 5),
+            ),
+          );
+        } catch (_) {
+          final last = await Geolocator.getLastKnownPosition();
+          if (last != null &&
+              !last.isMocked &&
+              DateTime.now().difference(last.timestamp).inSeconds <= 120) {
+            pos = last;
+          }
+        }
       }
+    }
+
+    if (pos == null) {
+      throw const LocationCustomException(
+        'Unable to acquire GPS fix. Please ensure Location is ON and try again.',
+        code: 'GPS_FIX_FAILED',
+      );
     }
 
     if (pos.isMocked) {

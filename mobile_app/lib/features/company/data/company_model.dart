@@ -191,5 +191,41 @@ class CompanyModel {
   bool get isBlocked => status.toLowerCase() == 'blocked';
   bool get hasOfficeLocation => latitude != null && longitude != null;
   String? get phone => phoneNumber;
+
+  CompanyModel copyWithLocation({
+    double? latitude,
+    double? longitude,
+    int? radius,
+    String? attendanceAddress,
+    bool? geolocationEnabled,
+  }) {
+    return CompanyModel(
+      id: id,
+      name: name,
+      logo: logo,
+      phoneNumber: phoneNumber,
+      email: email,
+      category: category,
+      about: about,
+      address: address,
+      city: city,
+      state: state,
+      zip: zip,
+      taxDetails: taxDetails,
+      ownerId: ownerId,
+      ownerName: ownerName,
+      status: status,
+      latitude: latitude ?? this.latitude,
+      longitude: longitude ?? this.longitude,
+      radius: radius ?? this.radius,
+      attendanceAddress: attendanceAddress ?? this.attendanceAddress,
+      geolocationEnabled: geolocationEnabled ?? this.geolocationEnabled,
+      createdAt: createdAt,
+      establishmentYear: establishmentYear,
+      establishmentMonth: establishmentMonth,
+      founded: founded,
+      companyPolicies: companyPolicies,
+    );
+  }
 }
 

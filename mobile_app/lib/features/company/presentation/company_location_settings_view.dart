@@ -32,6 +32,8 @@ class _CompanyLocationSettingsViewState
   bool _isSaving = false;
   bool _isLocating = false;
   bool _isSearching = false;
+  bool _isSatellite = false;
+  bool _hasSaved = false;
 
   double? _latitude;
   double? _longitude;
@@ -259,7 +261,7 @@ class _CompanyLocationSettingsViewState
       final resolvedAddress = _address.trim().isNotEmpty
           ? _address.trim()
           : '${widget.company.name} (${_latitude!.toStringAsFixed(5)}, ${_longitude!.toStringAsFixed(5)})';
-      await _attendanceService.updateOfficeLocation(
+      final savedLoc = await _attendanceService.updateOfficeLocation(
         widget.company.id,
         latitude: _latitude!,
         longitude: _longitude!,
@@ -268,14 +270,29 @@ class _CompanyLocationSettingsViewState
         enabled: true,
       );
       if (!mounted) return;
+      final serverRadius = savedLoc != null && savedLoc['radius'] != null
+          ? double.tryParse(savedLoc['radius'].toString())
+          : null;
+      final effectiveRadius = serverRadius ?? parsedRadius;
       setState(() {
         _isSaving = false;
-        _radiusMetres = parsedRadius;
+        _hasSaved = true;
+        _radiusMetres = effectiveRadius;
+        _radiusCtrl.text = effectiveRadius == effectiveRadius.roundToDouble()
+            ? effectiveRadius.toInt().toString()
+            : effectiveRadius.toString();
         _address = resolvedAddress;
       });
-      _showMsg(
-        'Company location & ${parsedRadius.toStringAsFixed(0)}m attendance radius saved!',
-      );
+      if (serverRadius != null && (serverRadius - parsedRadius).abs() > 0.01) {
+        _showMsg(
+          'Location saved, but server returned ${serverRadius.toInt()}m radius (deploy latest backend to persist ${parsedRadius.toInt()}m).',
+          isError: true,
+        );
+      } else {
+        _showMsg(
+          'Company location & ${effectiveRadius.toInt()}m attendance radius saved!',
+        );
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _isSaving = false);
@@ -299,7 +316,12 @@ class _CompanyLocationSettingsViewState
         ? LatLng(_latitude!, _longitude!)
         : const LatLng(11.0168, 76.9558);
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) Navigator.of(context).pop(_hasSaved);
+      },
+      child: Scaffold(
       backgroundColor: CeladonColors.background,
       body: SafeArea(
         child: _isLoading
@@ -312,8 +334,8 @@ class _CompanyLocationSettingsViewState
                   ReGenPageHeader(
                     title: 'Location',
                     subtitle:
-                        'Search, pin your office on the map, and set attendance radius.',
-                    onBack: () => Navigator.of(context).pop(true),
+                        'Search, pin your office on Google Maps, and set attendance radius.',
+                    onBack: () => Navigator.of(context).pop(_hasSaved),
                   ),
                   const SizedBox(height: 14),
 
@@ -396,57 +418,104 @@ class _CompanyLocationSettingsViewState
                         ),
                         const SizedBox(height: 10),
 
-                        // Interactive Map with Tap-to-Pin Marker & Live Radius Circle
+                        // Interactive Google Maps View with Tap-to-Pin Marker & Live Radius Circle
                         ClipRRect(
                           borderRadius: BorderRadius.circular(14),
                           child: SizedBox(
                             height: 300,
-                            child: FlutterMap(
-                              mapController: _mapCtrl,
-                              options: MapOptions(
-                                initialCenter: mapCenter,
-                                initialZoom: hasCoords ? 17.5 : 13.0,
-                                onTap: (_, latLng) => _onMapTap(latLng),
-                              ),
+                            child: Stack(
                               children: [
-                                TileLayer(
-                                  urlTemplate:
-                                      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                                  userAgentPackageName:
-                                      'com.mukeshkumar_coder33.regen_mobile',
+                                FlutterMap(
+                                  mapController: _mapCtrl,
+                                  options: MapOptions(
+                                    initialCenter: mapCenter,
+                                    initialZoom: hasCoords ? 17.5 : 13.0,
+                                    onTap: (_, latLng) => _onMapTap(latLng),
+                                  ),
+                                  children: [
+                                    TileLayer(
+                                      urlTemplate: _isSatellite
+                                          ? 'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}'
+                                          : 'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
+                                      userAgentPackageName:
+                                          'com.mukeshkumar_coder33.regen_mobile',
+                                    ),
+                                    if (hasCoords)
+                                      CircleLayer(
+                                        circles: [
+                                          CircleMarker(
+                                            point: LatLng(_latitude!, _longitude!),
+                                            radius: _radiusMetres > 0
+                                                ? _radiusMetres
+                                                : 5.0,
+                                            useRadiusInMeter: true,
+                                            color: CeladonColors.primary.withValues(
+                                              alpha: 0.22,
+                                            ),
+                                            borderColor: CeladonColors.primary,
+                                            borderStrokeWidth: 2.5,
+                                          ),
+                                        ],
+                                      ),
+                                    if (hasCoords)
+                                      MarkerLayer(
+                                        markers: [
+                                          Marker(
+                                            point: LatLng(_latitude!, _longitude!),
+                                            width: 44,
+                                            height: 44,
+                                            child: const Icon(
+                                              Icons.location_on_rounded,
+                                              color: CeladonColors.error,
+                                              size: 40,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                  ],
                                 ),
-                                if (hasCoords)
-                                  CircleLayer(
-                                    circles: [
-                                      CircleMarker(
-                                        point: LatLng(_latitude!, _longitude!),
-                                        radius: _radiusMetres > 0
-                                            ? _radiusMetres
-                                            : 5.0,
-                                        useRadiusInMeter: true,
-                                        color: CeladonColors.primary.withValues(
-                                          alpha: 0.22,
-                                        ),
-                                        borderColor: CeladonColors.primary,
-                                        borderStrokeWidth: 2.5,
+                                Positioned(
+                                  top: 8,
+                                  right: 8,
+                                  child: Material(
+                                    color: Colors.white.withValues(alpha: 0.92),
+                                    borderRadius: BorderRadius.circular(20),
+                                    elevation: 2,
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(20),
+                                      onTap: () => setState(
+                                        () => _isSatellite = !_isSatellite,
                                       ),
-                                    ],
-                                  ),
-                                if (hasCoords)
-                                  MarkerLayer(
-                                    markers: [
-                                      Marker(
-                                        point: LatLng(_latitude!, _longitude!),
-                                        width: 44,
-                                        height: 44,
-                                        child: const Icon(
-                                          Icons.location_on_rounded,
-                                          color: CeladonColors.error,
-                                          size: 40,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 6,
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              _isSatellite
+                                                  ? Icons.map_rounded
+                                                  : Icons.satellite_alt_rounded,
+                                              size: 14,
+                                              color: CeladonColors.primary,
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Text(
+                                              _isSatellite ? 'Map' : 'Satellite',
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w700,
+                                                color: CeladonColors.textPrimary,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
-                                    ],
+                                    ),
                                   ),
+                                ),
                               ],
                             ),
                           ),
@@ -609,6 +678,7 @@ class _CompanyLocationSettingsViewState
                   ],
                 ],
               ),
+      ),
       ),
     );
   }

@@ -353,8 +353,26 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
             )
             .toList();
 
+        CompanyModel? loadedCompany = companies.isNotEmpty ? companies.first : null;
+        if (loadedCompany != null) {
+          final loc = await _attendanceService.getAttendanceLocation(loadedCompany.id);
+          if (loc != null) {
+            final lat = loc['latitude'] != null ? double.tryParse(loc['latitude'].toString()) : null;
+            final lon = loc['longitude'] != null ? double.tryParse(loc['longitude'].toString()) : null;
+            final rad = loc['radius'] != null ? num.tryParse(loc['radius'].toString())?.round() : null;
+            loadedCompany = loadedCompany.copyWithLocation(
+              latitude: lat,
+              longitude: lon,
+              radius: rad,
+              attendanceAddress: loc['address']?.toString(),
+              geolocationEnabled: loc['enabled'] != false,
+            );
+          }
+        }
+        if (!mounted) return;
+
         setState(() {
-          _company = companies.isNotEmpty ? companies.first : null;
+          _company = loadedCompany;
           _users = users;
           _tasks = tasks;
           _attendance = attendance;
@@ -10165,7 +10183,9 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
               _buildCompanyDetailRow(
                 'Company Location',
                 _company?.attendanceAddress?.isNotEmpty == true
-                    ? _company!.attendanceAddress!
+                    ? (_company?.latitude != null
+                          ? '${_company!.attendanceAddress!} (${_company!.latitude!.toStringAsFixed(5)}, ${_company!.longitude!.toStringAsFixed(5)})'
+                          : _company!.attendanceAddress!)
                     : (_company?.latitude != null
                           ? '${_company!.latitude!.toStringAsFixed(5)}, ${_company!.longitude!.toStringAsFixed(5)}'
                           : 'Not configured'),

@@ -180,18 +180,26 @@ export const updateCompany = async (req, res) => {
       if (isNaN(lat) || lat < -90 || lat > 90 || isNaN(lon) || lon < -180 || lon > 180) {
         return res.status(400).json({ message: 'Valid latitude (-90 to 90) and longitude (-180 to 180) are required' });
       }
+      const rawRadius = Number(updates.officeLocation.radius);
+      const parsedRadius = Number.isFinite(rawRadius) && rawRadius > 0 && rawRadius <= 50000
+        ? Math.round(rawRadius * 100) / 100
+        : 5;
       const officeLocation = {
         latitude: lat,
         longitude: lon,
         address: updates.officeLocation.address ? String(updates.officeLocation.address).trim() : '',
-        radius: 5,
+        radius: parsedRadius,
+        enabled: updates.officeLocation.enabled !== false,
         updatedAt: new Date(),
       };
       updates.officeLocation = officeLocation;
+      updates.attendanceLocation = officeLocation;
       try {
         const isOid = mongoose.isValidObjectId(id);
         const filter = isOid ? { $or: [{ _id: new mongoose.Types.ObjectId(id) }, { ownerId: id }] } : { ownerId: id };
-        await Company.collection.updateOne(filter, { $set: { officeLocation } });
+        await Company.collection.updateOne(filter, {
+          $set: { officeLocation, attendanceLocation: officeLocation },
+        });
       } catch (e) {
         console.warn('Direct collection officeLocation update warning:', e.message);
       }

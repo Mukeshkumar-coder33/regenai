@@ -540,7 +540,7 @@ class AttendanceService {
   }
 
   /// Configure Company Attendance Location & Geofence (`PUT /api/company/:id/attendance-location` with `/office-location` fallback)
-  Future<void> updateOfficeLocation(
+  Future<Map<String, dynamic>?> updateOfficeLocation(
     String companyId, {
     required double latitude,
     required double longitude,
@@ -565,7 +565,9 @@ class AttendanceService {
         res = await _client.put(url, headers: headers, body: body).timeout(const Duration(seconds: 12));
       }
       if (res.statusCode == 200) {
-        return;
+        final data = _tryDecodeJsonMap(res.body);
+        final loc = data?['attendanceLocation'] ?? data?['officeLocation'];
+        return loc is Map<String, dynamic> ? loc : null;
       }
       final data = _tryDecodeJsonMap(res.body);
       final msg = data?['message'] ?? 'Failed to update office location (${res.statusCode})';

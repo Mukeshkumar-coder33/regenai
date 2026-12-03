@@ -180,8 +180,8 @@ class _AttendanceViewState extends State<AttendanceView> {
   Future<void> _measureDistanceSilently() async {
     if (_userCompany?.hasOfficeLocation != true) return;
     try {
-      final pos = await Geolocator.getLastKnownPosition();
-      if (pos != null && mounted) {
+      final pos = await LocationService.getFreshPosition();
+      if (mounted) {
         final dist = LocationService.distanceBetween(
           startLatitude: pos.latitude,
           startLongitude: pos.longitude,
@@ -201,14 +201,14 @@ class _AttendanceViewState extends State<AttendanceView> {
     try {
       final pos = await LocationService.getFreshPosition();
       final maxAllowed = (_userCompany?.radius ?? 5).toDouble();
-      final maxAllowedAcc = (maxAllowed * 4).clamp(1000.0, 2000.0);
+      final maxAllowedAcc = (maxAllowed * 2).clamp(25.0, 100.0);
 
       if (_userCompany?.geolocationEnabled != false && pos.accuracy > maxAllowedAcc) {
         if (mounted) {
           _showLocationMessageDialog(
             title: 'GPS Accuracy Insufficient',
             message:
-                'Current GPS accuracy is ±${pos.accuracy.toInt()}m (required ≤ ${maxAllowedAcc.toInt()}m). Please enable High Accuracy Location or move near a window and try again.',
+                'Current GPS accuracy is ±${pos.accuracy.toInt()}m (needs ≤ ${maxAllowedAcc.toInt()}m). Please move to an open area or near a window and try again.',
           );
         }
         setState(() => _isActionInProgress = false);

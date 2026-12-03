@@ -97,7 +97,9 @@ export const verifyGeofenceOrThrow = async (companyId, coords) => {
   const maxAccuracy = getMaxAllowedAccuracyMetres(allowedRadius);
 
   if (office.enabled !== false && accuracy !== null && accuracy > maxAccuracy) {
-    const err = new Error('Unable to verify your exact location. Please move to an open area and try again.');
+    const err = new Error(
+      `GPS accuracy is ±${Math.round(accuracy)}m (needs ≤ ${Math.round(maxAccuracy)}m). Please move to an open area or near a window and try again.`
+    );
     err.statusCode = 400;
     err.code = 'INSUFFICIENT_GPS_ACCURACY';
     err.accuracy = accuracy;
@@ -109,7 +111,9 @@ export const verifyGeofenceOrThrow = async (companyId, coords) => {
   const distance = Math.round(rawDistance * 10) / 10;
 
   if (office.enabled !== false && distance > allowedRadius) {
-    const err = new Error("You are outside your company's permitted attendance location.");
+    const err = new Error(
+      `You are ${distance}m away from your company's ${allowedRadius}m permitted attendance location.`
+    );
     err.statusCode = 403;
     err.code = 'OUTSIDE_GEOFENCE';
     err.distance = distance;

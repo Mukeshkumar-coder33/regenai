@@ -26,13 +26,14 @@ export function parseStrictCoordinate(raw, min, max) {
 
 /**
  * Computes maximum allowed GPS accuracy (in metres) for a given geofence radius.
- * Allows indoor Android fused/GPS readings (up to 1000m-2000m) while rejecting multi-km cell-only fixes.
+ * Requires reliable GPS precision (25m-100m depending on radius) to prevent
+ * false check-ins from outside and false rejections from coarse cell-tower fixes.
  */
 export function getMaxAllowedAccuracyMetres(radiusMetres) {
   const envLimit = Number(process.env.MAX_GPS_ACCURACY_METRES);
   if (Number.isFinite(envLimit) && envLimit > 0) return envLimit;
   const r = Number(radiusMetres) || GEOFENCE_RADIUS_METRES;
-  return Math.max(1000, Math.min(2000, r * 4));
+  return Math.max(25, Math.min(100, r * 2));
 }
 
 /**

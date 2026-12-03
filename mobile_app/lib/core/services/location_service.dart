@@ -74,7 +74,7 @@ class LocationService {
     }
   }
 
-  /// Acquires a strictly fresh GPS fix (never reuses stale cached coordinates).
+  /// Acquires a strictly fresh, high-precision GPS fix (never reuses stale cached coordinates).
   static Future<Position> getFreshPosition() async {
     final serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) {
@@ -101,55 +101,61 @@ class LocationService {
       );
     }
 
-    Position? pos;
+    Position? bestPos;
     try {
-      pos = await Geolocator.getCurrentPosition(
+      final now = DateTime.now();
+      await for (final candidate in Geolocator.getPositionStream(
         locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.best,
-          timeLimit: Duration(seconds: 8),
+          accuracy: LocationAccuracy.bestForNavigation,
+          distanceFilter: 0,
         ),
-      );
+      ).timeout(const Duration(seconds: 7))) {
+        if (candidate.isMocked) {
+          throw const LocationCustomException(
+            'Mock or spoofed GPS locations are not permitted for attendance.',
+            code: 'MOCK_LOCATION',
+          );
+        }
+        // Reject stale cached fused fixes older than 15 seconds
+        final ageSec = now.difference(candidate.timestamp).inSeconds.abs();
+        if (ageSec > 15 && bestPos != null) continue;
+
+        if (bestPos == null || candidate.accuracy < bestPos.accuracy) {
+          bestPos = candidate;
+        }
+        if (bestPos.accuracy <= 15.0) {
+          break;
+        }
+      }
+    } on LocationCustomException {
+      rethrow;
     } catch (_) {
+      // Stream timed out or ended; fall back to best single fix if needed
+    }
+
+    if (bestPos == null) {
       try {
-        pos = await Geolocator.getCurrentPosition(
+        bestPos = await Geolocator.getCurrentPosition(
           locationSettings: const LocationSettings(
-            accuracy: LocationAccuracy.high,
+            accuracy: LocationAccuracy.best,
             timeLimit: Duration(seconds: 6),
           ),
         );
       } catch (_) {
-        try {
-          pos = await Geolocator.getCurrentPosition(
-            locationSettings: const LocationSettings(
-              accuracy: LocationAccuracy.medium,
-              timeLimit: Duration(seconds: 5),
-            ),
-          );
-        } catch (_) {
-          final last = await Geolocator.getLastKnownPosition();
-          if (last != null &&
-              !last.isMocked &&
-              DateTime.now().difference(last.timestamp).inSeconds <= 120) {
-            pos = last;
-          }
-        }
+        throw const LocationCustomException(
+          'Unable to acquire a fresh GPS fix. Please ensure Location is ON and try again.',
+          code: 'GPS_FIX_FAILED',
+        );
       }
     }
 
-    if (pos == null) {
-      throw const LocationCustomException(
-        'Unable to acquire GPS fix. Please ensure Location is ON and try again.',
-        code: 'GPS_FIX_FAILED',
-      );
-    }
-
-    if (pos.isMocked) {
+    if (bestPos.isMocked) {
       throw const LocationCustomException(
         'Mock or spoofed GPS locations are not permitted for attendance.',
         code: 'MOCK_LOCATION',
       );
     }
-    return pos;
+    return bestPos;
   }
 
   /// Calculates geodesic Haversine distance in metres between two coordinates

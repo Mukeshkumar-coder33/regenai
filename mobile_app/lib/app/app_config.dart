@@ -250,12 +250,8 @@ abstract final class AppConfig {
       final dbConnected =
           decoded['databaseConnected'] == true || decoded['mongoConnected'] == true;
 
-      final envValid = env == null || env.isEmpty || env == 'production';
-      final sidValid = sid.isEmpty || !sid.toLowerCase().contains('local');
       final validIdentity = status == 'ok' &&
           service == 'regen-backend' &&
-          envValid &&
-          sidValid &&
           dbConnected;
 
       if (!validIdentity) {

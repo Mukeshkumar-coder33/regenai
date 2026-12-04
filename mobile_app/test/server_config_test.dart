@@ -235,22 +235,42 @@ void main() {
       expect(AppConfig.serverEnvironment, ServerEnvironment.company);
       expect(AppConfig.activeBaseUrl, 'https://regen.krishub.in');
 
-      // Wrong environment ('local') or disconnected DB must fail production verification
-      final spoofedEnvClient = MockClient((req) async {
+      // Live regen.krishub.in payload when NODE_ENV is unset on server must still be accepted
+      final liveProdUnsetEnvClient = MockClient((req) async {
+        expect(req.url.toString(), 'https://regen.krishub.in/api/health');
         return http.Response(
           jsonEncode({
             'status': 'ok',
             'service': 'regen-backend',
             'environment': 'local',
             'serverId': 'regen-local-pc',
+            'database': 'regen',
             'databaseConnected': true,
+            'mongoConnected': true,
           }),
           200,
         );
       });
-      final spoofRes = await AppConfig.verifyProductionHealth(client: spoofedEnvClient);
-      expect(spoofRes.ok, isFalse);
-      expect(spoofRes.message, 'Company server is unavailable');
+      final liveOkRes = await AppConfig.verifyProductionHealth(client: liveProdUnsetEnvClient);
+      expect(liveOkRes.ok, isTrue);
+
+      // Disconnected DB must fail production verification
+      final dbDownClient = MockClient((req) async {
+        return http.Response(
+          jsonEncode({
+            'status': 'ok',
+            'service': 'regen-backend',
+            'environment': 'production',
+            'serverId': 'regen-prod-krishub',
+            'databaseConnected': false,
+            'mongoConnected': false,
+          }),
+          200,
+        );
+      });
+      final dbDownRes = await AppConfig.verifyProductionHealth(client: dbDownClient);
+      expect(dbDownRes.ok, isFalse);
+      expect(dbDownRes.message, 'Company server is unavailable');
 
       // Persists production mode across restart even when production is down
       await AppConfig.initCustomUrl(autoProbe: false, probeClient: prodDownClient);

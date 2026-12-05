@@ -128,6 +128,12 @@ class DashboardNavigation {
         type == 'deduction') {
       return 'payroll';
     }
+    if (type == 'sales' || type == 'sales_created' || target == 'sales') {
+      return 'sales';
+    }
+    if (type == 'subscription' || type == 'subscription_expiry' || target == 'subscription') {
+      return 'subscription';
+    }
     if (type == 'attendance' || target == 'attendance') {
       return 'attendance';
     }

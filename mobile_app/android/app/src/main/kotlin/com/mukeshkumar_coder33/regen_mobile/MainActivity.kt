@@ -322,6 +322,31 @@ class MainActivity : FlutterActivity() {
                             result.error("OPEN_FAILED", e.message ?: "Cannot open file", null)
                         }
                     }
+                    "shareSavedFile" -> {
+                        val uriStr = call.argument<String>("uri")
+                        val filePath = call.argument<String>("filePath")
+                        val mimeType = call.argument<String>("mimeType") ?: "*/*"
+                        val title = call.argument<String>("title") ?: "Share File"
+                        try {
+                            val targetUri = resolveTargetUri(uriStr, filePath)
+                            if (targetUri == null) {
+                                result.success(false)
+                            } else {
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = mimeType
+                                    putExtra(Intent.EXTRA_STREAM, targetUri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                val chooser = Intent.createChooser(sendIntent, title).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(chooser)
+                                result.success(true)
+                            }
+                        } catch (e: Exception) {
+                            result.success(false)
+                        }
+                    }
                     "showPdfDownloadNotification" -> {
                         val uriStr = call.argument<String>("uri")
                         val filePath = call.argument<String>("filePath")

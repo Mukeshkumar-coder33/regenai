@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../../core/theme/celadon_colors.dart';
 import '../../../core/widgets/regen_page_header.dart';
+import '../../sales/data/sales_service.dart';
+import '../../sales/presentation/company_sales_report_view.dart';
 import '../data/company_report_service.dart';
 
 /// Complete Historical Company Reporting Workbench
@@ -31,6 +33,8 @@ class _CompanyReportsViewState extends State<CompanyReportsView> {
   final TextEditingController _searchCtrl = TextEditingController();
 
   CompanyReportType _activeType = CompanyReportType.attendance;
+  bool _salesTabSelected = false;
+  bool _salesEnabled = SalesService.cachedSettings?.enabled == true;
   String _period = 'all'; // 'all' | 'range' | 'day' | 'week' | 'month' | 'year'
   late String _selectedDate;
   late String _selectedMonth;
@@ -72,6 +76,11 @@ class _CompanyReportsViewState extends State<CompanyReportsView> {
     _rangeStart = '${now.year}-01-01';
     _rangeEnd = _selectedDate;
     _loadReport();
+    SalesService().getSettings().then((s) {
+      if (mounted && s.enabled != _salesEnabled) {
+        setState(() => _salesEnabled = s.enabled);
+      }
+    });
   }
 
   @override
@@ -170,8 +179,9 @@ class _CompanyReportsViewState extends State<CompanyReportsView> {
   }
 
   void _switchReportType(CompanyReportType type) {
-    if (_activeType == type) return;
+    if (!_salesTabSelected && _activeType == type) return;
     setState(() {
+      _salesTabSelected = false;
       _activeType = type;
       _status = 'all';
       _priority = 'all';
@@ -181,6 +191,11 @@ class _CompanyReportsViewState extends State<CompanyReportsView> {
       _showPaymentTransactions = false;
     });
     _loadReport();
+    SalesService().getSettings().then((s) {
+      if (mounted && s.enabled != _salesEnabled) {
+        setState(() => _salesEnabled = s.enabled);
+      }
+    });
   }
 
   Future<void> _exportExcel() async {
@@ -341,6 +356,26 @@ class _CompanyReportsViewState extends State<CompanyReportsView> {
 
   @override
   Widget build(BuildContext context) {
+    if (_salesTabSelected && _salesEnabled) {
+      return Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildHeader(),
+                const SizedBox(height: 12),
+                _buildReportTypeTabs(),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
+          const Expanded(child: CompanySalesReportView()),
+        ],
+      );
+    }
+
     return RefreshIndicator(
       color: CeladonColors.primary,
       onRefresh: () => _loadReport(),
@@ -408,8 +443,9 @@ class _CompanyReportsViewState extends State<CompanyReportsView> {
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
-        children: tabs.map((t) {
-          final active = _activeType == t.$1;
+        children: [
+          ...tabs.map((t) {
+          final active = !_salesTabSelected && _activeType == t.$1;
           return Padding(
             padding: const EdgeInsets.only(right: 8),
             child: ChoiceChip(
@@ -431,7 +467,32 @@ class _CompanyReportsViewState extends State<CompanyReportsView> {
               ),
             ),
           );
-        }).toList(),
+        }),
+          if (_salesEnabled)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ChoiceChip(
+                selected: _salesTabSelected,
+                onSelected: (_) => setState(() => _salesTabSelected = true),
+                avatar: Icon(
+                  Icons.trending_up_rounded,
+                  size: 16,
+                  color: _salesTabSelected ? Colors.white : CeladonColors.primary,
+                ),
+                label: const Text('Sales Report'),
+                selectedColor: CeladonColors.primary,
+                backgroundColor: Colors.white,
+                side: BorderSide(
+                  color: _salesTabSelected ? CeladonColors.primary : CeladonColors.border,
+                ),
+                labelStyle: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: _salesTabSelected ? Colors.white : CeladonColors.textPrimary,
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -1083,40 +1144,47 @@ class _CompanyReportsViewState extends State<CompanyReportsView> {
     return const SizedBox.shrink();
   }
 
+  Widget _buildLazyList<T>(List<T> items, Widget Function(T item) builder) {
+    return ListView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: items.length,
+      itemBuilder: (_, i) => builder(items[i]),
+    );
+  }
+
   Widget _buildRecordsList() {
     if (_activeType == CompanyReportType.attendance) {
       if (_showAttendanceByEmployee) {
         final empSummaries = _asListOfMaps(_data['employeeSummaries']);
         if (empSummaries.isEmpty) return _buildEmptyCard('No employee attendance summaries found.');
-        return Column(
-          children: empSummaries.map(_buildAttendanceEmployeeSummaryCard).toList(),
-        );
+        return _buildLazyList(empSummaries, _buildAttendanceEmployeeSummaryCard);
       }
       final rows = _asListOfMaps(_data['records']);
       if (rows.isEmpty) return _buildEmptyCard('No attendance records match the selected filters.');
-      return Column(children: rows.map(_buildAttendanceRecordCard).toList());
+      return _buildLazyList(rows, _buildAttendanceRecordCard);
     }
 
     if (_activeType == CompanyReportType.payment) {
       if (_showPaymentTransactions) {
         final txs = _asListOfMaps(_data['transactions']);
         if (txs.isEmpty) return _buildEmptyCard('No payment transactions recorded in this period.');
-        return Column(children: txs.map(_buildTransactionCard).toList());
+        return _buildLazyList(txs, _buildTransactionCard);
       }
       final rows = _asListOfMaps(_data['records']);
       if (rows.isEmpty) return _buildEmptyCard('No salary records match the selected filters.');
-      return Column(children: rows.map(_buildPaymentRecordCard).toList());
+      return _buildLazyList(rows, _buildPaymentRecordCard);
     }
 
     if (_activeType == CompanyReportType.generalTask) {
       final rows = _asListOfMaps(_data['records']);
       if (rows.isEmpty) return _buildEmptyCard('No general tasks match the selected filters.');
-      return Column(children: rows.map(_buildTaskRecordCard).toList());
+      return _buildLazyList(rows, _buildTaskRecordCard);
     }
 
     final projects = _asListOfMaps(_data['projects']);
     if (projects.isEmpty) return _buildEmptyCard('No projects match the selected filters.');
-    return Column(children: projects.map(_buildProjectCard).toList());
+    return _buildLazyList(projects, _buildProjectCard);
   }
 
   Widget _buildAttendanceEmployeeSummaryCard(Map<String, dynamic> emp) {

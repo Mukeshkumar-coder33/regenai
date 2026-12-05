@@ -1,0 +1,420 @@
+import 'package:flutter/material.dart';
+import '../data/subscription_model.dart';
+import '../data/subscription_service.dart';
+
+class SuperAdminSubscriptionView extends StatefulWidget {
+  const SuperAdminSubscriptionView({super.key});
+
+  @override
+  State<SuperAdminSubscriptionView> createState() => _SuperAdminSubscriptionViewState();
+}
+
+class _SuperAdminSubscriptionViewState extends State<SuperAdminSubscriptionView> {
+  static const Color _primary = Color(0xFF0D9488);
+  final SubscriptionService _service = SubscriptionService();
+  final TextEditingController _searchCtrl = TextEditingController();
+
+  int _subTab = 0; // 0=Dashboard & Txns, 1=Companies, 2=Revenue
+  Map<String, dynamic> _dash = const {};
+  List<SubscriptionTransactionModel> _txns = const [];
+  List<Map<String, dynamic>> _companies = const [];
+  List<Map<String, dynamic>> _revRows = const [];
+  String _planFilter = 'all';
+  String _statusFilter = 'all';
+  String _granularity = 'monthly';
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final results = await Future.wait([
+        _service.getSuperAdminDashboard(),
+        _service.getSuperAdminTransactions(
+          search: _searchCtrl.text,
+          planCode: _planFilter,
+          status: _statusFilter,
+        ),
+        _service.getSuperAdminCompanies(search: _searchCtrl.text),
+        _service.getSuperAdminRevenueReport(_granularity),
+      ]);
+      if (!mounted) return;
+      final txMap = results[1] as Map<String, dynamic>;
+      final compMap = results[2] as Map<String, dynamic>;
+      setState(() {
+        _dash = results[0] as Map<String, dynamic>;
+        _txns = (txMap['transactions'] as List<SubscriptionTransactionModel>?) ?? const [];
+        _companies = (compMap['companies'] as List? ?? const [])
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+        _revRows = results[3] as List<Map<String, dynamic>>;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString().replaceFirst('AuthException: ', '');
+        _loading = false;
+      });
+    }
+  }
+
+  void _showCompanyHistory(String companyId, String companyName) async {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()),
+    );
+    try {
+      final data = await _service.getSuperAdminCompanyHistory(companyId);
+      if (!mounted) return;
+      Navigator.pop(context);
+      final cur = data['currentSubscription'] as Map?;
+      final hist = data['subscriptionHistory'] as List? ?? const [];
+      final txs = data['transactions'] as List? ?? const [];
+      showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        builder: (ctx) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.75,
+          builder: (_, sc) => ListView(
+            controller: sc,
+            padding: const EdgeInsets.all(16),
+            children: [
+              Text(
+                '$companyName — Subscription History',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Status: ${cur?['status'] ?? 'none'} • Plan: ${cur?['activePlanName'] ?? '—'} • Trial Used: ${cur?['trialUsed'] == true ? 'Yes' : 'No'}',
+              ),
+              const Divider(height: 24),
+              Text('Subscriptions (${hist.length})', style: const TextStyle(fontWeight: FontWeight.bold)),
+              ...hist.map((r) => ListTile(
+                    dense: true,
+                    title: Text('${r['planName']} (${r['status']})'),
+                    subtitle: Text('${r['startDate']?.toString().substring(0, 10) ?? ''} → ${r['expiryDate']?.toString().substring(0, 10) ?? ''}'),
+                    trailing: Text('₹${r['totalAmount'] ?? 0}'),
+                  )),
+              const Divider(height: 24),
+              Text('Transactions (${txs.length})', style: const TextStyle(fontWeight: FontWeight.bold)),
+              ...txs.map((tx) => ListTile(
+                    dense: true,
+                    title: Text('${tx['transactionId']} • ${tx['planName']}'),
+                    subtitle: Text('${tx['invoiceNumber'] ?? ''} • ${tx['status']}'),
+                    trailing: Text('₹${tx['totalAmount'] ?? 0}'),
+                  )),
+            ],
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        Navigator.pop(context);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final subs = (_dash['subscriptions'] as Map?) ?? const {};
+    final txs = (_dash['transactions'] as Map?) ?? const {};
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Subscriptions & Ledger'),
+        actions: [
+          IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: _load),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator(color: _primary))
+          : _error != null
+              ? Center(child: Text(_error!))
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _SaKpi(label: 'Companies', value: '${subs['totalCompanies'] ?? 0}'),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _SaKpi(label: 'Active', value: '${subs['activeCount'] ?? 0}'),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _SaKpi(label: 'Expired', value: '${subs['expiredCount'] ?? 0}'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _SaKpi(
+                            label: 'Collected Rev',
+                            value: '₹${txs['collectedRevenue'] ?? 0}',
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _SaKpi(
+                            label: 'Month Rev',
+                            value: '₹${txs['currentMonthRevenue'] ?? 0}',
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _SaKpi(
+                            label: 'Success Txns',
+                            value: '${txs['totalSuccessful'] ?? 0}',
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ChoiceChip(
+                            label: const Center(child: Text('Transactions')),
+                            selected: _subTab == 0,
+                            onSelected: (_) => setState(() => _subTab = 0),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: ChoiceChip(
+                            label: const Center(child: Text('Companies')),
+                            selected: _subTab == 1,
+                            onSelected: (_) => setState(() => _subTab = 1),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: ChoiceChip(
+                            label: const Center(child: Text('Revenue')),
+                            selected: _subTab == 2,
+                            onSelected: (_) => setState(() => _subTab = 2),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (_subTab == 0) ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _searchCtrl,
+                              decoration: const InputDecoration(
+                                hintText: 'Search company or TXN ID...',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                              onSubmitted: (_) => _load(),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          IconButton.filled(
+                            style: IconButton.styleFrom(backgroundColor: _primary),
+                            onPressed: _load,
+                            icon: const Icon(Icons.search_rounded),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              initialValue: _planFilter,
+                              decoration: const InputDecoration(
+                                labelText: 'Plan',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                              items: const [
+                                DropdownMenuItem(value: 'all', child: Text('All Plans')),
+                                DropdownMenuItem(value: 'monthly', child: Text('Monthly')),
+                                DropdownMenuItem(value: 'yearly', child: Text('Yearly')),
+                                DropdownMenuItem(value: 'three_year', child: Text('3-Year')),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setState(() => _planFilter = v);
+                                  _load();
+                                }
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              initialValue: _statusFilter,
+                              decoration: const InputDecoration(
+                                labelText: 'Status',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                              items: const [
+                                DropdownMenuItem(value: 'all', child: Text('All')),
+                                DropdownMenuItem(value: 'successful', child: Text('Successful')),
+                                DropdownMenuItem(value: 'pending', child: Text('Pending')),
+                                DropdownMenuItem(value: 'failed', child: Text('Failed')),
+                                DropdownMenuItem(value: 'refunded', child: Text('Refunded')),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setState(() => _statusFilter = v);
+                                  _load();
+                                }
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      if (_txns.isEmpty)
+                        const Card(
+                          child: Padding(
+                            padding: EdgeInsets.all(20),
+                            child: Center(child: Text('No transactions found.')),
+                          ),
+                        )
+                      else
+                        ..._txns.map(
+                          (tx) => Card(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            child: ListTile(
+                              title: Text('${tx.companyNameSnapshot} • ₹${tx.totalAmount}'),
+                              subtitle: Text(
+                                '${tx.transactionId} • ${tx.planName}\n${tx.invoiceNumber} • ${tx.razorpayPaymentId.isNotEmpty ? tx.razorpayPaymentId : 'No Gateway Payment ID'}',
+                              ),
+                              isThreeLine: true,
+                              trailing: Text(
+                                tx.status.toUpperCase(),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 11,
+                                  color: _primary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ] else if (_subTab == 1) ...[
+                      ..._companies.map(
+                        (c) => Card(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          child: ListTile(
+                            onTap: () => _showCompanyHistory(
+                              c['companyId'].toString(),
+                              c['companyName'].toString(),
+                            ),
+                            title: Text(c['companyName'].toString()),
+                            subtitle: Text(
+                              '${c['activePlanName']} • Staff: ${c['enrolledEmployeeCountSnapshot']}',
+                            ),
+                            trailing: Text(
+                              c['subscriptionStatus'].toString().toUpperCase(),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 11,
+                                color: _primary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ] else ...[
+                      Wrap(
+                        spacing: 6,
+                        children: ['daily', 'weekly', 'monthly', 'yearly', 'company', 'plan']
+                            .map(
+                              (g) => ChoiceChip(
+                                label: Text(g),
+                                selected: _granularity == g,
+                                onSelected: (_) {
+                                  setState(() => _granularity = g);
+                                  _load();
+                                },
+                              ),
+                            )
+                            .toList(),
+                      ),
+                      const SizedBox(height: 10),
+                      ..._revRows.map(
+                        (r) => Card(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          child: ListTile(
+                            title: Text(
+                              (r['companyName'] ?? r['planName'] ?? r['_id'] ?? '—').toString(),
+                            ),
+                            subtitle: Text('${r['count'] ?? 0} txn(s)'),
+                            trailing: Text(
+                              '₹${r['totalAmount'] ?? 0}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: _primary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+    );
+  }
+}
+
+class _SaKpi extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _SaKpi({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+        child: Column(
+          children: [
+            Text(
+              value,
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 15,
+                color: Color(0xFF0D9488),
+              ),
+            ),
+            Text(label, style: const TextStyle(fontSize: 11)),
+          ],
+        ),
+      ),
+    );
+  }
+}

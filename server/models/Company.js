@@ -73,6 +73,14 @@ const companySchema = new mongoose.Schema({
     enabled: { type: Boolean, default: true },
     updatedAt: { type: Date },
   },
+  establishmentYear: { type: Number },
+  establishmentMonth: { type: Number },
+  salesSettings: {
+    enabled: { type: Boolean, default: false },
+    allowEmployeeEdit: { type: Boolean, default: true },
+    timezone: { type: String, default: 'Asia/Kolkata' },
+    updatedAt: { type: Date },
+  },
 }, { timestamps: true });
 
 export default mongoose.model('Company', companySchema);

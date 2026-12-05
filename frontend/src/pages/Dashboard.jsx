@@ -6,7 +6,7 @@ import {
   Users, Calendar, ClipboardList, MessageSquare, FileText, DollarSign, Building2, 
   LogOut, Home, Clock, Settings, Bell, Menu, ShieldCheck, User, Search,
   Phone, PhoneCall, PhoneOff, Video, Mic, Check, CheckCheck, FileBarChart,
-  PanelLeftClose, PanelLeftOpen, Trash2
+  PanelLeftClose, PanelLeftOpen, Trash2, TrendingUp, CreditCard
 } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import DashboardHome from '../components/modules/DashboardHome';
@@ -28,12 +28,14 @@ import {
   useClearAllNotifications,
   useUpdateNotificationAction,
   useGetCompanyInfo,
-  useGetAllUsers
+  useGetAllUsers,
+  useGetSalesSettings
 } from '../hooks/useQueries';
 import { toast } from 'sonner';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import Footer from '../components/Footer';
 import PolicyGate from '../components/PolicyGate';
+import SubscriptionGate from '../components/modules/SubscriptionGate';
 import { SafeAvatar, SafeCompanyLogo } from '../components/SafeAvatar';
 
 // Lazy-loaded modules for optimized bundle splitting & faster page loads
@@ -44,6 +46,8 @@ const MessengerModule = lazy(() => import('../components/modules/MessengerModule
 const ScrumModule = lazy(() => import('../components/modules/ScrumModule'));
 const CalendarModule = lazy(() => import('../components/modules/CalendarModule'));
 const PaymentsModule = lazy(() => import('../components/modules/PaymentsModule'));
+const SalesModule = lazy(() => import('../components/modules/SalesModule'));
+const SubscriptionModule = lazy(() => import('../components/modules/SubscriptionModule'));
 const ReportsModule = lazy(() => import('../components/modules/ReportsModule'));
 const CompanyModule = lazy(() => import('../components/modules/CompanyModule'));
 const StaffProfileModule = lazy(() => import('../components/modules/StaffProfileModule'));
@@ -90,6 +94,8 @@ export default function Dashboard({ userProfile }) {
 
   const currentYear = new Date().getFullYear();
   const { data: companyInfo } = useGetCompanyInfo();
+  const { data: salesSettings } = useGetSalesSettings();
+  const salesEnabled = salesSettings?.enabled === true;
   const companyDisplayName = companyInfo?.name || userProfile?.companyName || userProfile?.tenantName || 'krish Tech Computer';
 
   const isCompanyLogin = Boolean(
@@ -491,6 +497,8 @@ export default function Dashboard({ userProfile }) {
     { id: 'scrum', label: 'Scrum', icon: FileText, show: true },
     { id: 'calendar', label: 'Calendar', icon: Calendar, show: true },
     { id: 'payments', label: 'Payments', icon: DollarSign, show: true },
+    { id: 'sales', label: 'Sales', icon: TrendingUp, show: salesEnabled },
+    { id: 'subscription', label: 'Subscription', icon: CreditCard, show: isAdmin || isOwner },
     { id: 'reports', label: 'Report', icon: FileBarChart, show: isAdmin || isOwner },
     { id: 'company', label: 'Company', icon: Building2, show: isAdmin || isOwner },
     { id: 'profile', label: 'Settings', icon: Settings, show: true },
@@ -515,6 +523,10 @@ export default function Dashboard({ userProfile }) {
         return <CalendarModule userProfile={userProfile} selectedYear={selectedYear} />;
       case 'payments':
         return <PaymentsModule userProfile={userProfile} selectedYear={selectedYear} />;
+      case 'sales':
+        return <SalesModule userProfile={userProfile} />;
+      case 'subscription':
+        return <SubscriptionModule userProfile={userProfile} />;
       case 'reports':
         return <ReportsModule userProfile={userProfile} selectedYear={selectedYear} />;
       case 'company':
@@ -1069,6 +1081,11 @@ export default function Dashboard({ userProfile }) {
 
         {/* Main Body */}
         <main className="flex-1 p-3 sm:p-6 lg:p-8 w-full min-w-0 max-w-full">
+          <SubscriptionGate
+            userProfile={userProfile}
+            onNavigate={navigateToModule}
+            onLogout={logout}
+          />
           <ErrorBoundary key={activeModule}>
             <Suspense fallback={
               <div className="flex h-64 w-full flex-col items-center justify-center p-8 bg-card/50 rounded-2xl border border-border/50 animate-pulse">

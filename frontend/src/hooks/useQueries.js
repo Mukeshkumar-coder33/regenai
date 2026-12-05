@@ -1646,6 +1646,444 @@ export function useCreateProjectTask() {
   });
 }
 
+// ==========================================
+// Sales Management Queries & Mutations
+// ==========================================
+
+export function useGetSalesSettings(options = {}) {
+  return useQuery({
+    queryKey: ['sales', 'settings'],
+    queryFn: async () => {
+      const res = await authFetch('/api/company/settings/sales');
+      if (!res.ok) {
+        return { enabled: false, allowEmployeeEdit: true, timezone: 'Asia/Kolkata' };
+      }
+      return res.json();
+    },
+    staleTime: 30 * 1000,
+    ...options,
+  });
+}
+
+export function useUpdateSalesSettings() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload) => {
+      const res = await authFetch('/api/company/settings/sales', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to update sales settings');
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['sales'] });
+      queryClient.invalidateQueries({ queryKey: ['companyInfo'] });
+    },
+  });
+}
+
+export function useGetMySales({ month, year, page = 1, limit = 200 } = {}, options = {}) {
+  return useQuery({
+    queryKey: ['sales', 'my-sales', month, year, page, limit],
+    queryFn: async () => {
+      const params = new URLSearchParams();
+      if (month) params.set('month', String(month));
+      if (year) params.set('year', String(year));
+      params.set('page', String(page));
+      params.set('limit', String(limit));
+      const res = await authFetch(`/api/sales/my-sales?${params.toString()}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to fetch my sales');
+      }
+      return res.json();
+    },
+    ...options,
+  });
+}
+
+export function useCreateSalesEntry() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload) => {
+      const res = await authFetch('/api/sales', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to create sales entry');
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['sales'] });
+    },
+  });
+}
+
+export function useUpdateSalesEntry() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, ...payload }) => {
+      const res = await authFetch(`/api/sales/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to update sales entry');
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['sales'] });
+    },
+  });
+}
+
+export function useGetCompanySalesEmployees({ month, year, page = 1, limit = 100 } = {}, options = {}) {
+  return useQuery({
+    queryKey: ['sales', 'company-employees', month, year, page, limit],
+    queryFn: async () => {
+      const params = new URLSearchParams();
+      if (month) params.set('month', String(month));
+      if (year) params.set('year', String(year));
+      params.set('page', String(page));
+      params.set('limit', String(limit));
+      const res = await authFetch(`/api/sales/company/employees?${params.toString()}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to fetch company sales');
+      }
+      return res.json();
+    },
+    ...options,
+  });
+}
+
+export function useGetCompanyEmployeeSales(employeeId, { month, year, page = 1, limit = 200 } = {}, options = {}) {
+  return useQuery({
+    queryKey: ['sales', 'company-employee-detail', employeeId, month, year, page, limit],
+    queryFn: async () => {
+      const params = new URLSearchParams();
+      if (month) params.set('month', String(month));
+      if (year) params.set('year', String(year));
+      params.set('page', String(page));
+      params.set('limit', String(limit));
+      const res = await authFetch(`/api/sales/company/employee/${encodeURIComponent(employeeId)}?${params.toString()}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to fetch employee sales');
+      }
+      return res.json();
+    },
+    enabled: Boolean(employeeId) && (options.enabled !== undefined ? options.enabled : true),
+  });
+}
+
+export function useGetCompanySalesReports(filters = {}, options = {}) {
+  const params = new URLSearchParams();
+  if (filters.allTime) {
+    params.set('allTime', 'true');
+  } else {
+    if (filters.month) params.set('month', String(filters.month));
+    if (filters.year) params.set('year', String(filters.year));
+  }
+  if (filters.employeeId && filters.employeeId !== 'all') params.set('employeeId', filters.employeeId);
+  if (filters.productName) params.set('productName', filters.productName);
+  params.set('page', String(filters.page || 1));
+  params.set('limit', String(filters.limit || 100));
+
+  return useQuery({
+    queryKey: ['sales', 'company-reports', filters],
+    queryFn: async () => {
+      const res = await authFetch(`/api/sales/company/reports?${params.toString()}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to fetch sales report');
+      }
+      return res.json();
+    },
+    ...options,
+  });
+}
+
+export async function downloadCompanySalesExcel(filters = {}) {
+  const params = new URLSearchParams();
+  if (filters.allTime) {
+    params.set('allTime', 'true');
+  } else {
+    if (filters.month) params.set('month', String(filters.month));
+    if (filters.year) params.set('year', String(filters.year));
+  }
+  if (filters.employeeId && filters.employeeId !== 'all') params.set('employeeId', filters.employeeId);
+  if (filters.productName) params.set('productName', filters.productName);
+
+  const res = await authFetch(`/api/sales/company/export?${params.toString()}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || 'Failed to export sales Excel');
+  }
+  const blob = await res.blob();
+  const disposition = res.headers.get('content-disposition') || '';
+  const match = /filename="?([^"]+)"?/i.exec(disposition);
+  const filename = match?.[1] || 'ReGen_Sales_Report.xlsx';
+
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.URL.revokeObjectURL(url);
+  return filename;
+}
+
+// ==========================================
+// Subscription, Billing & Super Admin Ledger
+// ==========================================
+
+export function useGetSubscriptionStatus(options = {}) {
+  return useQuery({
+    queryKey: ['subscription', 'status'],
+    queryFn: async () => {
+      const res = await authFetch('/api/subscription/status');
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to load subscription status');
+      }
+      return res.json();
+    },
+    staleTime: 30 * 1000,
+    ...options,
+  });
+}
+
+export function useActivateFreeTrial() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const res = await authFetch('/api/subscription/activate-trial', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || 'Failed to activate free trial');
+      return data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['subscription'] });
+    },
+  });
+}
+
+export function useCreateSubscriptionOrder() {
+  return useMutation({
+    mutationFn: async ({ planCode }) => {
+      const res = await authFetch('/api/subscription/create-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ planCode }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || 'Failed to create payment order');
+      return data;
+    },
+  });
+}
+
+export function useVerifySubscriptionPayment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload) => {
+      const res = await authFetch('/api/subscription/verify-payment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || 'Payment verification failed');
+      return data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['subscription'] });
+    },
+  });
+}
+
+export function useRecordPaymentFailure() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload) => {
+      const res = await authFetch('/api/subscription/payment-failed', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return res.json().catch(() => ({}));
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['subscription'] });
+    },
+  });
+}
+
+export function useGetSubscriptionHistory(options = {}) {
+  return useQuery({
+    queryKey: ['subscription', 'history'],
+    queryFn: async () => {
+      const res = await authFetch('/api/subscription/history');
+      if (!res.ok) throw new Error('Failed to load subscription history');
+      return res.json();
+    },
+    ...options,
+  });
+}
+
+export function useGetSubscriptionTransactions(page = 1, limit = 25, options = {}) {
+  return useQuery({
+    queryKey: ['subscription', 'transactions', page, limit],
+    queryFn: async () => {
+      const res = await authFetch(`/api/subscription/transactions?page=${page}&limit=${limit}`);
+      if (!res.ok) throw new Error('Failed to load transactions');
+      return res.json();
+    },
+    ...options,
+  });
+}
+
+export function useGetSubscriptionInvoices(page = 1, limit = 25, options = {}) {
+  return useQuery({
+    queryKey: ['subscription', 'invoices', page, limit],
+    queryFn: async () => {
+      const res = await authFetch(`/api/subscription/invoices?page=${page}&limit=${limit}`);
+      if (!res.ok) throw new Error('Failed to load invoices');
+      return res.json();
+    },
+    ...options,
+  });
+}
+
+export function useGetSubscriptionBillingCycles(options = {}) {
+  return useQuery({
+    queryKey: ['subscription', 'billing-cycles'],
+    queryFn: async () => {
+      const res = await authFetch('/api/subscription/billing-cycles');
+      if (!res.ok) throw new Error('Failed to load billing cycles');
+      return res.json();
+    },
+    ...options,
+  });
+}
+
+export function useGetSuperAdminSubDashboard(options = {}) {
+  return useQuery({
+    queryKey: ['superadmin-sub', 'dashboard'],
+    queryFn: async () => {
+      const res = await authFetch('/api/superadmin/subscriptions/dashboard');
+      if (!res.ok) throw new Error('Failed to load Super Admin subscription dashboard');
+      return res.json();
+    },
+    ...options,
+  });
+}
+
+export function useGetSuperAdminSubCompanies({ page = 1, limit = 25, search = '', status = 'all' } = {}, options = {}) {
+  const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+  if (search) params.set('search', search);
+  if (status && status !== 'all') params.set('status', status);
+  return useQuery({
+    queryKey: ['superadmin-sub', 'companies', page, limit, search, status],
+    queryFn: async () => {
+      const res = await authFetch(`/api/superadmin/subscriptions/companies?${params.toString()}`);
+      if (!res.ok) throw new Error('Failed to load company subscriptions');
+      return res.json();
+    },
+    ...options,
+  });
+}
+
+export function useGetSuperAdminSubTransactions(filters = {}, options = {}) {
+  const params = new URLSearchParams();
+  Object.entries(filters).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '' && v !== 'all') {
+      params.set(k, String(v));
+    }
+  });
+  return useQuery({
+    queryKey: ['superadmin-sub', 'transactions', filters],
+    queryFn: async () => {
+      const res = await authFetch(`/api/superadmin/subscriptions/transactions?${params.toString()}`);
+      if (!res.ok) throw new Error('Failed to load transactions');
+      return res.json();
+    },
+    ...options,
+  });
+}
+
+export function useGetSuperAdminCompanySubHistory(companyId, options = {}) {
+  return useQuery({
+    queryKey: ['superadmin-sub', 'company-history', companyId],
+    queryFn: async () => {
+      const res = await authFetch(`/api/superadmin/subscriptions/company/${encodeURIComponent(companyId)}`);
+      if (!res.ok) throw new Error('Failed to load company subscription history');
+      return res.json();
+    },
+    enabled: Boolean(companyId) && (options.enabled !== undefined ? options.enabled : true),
+  });
+}
+
+export function useGetSuperAdminRevenueReport(granularity = 'monthly', filters = {}, options = {}) {
+  const params = new URLSearchParams({ granularity });
+  if (filters.startDate) params.set('startDate', filters.startDate);
+  if (filters.endDate) params.set('endDate', filters.endDate);
+  return useQuery({
+    queryKey: ['superadmin-sub', 'revenue', granularity, filters],
+    queryFn: async () => {
+      const res = await authFetch(`/api/superadmin/subscriptions/reports/revenue?${params.toString()}`);
+      if (!res.ok) throw new Error('Failed to load revenue report');
+      return res.json();
+    },
+    ...options,
+  });
+}
+
+export async function downloadSuperAdminTransactionsExport(filters = {}, format = 'xlsx') {
+  const params = new URLSearchParams({ format });
+  Object.entries(filters).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '' && v !== 'all') {
+      params.set(k, String(v));
+    }
+  });
+  const res = await authFetch(`/api/superadmin/subscriptions/transactions/export?${params.toString()}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || 'Export failed');
+  }
+  const blob = await res.blob();
+  const filename = format === 'csv' ? 'ReGen_Subscription_Transactions.csv' : 'ReGen_Subscription_Transactions.xlsx';
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.URL.revokeObjectURL(url);
+  return filename;
+}
+
+
 
 
 

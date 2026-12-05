@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
+import '../../../core/network/shared_http_client.dart';
 import '../../../app/app_config.dart';
 import '../../../core/storage/session_storage.dart';
 import '../../auth/data/auth_service.dart';
@@ -18,7 +19,7 @@ import '../../dashboard/data/leave_model.dart';
 class LeaveService {
   final http.Client _client;
 
-  LeaveService({http.Client? client}) : _client = client ?? http.Client();
+  LeaveService({http.Client? client}) : _client = client ?? SharedHttpClient.instance;
 
   Future<Map<String, String>> _getHeaders() async {
     final token = await SessionStorage.getToken();

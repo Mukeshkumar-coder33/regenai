@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
+import '../../../core/network/shared_http_client.dart';
 import '../../../app/app_config.dart';
 import '../../../core/storage/session_storage.dart';
 import '../../auth/data/auth_service.dart';
@@ -34,7 +35,7 @@ class GeofenceException implements Exception {
 class AttendanceService {
   final http.Client _client;
 
-  AttendanceService({http.Client? client}) : _client = client ?? http.Client();
+  AttendanceService({http.Client? client}) : _client = client ?? SharedHttpClient.instance;
 
   Future<Map<String, String>> _getHeaders() async {
     final token = await SessionStorage.getToken();

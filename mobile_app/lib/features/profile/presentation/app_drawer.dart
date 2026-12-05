@@ -4,6 +4,9 @@ import '../../../core/theme/celadon_colors.dart';
 import '../../../core/widgets/brand_logo.dart';
 import '../../auth/data/user_model.dart';
 import '../../dashboard/presentation/employee_payroll_view.dart';
+import '../../sales/data/sales_service.dart';
+import '../../sales/presentation/employee_sales_view.dart';
+import '../../subscription/presentation/superadmin_subscription_view.dart';
 import '../../messenger/presentation/messenger_view.dart';
 import 'leave_request_view.dart';
 import 'settings_view.dart';
@@ -90,6 +93,20 @@ class AppDrawer extends StatelessWidget {
           ),
         );
         break;
+      case 'sales':
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => const EmployeeSalesView(),
+          ),
+        );
+        break;
+      case 'subscriptions':
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => const SuperAdminSubscriptionView(),
+          ),
+        );
+        break;
       case 'settings':
         Navigator.of(context).push(
           MaterialPageRoute(
@@ -118,7 +135,10 @@ class AppDrawer extends StatelessWidget {
 
     // Dynamically retrieve menu pages for this role from the single source of truth
     final menuItems = RoleMenuRegistry.getMenuItemsForRole(user);
-    final operations = menuItems.where((p) => p.id != 'home' && p.id != 'profile').toList();
+    final salesEnabled = SalesService.cachedSettings?.enabled == true;
+    final operations = menuItems
+        .where((p) => p.id != 'home' && p.id != 'profile' && (salesEnabled || p.id != 'sales'))
+        .toList();
 
     return SizedBox(
       width: drawerWidth,

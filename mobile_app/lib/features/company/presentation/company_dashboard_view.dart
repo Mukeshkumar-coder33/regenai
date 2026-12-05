@@ -8,11 +8,17 @@ import 'package:image_picker/image_picker.dart';
 import 'company_location_settings_view.dart';
 import 'company_payroll_view.dart';
 import 'company_reports_view.dart';
+import '../../sales/data/sales_service.dart';
+import '../../sales/presentation/company_sales_view.dart';
+import '../../subscription/data/subscription_model.dart';
+import '../../subscription/data/subscription_service.dart';
+import '../../subscription/presentation/company_subscription_view.dart';
 
 import '../../../app/app_config.dart';
 import '../../../core/navigation/bottom_nav_customizer.dart';
 import '../../../core/navigation/role_menu_registry.dart';
 import '../../../core/theme/celadon_colors.dart';
+import '../../../core/utils/avatar_decode_cache.dart';
 import '../../../core/widgets/brand_logo.dart';
 import '../../../core/widgets/regen_page_header.dart';
 import '../../attendance/data/attendance_model.dart';
@@ -176,6 +182,9 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
       0; // 0=All, 1=Unread, 2=Tasks, 3=Leave, 4=Attendance, 5=Messenger
 
   bool _isLoading = true;
+  bool _salesEnabled = false;
+  bool _salesSettingsBusy = false;
+  SubscriptionStateModel? _subscriptionState;
   String? _errorMessage;
   bool _isSwitchingToSuperAdmin = false;
   String? _companyAvatar;
@@ -238,6 +247,12 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
     _initRealtimeCommunication(widget.user);
     _loadCompanyBottomNavSlots();
     _loadCompanyData();
+    SalesService().getSettings(forceRefresh: true).then((s) {
+      if (mounted) setState(() => _salesEnabled = s.enabled);
+    });
+    SubscriptionService().getStatus().then((st) {
+      if (mounted) setState(() => _subscriptionState = st);
+    }).catchError((_) {});
   }
 
   Future<void> _initRealtimeCommunication(UserModel user) async {
@@ -398,23 +413,25 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
           }
         });
 
-        // Load dynamic notifications and policy reviews from MongoDB
-        final myId = widget.user.userId.isNotEmpty
-            ? widget.user.userId
-            : widget.user.id;
-        if (myId.isNotEmpty) {
-          try {
-            final notifs = await _notificationService.getUserNotifications(
-              myId,
-            );
-            NotificationStore.instance.setFromList(notifs);
-            if (mounted) {
-              setState(
-                () =>
-                    _notifications = NotificationStore.instance.items.toList(),
+        // Load notifications only if store is not yet populated
+        if (NotificationStore.instance.items.isEmpty) {
+          final myId = widget.user.userId.isNotEmpty
+              ? widget.user.userId
+              : widget.user.id;
+          if (myId.isNotEmpty) {
+            try {
+              final notifs = await _notificationService.getUserNotifications(
+                myId,
               );
-            }
-          } catch (_) {}
+              NotificationStore.instance.setFromList(notifs);
+              if (mounted) {
+                setState(
+                  () => _notifications =
+                      NotificationStore.instance.items.toList(),
+                );
+              }
+            } catch (_) {}
+          }
         }
       }
     } catch (e) {
@@ -1660,6 +1677,20 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
 
   @override
   Widget build(BuildContext context) {
+    if (_subscriptionState != null && !_subscriptionState!.subscription.isEntitled) {
+      return SubscriptionGateOverlay(
+        state: _subscriptionState!,
+        isCompanyAdmin: true,
+        onLogout: widget.onLogout ?? () {},
+        onStateUpdated: (updated) {
+          if (mounted) {
+            setState(() => _subscriptionState = updated);
+            _loadCompanyData();
+          }
+        },
+      );
+    }
+
     return PopScope(
       canPop: _overridePageId == null && _activeCompanyPageId == 'home',
       onPopInvokedWithResult: (didPop, _) {
@@ -1895,7 +1926,10 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         ...RoleMenuRegistry.companyPages
-                            .where((p) => p.id != 'home' && p.id != 'profile')
+                            .where((p) =>
+                                p.id != 'home' &&
+                                p.id != 'profile' &&
+                                (_salesEnabled || p.id != 'sales'))
                             .map((item) {
                               String title = item.label;
                               String subtitle = item.subtitle ?? '';
@@ -1973,6 +2007,22 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                                     _showPayrollSheet();
                                   }
                                 };
+                              } else if (item.id == 'sales') {
+                                title = 'Sales';
+                                subtitle =
+                                    'Employee & monthly sales tracking';
+                                onTap = () {
+                                  Navigator.of(context).pop();
+                                  if (_bottomNavSlots.contains('sales')) {
+                                    _navigateToCompanyPage('sales');
+                                  } else {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => const CompanySalesView(),
+                                      ),
+                                    );
+                                  }
+                                };
                               } else if (item.id == 'reports') {
                                 title = 'Reports';
                                 subtitle =
@@ -1983,6 +2033,22 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                                     _navigateToCompanyPage('reports');
                                   } else {
                                     _showAttendanceReportSheet();
+                                  }
+                                };
+                              } else if (item.id == 'subscription') {
+                                title = 'Subscription';
+                                subtitle =
+                                    'Plan, monthly billing & invoices';
+                                onTap = () {
+                                  Navigator.of(context).pop();
+                                  if (_bottomNavSlots.contains('subscription')) {
+                                    _navigateToCompanyPage('subscription');
+                                  } else {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => const CompanySubscriptionView(),
+                                      ),
+                                    );
                                   }
                                 };
                               } else if (item.id == 'settings') {
@@ -2197,8 +2263,12 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
         return 'Tasks';
       case 'payroll':
         return 'Payroll';
+      case 'sales':
+        return 'Sales';
       case 'reports':
         return 'Reports';
+      case 'subscription':
+        return 'Subscription';
       case 'settings':
         return 'Settings';
       default:
@@ -2448,8 +2518,14 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
         );
       case 'payroll':
         return _buildPayrollEmbeddedTab();
+      case 'sales':
+        return const CompanySalesView();
       case 'reports':
         return _buildReportsEmbeddedTab();
+      case 'subscription':
+        return CompanySubscriptionView(
+          onBack: () => _navigateToCompanyPage('home'),
+        );
       default:
         return _buildHomeTab();
     }
@@ -5240,25 +5316,23 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
     if (emp.avatar != null && emp.avatar!.isNotEmpty) {
       Widget imageWidget;
       if (emp.avatar!.startsWith('data:image')) {
-        try {
-          final commaIdx = emp.avatar!.indexOf(',');
-          final base64Data = commaIdx != -1
-              ? emp.avatar!.substring(commaIdx + 1)
-              : emp.avatar!;
-          final bytes = base64Decode(base64Data);
+        final bytes = AvatarDecodeCache.decode(emp.avatar!);
+        if (bytes != null) {
           imageWidget = Image.memory(
             bytes,
             fit: BoxFit.cover,
+            cacheWidth: 160,
             errorBuilder: (context, error, stackTrace) =>
                 _buildAvatarFallback(empName, initial, size: size),
           );
-        } catch (_) {
+        } else {
           imageWidget = _buildAvatarFallback(empName, initial, size: size);
         }
       } else {
         imageWidget = Image.network(
           AppConfig.resolveMediaUrl(emp.avatar!),
           fit: BoxFit.cover,
+          cacheWidth: 160,
           errorBuilder: (context, error, stackTrace) =>
               _buildAvatarFallback(empName, initial, size: size),
         );
@@ -10374,14 +10448,15 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
 
   Widget _buildCompanyAvatarImage(String avatarUrl, String name) {
     if (avatarUrl.startsWith('data:image')) {
-      try {
-        final base64Str = avatarUrl.split(',').last;
-        return Image.memory(base64Decode(base64Str), fit: BoxFit.cover);
-      } catch (_) {}
+      final bytes = AvatarDecodeCache.decode(avatarUrl);
+      if (bytes != null) {
+        return Image.memory(bytes, fit: BoxFit.cover, cacheWidth: 200);
+      }
     }
     return Image.network(
       AppConfig.resolveMediaUrl(avatarUrl),
       fit: BoxFit.cover,
+      cacheWidth: 200,
       errorBuilder: (context, error, stackTrace) => Center(
         child: Text(
           name.isNotEmpty ? name[0].toUpperCase() : 'A',
@@ -10948,6 +11023,43 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
             },
           ),
         _buildSettingsMenuCard(
+          icon: Icons.trending_up_rounded,
+          title: 'Enable Sales Module',
+          subtitle: _salesEnabled
+              ? 'Enabled • Employees & managers can access Sales'
+              : 'Disabled • Turn on to enable Sales tracking & Excel reports',
+          onTap: _salesSettingsBusy
+              ? () {}
+              : () async {
+                  setState(() => _salesSettingsBusy = true);
+                  try {
+                    final next = !_salesEnabled;
+                    final updated = await SalesService().updateSettings(enabled: next);
+                    if (!mounted) return;
+                    setState(() {
+                      _salesEnabled = updated.enabled;
+                      _salesSettingsBusy = false;
+                    });
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          updated.enabled
+                              ? 'Sales Module enabled'
+                              : 'Sales Module disabled',
+                        ),
+                      ),
+                    );
+                  } catch (e) {
+                    if (mounted) {
+                      setState(() => _salesSettingsBusy = false);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(e.toString())),
+                      );
+                    }
+                  }
+                },
+        ),
+        _buildSettingsMenuCard(
           icon: Icons.location_on_outlined,
           title: 'Location',
           subtitle: _company?.attendanceAddress?.isNotEmpty == true
@@ -11325,6 +11437,9 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                                         } else if (notif.isPayment) {
                                           iconData = Icons.payments_rounded;
                                           iconColor = CeladonColors.primary;
+                                        } else if (notif.isSales) {
+                                          iconData = Icons.trending_up_rounded;
+                                          iconColor = CeladonColors.primary;
                                         }
 
                                         return Dismissible(
@@ -11478,6 +11593,37 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                                                         ),
                                                   ),
                                                 );
+                                              } else if (notif.isSales ||
+                                                  notif.type == 'sales_created') {
+                                                final empId = (notif.metadata['employeeId'] ??
+                                                        notif.senderId ??
+                                                        '')
+                                                    .toString()
+                                                    .trim();
+                                                final salesId =
+                                                    (notif.metadata['salesId'] ?? '')
+                                                        .toString()
+                                                        .trim();
+                                                if (empId.isNotEmpty ||
+                                                    salesId.isNotEmpty) {
+                                                  Navigator.of(this.context).push(
+                                                    MaterialPageRoute(
+                                                      builder: (_) =>
+                                                          CompanySalesView(
+                                                            initialEmployeeId:
+                                                                empId.isNotEmpty
+                                                                    ? empId
+                                                                    : null,
+                                                            initialSalesId:
+                                                                salesId.isNotEmpty
+                                                                    ? salesId
+                                                                    : null,
+                                                          ),
+                                                    ),
+                                                  );
+                                                } else {
+                                                  _navigateToCompanyPage('sales');
+                                                }
                                               } else if (notif.type
                                                       .toLowerCase()
                                                       .contains('leave') ||

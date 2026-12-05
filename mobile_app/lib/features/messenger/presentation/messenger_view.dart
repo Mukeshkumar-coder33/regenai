@@ -216,15 +216,27 @@ class _MessengerViewState extends State<MessengerView>
         MessengerSocketService.instance.setActiveConversation(
           _activeConversation!.conversationId,
         );
+        MessengerStore.instance.dispatch(
+          const SetConversationVisibilityAction(true),
+        );
       } else if (_activeTab == 1 && _showTeamChannelTab) {
         MessengerSocketService.instance.setTeamChannelActive(true);
       }
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      MessengerSocketService.instance.setActiveConversation(null);
+      MessengerSocketService.instance.setTeamChannelActive(false);
+      MessengerStore.instance.dispatch(
+        const SetConversationVisibilityAction(false),
+      );
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    MessengerStore.instance.dispatch(const CloseConversationAction());
     MessengerSocketService.instance.setActiveConversation(null);
     MessengerSocketService.instance.setTeamChannelActive(false);
     for (final s in _socketSubs) {
@@ -575,8 +587,25 @@ class _MessengerViewState extends State<MessengerView>
                 }
               }
 
-              // If encrypted and shared key wasn't cached yet, derive & decrypt in-place asynchronously
-              if (incomingMsg.encrypted && incomingMsg.iv.isNotEmpty && _activeSharedKey == null) {
+              // Extract latest publicKeys from socket payload if provided
+              if (payload['publicKeys'] is Map) {
+                final freshKeys = <String, String>{};
+                (payload['publicKeys'] as Map).forEach((k, v) {
+                  if (v != null) freshKeys[k.toString()] = v.toString();
+                });
+                if (freshKeys.isNotEmpty) {
+                  _messengerService.cacheKeys(targetConvId, freshKeys);
+                  final merged = Map<String, String>.from(_activeConversation!.publicKeys)..addAll(freshKeys);
+                  _activeConversation = _activeConversation!.copyWith(publicKeys: merged);
+                }
+              }
+
+              // If encrypted and either shared key wasn't cached yet OR decryption failed with a stale key, refresh E2E & retry
+              final needsKeyRetry = incomingMsg.encrypted &&
+                  incomingMsg.iv.isNotEmpty &&
+                  (initialMsg.decryptedContent == null ||
+                      initialMsg.decryptedContent == '🔒 Encrypted message');
+              if (needsKeyRetry) {
                 await _setupE2eForConversation(_activeConversation!);
                 if (_activeSharedKey != null && mounted && _activeConversation?.conversationId.trim() == targetConvId) {
                   final plain = await E2eCryptoService.decryptMessage(
@@ -983,8 +1012,9 @@ class _MessengerViewState extends State<MessengerView>
           serverMyKey.privateKey!,
           userId: _myUserId,
         );
-        activeLocalPub = serverMyKey.publicKey ??
-            await E2eCryptoService.getStoredPublicKey(conv.conversationId, userId: _myUserId);
+        activeLocalPub =
+            await E2eCryptoService.getStoredPublicKey(conv.conversationId, userId: _myUserId) ??
+            serverMyKey.publicKey;
       } else {
         // Fall back to local keypair or generate a new persistent keypair
         final hasLocal = await E2eCryptoService.hasKeyPair(conv.conversationId, userId: _myUserId);
@@ -1021,22 +1051,19 @@ class _MessengerViewState extends State<MessengerView>
         }
       }
 
-      var peerPub = _resolvePeerPublicKey(conv);
-      if (peerPub == null || peerPub.isEmpty) {
-        // Fetch fresh keys from server if not found in conversation model
-        final freshKeys = await _messengerService.getConversationKeys(
-          user: widget.user,
-          conversationId: conv.conversationId,
-        );
-        if (freshKeys.isNotEmpty) {
-          final merged = Map<String, String>.from(conv.publicKeys)..addAll(freshKeys);
-          conv = conv.copyWith(publicKeys: merged);
-          if (mounted && _activeConversation?.conversationId == conv.conversationId) {
-            _activeConversation = conv;
-          }
-          peerPub = _resolvePeerPublicKey(conv);
+      // Always fetch latest conversation public keys from server so we never encrypt/decrypt with stale cached peer keys
+      final freshKeys = await _messengerService.getConversationKeys(
+        user: widget.user,
+        conversationId: conv.conversationId,
+      );
+      if (freshKeys.isNotEmpty) {
+        final merged = Map<String, String>.from(conv.publicKeys)..addAll(freshKeys);
+        conv = conv.copyWith(publicKeys: merged);
+        if (mounted && _activeConversation?.conversationId == conv.conversationId) {
+          _activeConversation = conv;
         }
       }
+      var peerPub = _resolvePeerPublicKey(conv);
 
       if (peerPub != null && peerPub.isNotEmpty) {
         final shared = await E2eCryptoService.deriveSharedKey(
@@ -1044,6 +1071,12 @@ class _MessengerViewState extends State<MessengerView>
           peerPub,
           userId: _myUserId,
         );
+        if (shared == null) {
+          print('[ReGenE2E] deriveSharedKey returned null for conv=${conv.conversationId} myId=$_myUserId');
+        } else {
+          final sb = await shared.extractBytes();
+          print('[ReGenE2E] setup ok conv=${conv.conversationId} myId=$_myUserId pubKeys=${conv.publicKeys.keys.toList()} myPub=${activeLocalPub?.substring(0, activeLocalPub.length > 32 ? 32 : activeLocalPub.length)} peerPub=${peerPub.substring(0, peerPub.length > 32 ? 32 : peerPub.length)} shared=${sb.take(4).toList()}');
+        }
         if (mounted) {
           setState(() {
             _activeSharedKey = shared;
@@ -1055,6 +1088,7 @@ class _MessengerViewState extends State<MessengerView>
           }
         }
       } else if (mounted) {
+        print('[ReGenE2E] peerPub missing for conv=${conv.conversationId} keys=${conv.publicKeys.keys.toList()}');
         setState(() {
           _activeSharedKey = null;
           _e2eActive = false;
@@ -1143,6 +1177,7 @@ class _MessengerViewState extends State<MessengerView>
       }
 
       if (plain == '🔒 Unable to decrypt') {
+        print('[ReGenE2E] decrypt failed msgId=${m.id} sender=${m.senderId} ivLen=${m.iv.length} contentLen=${m.content.length}');
         out.add(m.copyWith(decryptedContent: '🔒 Encrypted message'));
       } else {
         out.add(m.copyWith(decryptedContent: plain));
@@ -1198,10 +1233,12 @@ class _MessengerViewState extends State<MessengerView>
 
     final freshKeys = _messengerService.getCachedKeys(conv.conversationId);
     if (freshKeys != null && freshKeys.isNotEmpty) {
+      final oldPeerPub = _resolvePeerPublicKey(conv);
       final merged = Map<String, String>.from(conv.publicKeys)..addAll(freshKeys);
       conv = conv.copyWith(publicKeys: merged);
       if (mounted) setState(() => _activeConversation = conv);
-      if (_activeSharedKey == null) {
+      final newPeerPub = _resolvePeerPublicKey(conv);
+      if (_activeSharedKey == null || !_keysMatch(oldPeerPub, newPeerPub)) {
         await _setupE2eForConversation(conv);
       }
     }

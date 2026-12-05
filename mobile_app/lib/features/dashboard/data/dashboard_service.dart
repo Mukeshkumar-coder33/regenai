@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
+import '../../../core/network/shared_http_client.dart';
 import '../../../app/app_config.dart';
 import '../../../core/storage/session_storage.dart';
 import '../../attendance/data/attendance_model.dart';
@@ -17,7 +18,7 @@ import 'leave_model.dart';
 class DashboardService {
   final http.Client _client;
 
-  DashboardService({http.Client? client}) : _client = client ?? http.Client();
+  DashboardService({http.Client? client}) : _client = client ?? SharedHttpClient.instance;
 
   /// Helper to get common authenticated headers
   Future<Map<String, String>> _getHeaders({bool isSuperAdmin = false}) async {

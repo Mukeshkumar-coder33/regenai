@@ -116,7 +116,11 @@ class E2eCryptoService {
       final rawPrivate = _findStoredPrivateJwk(prefs, conversationId, userId: userId);
       if (rawPrivate == null || rawPrivate.isEmpty) return null;
 
-      final privMap = jsonDecode(rawPrivate) as Map<String, dynamic>;
+      dynamic privRaw = jsonDecode(rawPrivate);
+      if (privRaw is String) {
+        privRaw = jsonDecode(privRaw);
+      }
+      final privMap = privRaw as Map<String, dynamic>;
       if (privMap['x'] != null && privMap['y'] != null) {
         final publicJwk = <String, dynamic>{
           'kty': 'EC',
@@ -194,7 +198,11 @@ class E2eCryptoService {
       final rawPrivate = _findStoredPrivateJwk(prefs, conversationId, userId: userId);
       if (rawPrivate == null || rawPrivate.isEmpty) return null;
 
-      final privMap = jsonDecode(rawPrivate) as Map<String, dynamic>;
+      dynamic privRaw = jsonDecode(rawPrivate);
+      if (privRaw is String) {
+        privRaw = jsonDecode(privRaw);
+      }
+      final privMap = privRaw as Map<String, dynamic>;
 
       dynamic peerMapRaw = jsonDecode(peerPublicJwkJson);
       if (peerMapRaw is String) {

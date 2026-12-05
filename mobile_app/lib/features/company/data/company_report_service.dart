@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../../app/app_config.dart';
+import '../../../core/network/shared_http_client.dart';
 import '../../../core/storage/session_storage.dart';
 import '../../auth/data/auth_service.dart';
 
@@ -24,7 +25,7 @@ class CompanyReportService {
   );
   final http.Client _client;
 
-  CompanyReportService({http.Client? client}) : _client = client ?? http.Client();
+  CompanyReportService({http.Client? client}) : _client = client ?? SharedHttpClient.instance;
 
   Future<Map<String, String>> _getHeaders() async {
     final token = await SessionStorage.getToken();

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
+import '../../../core/network/shared_http_client.dart';
 import '../../../app/app_config.dart';
 import '../../../core/storage/session_storage.dart';
 import '../../auth/data/user_model.dart';
@@ -12,7 +13,7 @@ import '../../auth/data/user_model.dart';
 class ProfileService {
   final http.Client _client;
 
-  ProfileService({http.Client? client}) : _client = client ?? http.Client();
+  ProfileService({http.Client? client}) : _client = client ?? SharedHttpClient.instance;
 
   /// Fetch full fresh profile from backend
   Future<UserModel> fetchUserProfile(String userId, String token) async {

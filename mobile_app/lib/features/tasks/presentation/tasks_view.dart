@@ -13,7 +13,9 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import '../../../app/app_config.dart';
+import '../../../core/network/shared_http_client.dart';
 import '../../../core/storage/session_storage.dart';
+import '../../../core/widgets/live_elapsed_timer_text.dart';
 import '../../auth/data/user_model.dart';
 import '../../dashboard/data/dashboard_service.dart';
 import '../data/project_model.dart';
@@ -125,16 +127,10 @@ class _TasksViewState extends State<TasksView> {
     _dashboardService = widget.dashboardService ?? DashboardService();
     _loadInitialData();
 
-    _liveTicker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && _tasks.any((t) => t.isInProgress)) {
-        setState(() {});
-      }
-    });
-
     _socketNotifSub =
         MessengerSocketService.instance.onNotification.listen((data) {
       if (mounted) {
-        _loadInitialData();
+        _scheduleSocketReload();
         try {
           final notif = NotificationModel.fromJson(data);
           final currentUid = widget.user?.userId.isNotEmpty == true ? widget.user!.userId : widget.user?.id;
@@ -165,6 +161,13 @@ class _TasksViewState extends State<TasksView> {
     });
     _socketTaskSub =
         MessengerSocketService.instance.onTaskChange.listen((_) {
+      if (mounted) _scheduleSocketReload();
+    });
+  }
+
+  void _scheduleSocketReload() {
+    _liveTicker?.cancel();
+    _liveTicker = Timer(const Duration(milliseconds: 400), () {
       if (mounted) _loadInitialData();
     });
   }
@@ -345,13 +348,13 @@ class _TasksViewState extends State<TasksView> {
         bytes = base64Decode(doc.data!);
       } else if (doc.url != null && doc.url!.isNotEmpty) {
         final uri = Uri.parse(AppConfig.resolveMediaUrl(doc.url!));
-        final request = await HttpClient().getUrl(uri);
-        final response = await request.close();
-        final chunks = <int>[];
-        await for (var chunk in response) {
-          chunks.addAll(chunk);
+        final res = await SharedHttpClient.instance
+            .get(uri)
+            .timeout(const Duration(seconds: 20));
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          throw Exception('Download failed (${res.statusCode})');
         }
-        bytes = Uint8List.fromList(chunks);
+        bytes = res.bodyBytes;
       } else {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -2672,20 +2675,24 @@ class _TasksViewState extends State<TasksView> {
   Widget _buildGeneralTasksTab() {
     final tasksToDisplay = _filteredGeneralTasks;
 
-    return ListView(
+    return ListView.builder(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 80),
-      children: [
-        // 1. Full Search Box: Searches by Title, Description, and Assigned Person with Suffix Filter Icon
-        _buildTaskSearchBar(),
-
-        const SizedBox(height: 14),
-
-        // 2. Tasks List
-        if (tasksToDisplay.isEmpty)
-          _buildEmptyTasksPlaceholder()
-        else
-          ...tasksToDisplay.map((task) => _buildTaskCard(task)),
-      ],
+      itemCount: tasksToDisplay.isEmpty ? 2 : tasksToDisplay.length + 1,
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildTaskSearchBar(),
+              const SizedBox(height: 14),
+            ],
+          );
+        }
+        if (tasksToDisplay.isEmpty) {
+          return _buildEmptyTasksPlaceholder();
+        }
+        return _buildTaskCard(tasksToDisplay[index - 1]);
+      },
     );
   }
 
@@ -3236,24 +3243,25 @@ class _TasksViewState extends State<TasksView> {
                                             : CeladonColors.warning)),
                           ),
                           const SizedBox(width: 4),
-                          Text(
-                            isDone
+                          LiveElapsedTimerText(
+                            active: !isDone && isRunning,
+                            textBuilder: () => isDone
                                 ? 'Completed${task.completionTime != null ? ' ${task.completionTime}' : ''}'
                                 : (isRunning
-                                      ? 'Running ${_formatRunningDuration(task)}'
-                                      : (isIncomplete
-                                            ? 'Incomplete'
-                                            : 'Waiting to Start')),
+                                    ? 'Running ${_formatRunningDuration(task)}'
+                                    : (isIncomplete
+                                        ? 'Incomplete'
+                                        : 'Waiting to Start')),
                             style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w800,
                               color: isDone
                                   ? CeladonColors.success
                                   : (isRunning
-                                        ? CeladonColors.primary
-                                        : (isIncomplete
-                                              ? CeladonColors.error
-                                              : CeladonColors.warning)),
+                                      ? CeladonColors.primary
+                                      : (isIncomplete
+                                          ? CeladonColors.error
+                                          : CeladonColors.warning)),
                             ),
                           ),
                         ],
@@ -3305,8 +3313,9 @@ class _TasksViewState extends State<TasksView> {
                               borderRadius: BorderRadius.circular(6),
                               border: Border.all(color: CeladonColors.primary),
                             ),
-                            child: Text(
-                              _formatRunningDuration(task),
+                            child: LiveElapsedTimerText(
+                              active: isRunning,
+                              textBuilder: () => _formatRunningDuration(task),
                               style: const TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w800,

@@ -59,13 +59,17 @@ import {
   useGetProjects,
   useGetAllTasks,
   useGetAllUsers,
+  useGetSalesSettings,
 } from '../../hooks/useQueries';
+import SalesReportTab from './SalesReportTab';
 
 export default function ReportsModule({ userProfile }) {
   const { data: companyInfo } = useGetCompanyInfo();
+  const { data: salesSettings } = useGetSalesSettings();
+  const salesEnabled = salesSettings?.enabled === true;
   const companyName = companyInfo?.name || userProfile?.companyName || userProfile?.tenantName || 'Company';
 
-  // Active Report Tab: 'attendance' | 'payments' | 'schedules' | 'projects'
+  // Active Report Tab: 'attendance' | 'payments' | 'schedules' | 'projects' | 'sales'
   const [activeReportTab, setActiveReportTab] = useState('attendance');
 
   // Time Granularity: 'day' | 'week' | 'month' | 'year'
@@ -187,6 +191,7 @@ export default function ReportsModule({ userProfile }) {
   const isPaymentsActive = activeReportTab === 'payments';
   const isSchedulesActive = activeReportTab === 'schedules';
   const isProjectsActive = activeReportTab === 'projects';
+  const isSalesActive = activeReportTab === 'sales' && salesEnabled;
 
   const {
     data: attendanceReport,
@@ -774,6 +779,21 @@ export default function ReportsModule({ userProfile }) {
               </span>
             )}
           </button>
+
+          {salesEnabled && (
+            <button
+              onClick={() => setActiveReportTab('sales')}
+              className={cn(
+                'flex items-center justify-center gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all',
+                isSalesActive
+                  ? 'bg-white dark:bg-[#1D303B] text-[#0D9488] dark:text-[#14B8A6] shadow-sm border border-[#DFE8EC]/80 dark:border-[#2A3D48]'
+                  : 'text-[#64748B] dark:text-[#A6B5C0] hover:text-[#172B3A] dark:hover:text-[#E8F0F4]'
+              )}
+            >
+              <TrendingUp className="w-4 h-4 shrink-0" />
+              <span>Sales Report</span>
+            </button>
+          )}
         </div>
 
         {/* Current Active Period Indicator Badge */}
@@ -783,7 +803,11 @@ export default function ReportsModule({ userProfile }) {
         </div>
       </div>
 
-      {/* 3. Granular Time Filters Bar: Day, Week, Month, Year */}
+      {/* 3. Granular Time Filters Bar: Day, Week, Month, Year (or Sales Report Tab) */}
+      {isSalesActive ? (
+        <SalesReportTab />
+      ) : (
+        <>
       <Card className="rounded-2xl border-[#DFE8EC] dark:border-[#2A3D48] bg-white dark:bg-[#15232D] shadow-2xs">
         <CardContent className="p-4 sm:p-5 space-y-4">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -2125,6 +2149,9 @@ export default function ReportsModule({ userProfile }) {
                 )}
               </div>
             )}
+
+        </>
+      )}
 
       {/* 7. Email Dispatch Modal */}
       <Dialog open={showEmailModal} onOpenChange={setShowEmailModal}>

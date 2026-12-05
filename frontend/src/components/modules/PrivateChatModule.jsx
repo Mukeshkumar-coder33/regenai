@@ -483,18 +483,37 @@ export default function PrivateChatModule({ userProfile }) {
 
     const setupE2E = async () => {
       try {
-        // 1. Generate our key pair if we don't have one
+        // 1. Generate our key pair if we don't have one, or verify server publicKeys[myId] matches localStorage
+        let localPubJwk = null;
         if (!hasKeyPair(activeConvoId)) {
-          const pubKey = await generateKeyPair(activeConvoId);
-          // storeKey mutation automatically invalidates dm-conversations, so no need to refetch manually
-          await storeKey.mutateAsync({ conversationId: activeConvoId, publicKey: pubKey });
+          localPubJwk = await generateKeyPair(activeConvoId);
+          await storeKey.mutateAsync({ conversationId: activeConvoId, publicKey: localPubJwk });
+        } else {
+          const privJwk = getStoredPrivateKey(activeConvoId);
+          if (privJwk?.x && privJwk?.y) {
+            localPubJwk = { kty: 'EC', crv: 'P-256', x: privJwk.x, y: privJwk.y, ext: true };
+            const serverMyKeyRaw = activeConvo.publicKeys?.[myId];
+            let serverMyKey = null;
+            try {
+              serverMyKey = typeof serverMyKeyRaw === 'string' ? JSON.parse(serverMyKeyRaw) : serverMyKeyRaw;
+              if (typeof serverMyKey === 'string') serverMyKey = JSON.parse(serverMyKey);
+            } catch {
+              serverMyKey = null;
+            }
+            if (!serverMyKey || serverMyKey.x !== localPubJwk.x || serverMyKey.y !== localPubJwk.y) {
+              await storeKey.mutateAsync({ conversationId: activeConvoId, publicKey: localPubJwk });
+            }
+          }
         }
 
         // 2. Check if peer has published their key
         const peerId = getConvoPeerId(activeConvo, myId);
         const peerKeyStr = activeConvo.publicKeys?.[peerId];
         if (peerKeyStr) {
-          const peerPubJwk = JSON.parse(peerKeyStr);
+          let peerPubJwk = typeof peerKeyStr === 'string' ? JSON.parse(peerKeyStr) : peerKeyStr;
+          if (typeof peerPubJwk === 'string') {
+            peerPubJwk = JSON.parse(peerPubJwk);
+          }
           const derived = await deriveSharedKey(activeConvoId, peerPubJwk);
           setSharedKey(derived);
           setE2eReady(true);

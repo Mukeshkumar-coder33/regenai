@@ -26,7 +26,11 @@ const notificationSchema = new mongoose.Schema({
       'project',
       'scrum',
       'holiday',
-      'leave'
+      'leave',
+      'sales_created',
+      'sales',
+      'subscription_expiry',
+      'subscription'
     ],
     default: 'general'
   },

@@ -9,7 +9,9 @@ import {
   useGetCompanyPolicyReviews,
   useAllowEmployeeWorkForward,
   useGetProjects,
-  useGetAllTasks
+  useGetAllTasks,
+  useGetSalesSettings,
+  useUpdateSalesSettings
 } from '../../hooks/useQueries';
 import { cn, hasUserRole, getUserRoleKey, authFetch } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -91,6 +93,8 @@ If you have any queries regarding any of our terms, please contact the administr
 export default function CompanyModule({ userProfile }) {
   const queryClient = useQueryClient();
   const { data: initialInfo } = useGetCompanyInfo();
+  const { data: salesSettings } = useGetSalesSettings();
+  const updateSalesSettings = useUpdateSalesSettings();
   const { data: companies = [] } = useGetAllCompanies();
   const createCompany = useCreateCompany();
   const updateCompany = useUpdateCompany();
@@ -1149,6 +1153,54 @@ export default function CompanyModule({ userProfile }) {
                     </Button>
                   )}
                 </div>
+
+                {/* Sales Management Module Toggle Card */}
+                {(isAdmin || isOwner) && (
+                  <div className="md:col-span-2 p-4 rounded-2xl border border-border bg-secondary/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                          <TrendingUp className="w-4 h-4 text-[#0D9488]" />
+                          Enable Sales Module
+                        </span>
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                          salesSettings?.enabled
+                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                            : 'bg-muted text-muted-foreground border-border'
+                        }`}>
+                          {salesSettings?.enabled ? 'Enabled' : 'Disabled'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        When enabled, employees can record daily sales and managers can view Sales analytics & Excel reports.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={updateSalesSettings.isPending}
+                      onClick={async () => {
+                        try {
+                          const next = !(salesSettings?.enabled === true);
+                          await updateSalesSettings.mutateAsync({ enabled: next });
+                          toast.success(`Sales Module ${next ? 'enabled' : 'disabled'}`);
+                        } catch (err) {
+                          toast.error(err.message || 'Failed to update Sales setting');
+                        }
+                      }}
+                      className={salesSettings?.enabled
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-xs h-8.5 px-4 shrink-0'
+                        : 'bg-secondary hover:bg-secondary/80 text-foreground border border-border font-semibold rounded-xl text-xs h-8.5 px-4 shrink-0'
+                      }
+                    >
+                      {updateSalesSettings.isPending
+                        ? 'Updating...'
+                        : salesSettings?.enabled
+                          ? 'Turn Off Sales'
+                          : 'Enable Sales'}
+                    </Button>
+                  </div>
+                )}
                 {/* Company Logo / Profile Picture (Mandatory) */}
                 <div className="md:col-span-2 flex flex-col items-center justify-center p-4 border-2 border-dashed rounded-2xl bg-secondary/20 border-border/80 hover:border-primary/50 transition-colors">
                   <div 

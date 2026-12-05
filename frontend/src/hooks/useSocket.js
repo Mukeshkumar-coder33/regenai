@@ -36,6 +36,9 @@ const EVENT_TO_QUERY_KEYS = {
   'notification:clear_all': [['notifications']],
   'meeting:started':     [['notifications']],
   'payroll:change':      [['payroll'], ['payrolls'], ['payroll-preview'], ['payroll-report'], ['notifications']],
+  'sales:change':        [['sales'], ['notifications']],
+  'sales:settings_updated': [['sales'], ['companyInfo']],
+  'subscription:updated': [['subscription'], ['companyInfo']],
 };
 
 let globalSocket = null;

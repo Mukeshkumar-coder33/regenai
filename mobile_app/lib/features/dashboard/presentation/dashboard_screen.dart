@@ -21,6 +21,11 @@ import '../../profile/presentation/profile_view.dart';
 import '../../profile/presentation/settings_view.dart';
 import '../../superadmin/presentation/superadmin_dashboard_view.dart';
 import '../../tasks/presentation/tasks_view.dart';
+import '../../sales/data/sales_service.dart';
+import '../../sales/presentation/employee_sales_view.dart';
+import '../../subscription/data/subscription_model.dart';
+import '../../subscription/data/subscription_service.dart';
+import '../../subscription/presentation/company_subscription_view.dart';
 import 'dashboard_navigation.dart';
 import 'employee_dashboard_view.dart';
 import 'employee_payroll_view.dart';
@@ -61,11 +66,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
   );
   String? _overridePageId;
   bool _messengerInChat = false;
+  final Map<String, Widget> _cachedPages = {};
+  final List<String> _visitedPageIds = [];
 
   final PolicyService _policyService = PolicyService();
   EmployeePolicyStatus? _policyStatus;
   bool _isLoadingPolicy = false;
   bool _isPolicySubmitting = false;
+  SubscriptionStateModel? _subscriptionState;
 
   String get _roleStorageKey =>
       RoleMenuRegistry.getRoleStorageKey(_currentUser);
@@ -86,6 +94,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void initState() {
     super.initState();
     _currentUser = widget.user;
+    SalesService().getSettings().then((_) {
+      if (mounted) setState(() {});
+    });
+    if (!_currentUser.isSuperAdmin && !_currentUser.isCompanyAdmin) {
+      SubscriptionService().getStatus().then((st) {
+        if (mounted) setState(() => _subscriptionState = st);
+      }).catchError((_) {});
+    }
     if (!_currentUser.isCompanyAdmin) {
       DashboardNavigation.navigateToPage = _navigateToPage;
       if (DashboardNavigation.pendingTargetPage != null) {
@@ -224,6 +240,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
     });
   }
 
+  Widget _buildLazyCachedBody(String pageId) {
+    if (pageId == 'messenger') {
+      return _buildPageById(pageId);
+    }
+    if (!_cachedPages.containsKey(pageId)) {
+      _cachedPages[pageId] = _buildPageById(pageId);
+      _visitedPageIds.add(pageId);
+    }
+    final activeIdx = _visitedPageIds.indexOf(pageId);
+    return IndexedStack(
+      index: activeIdx < 0 ? 0 : activeIdx,
+      children: _visitedPageIds.map((id) => _cachedPages[id]!).toList(),
+    );
+  }
+
   Widget _buildPageById(String pageId) {
     switch (pageId) {
       case 'home':
@@ -294,6 +325,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
           embedded: true,
           onBack: () => _navigateToPage('home'),
         );
+      case 'sales':
+        return EmployeeSalesView(
+          key: ValueKey('page_sales_${_effectiveUserId}_${_currentUser.role}'),
+          onOpenDrawer: _openDrawer,
+        );
       case 'settings':
         return SettingsView(
           key: ValueKey(
@@ -356,6 +392,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     // Mandatory Employee Policy Barrier (Locked until acknowledged or owner allows)
     if (!_currentUser.isSuperAdmin &&
+        _subscriptionState != null &&
+        !_subscriptionState!.subscription.isEntitled) {
+      return SubscriptionGateOverlay(
+        state: _subscriptionState!,
+        isCompanyAdmin: false,
+        onLogout: _handleLogout,
+        onStateUpdated: (updated) {
+          if (mounted) setState(() => _subscriptionState = updated);
+        },
+      );
+    }
+
+    if (!_currentUser.isSuperAdmin &&
         _policyStatus != null &&
         (_policyStatus!.hasBlockedPolicy ||
             _policyStatus!.pendingPolicies.isNotEmpty)) {
@@ -374,7 +423,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         currentTabIndex: _currentTabIndex,
         currentPageId: _activePageId,
       ),
-      body: _buildPageById(_activePageId),
+      body: _buildLazyCachedBody(_activePageId),
       bottomNavigationBar:
           (_overridePageId != null ||
               (_activePageId == 'messenger' && _messengerInChat))

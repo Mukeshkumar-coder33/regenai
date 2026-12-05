@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import '../../../core/network/shared_http_client.dart';
 import '../../../app/app_config.dart';
 import '../../auth/data/user_model.dart';
 import 'calendar_event_model.dart';
@@ -9,7 +10,7 @@ import 'holiday_model.dart';
 class CalendarService {
   final http.Client _client;
 
-  CalendarService({http.Client? client}) : _client = client ?? http.Client();
+  CalendarService({http.Client? client}) : _client = client ?? SharedHttpClient.instance;
 
   /// Fetch company events & official holidays based on logged-in role
   Future<List<CalendarEventModel>> fetchEvents({

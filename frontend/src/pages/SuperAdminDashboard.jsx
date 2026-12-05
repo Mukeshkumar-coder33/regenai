@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { Toaster } from '@/components/ui/sonner';
 import { authFetch, cn, hasUserRole, getUserRoleKey } from '@/lib/utils';
 import { apiFetch } from '@/lib/backendConfig';
+import SuperAdminSubscriptionModule from '../components/modules/SuperAdminSubscriptionModule';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -75,7 +76,7 @@ export const COMPANY_CATEGORIES = {
   healthcare: 'Healthcare',
 };
 
-export const VALID_SA_TABS = ['dashboard', 'companies', 'users', 'calendar', 'payments', 'analytics', 'system', 'profile'];
+export const VALID_SA_TABS = ['dashboard', 'companies', 'users', 'calendar', 'payments', 'subscriptions', 'analytics', 'system', 'profile'];
 
 export const getInitialSaTab = () => {
   if (typeof window === 'undefined') return 'dashboard';
@@ -546,6 +547,7 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
           <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'users'} icon={Users} label="Global Users" onClick={() => navigateToTab('users')} />
           <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'calendar'} icon={Calendar} label="Calendar" onClick={() => navigateToTab('calendar')} />
           <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'payments'} icon={CreditCard} label="Payments" onClick={() => navigateToTab('payments')} />
+          <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'subscriptions'} icon={CreditCard} label="Subscriptions & Ledger" onClick={() => navigateToTab('subscriptions')} />
           <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'analytics'} icon={TrendingUp} label="Analytics" onClick={() => navigateToTab('analytics')} />
           <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'system'} icon={Settings} label="System Control" onClick={() => navigateToTab('system')} />
           
@@ -626,6 +628,9 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
                       <SidebarItem active={activeTab === 'payments'} icon={CreditCard} label="Payments" onClick={() => navigateToTab('payments')} />
                     </SheetClose>
                     <SheetClose asChild>
+                      <SidebarItem active={activeTab === 'subscriptions'} icon={CreditCard} label="Subscriptions & Ledger" onClick={() => navigateToTab('subscriptions')} />
+                    </SheetClose>
+                    <SheetClose asChild>
                       <SidebarItem active={activeTab === 'analytics'} icon={TrendingUp} label="Analytics" onClick={() => navigateToTab('analytics')} />
                     </SheetClose>
                     <SheetClose asChild>
@@ -684,6 +689,11 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
                   payments: {
                     title: 'Payments & Financials',
                     subtitle: 'Organization-wide payroll records, financial logs, and billing audits.',
+                    icon: CreditCard,
+                  },
+                  subscriptions: {
+                    title: 'Subscriptions & Ledger',
+                    subtitle: 'Company plans, Razorpay transactions, invoices, and revenue reports.',
                     icon: CreditCard,
                   },
                   analytics: {
@@ -836,6 +846,7 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
             </div>
           )}
           {activeTab === 'payments' && <TabPayments dbCompanies={dbCompanies} dbUsers={dbUsers} selectedYear={selectedYear} />}
+          {activeTab === 'subscriptions' && <SuperAdminSubscriptionModule />}
           {activeTab === 'analytics' && (
             <TabAnalytics 
               dbCompanies={dbCompanies} 

@@ -58,8 +58,10 @@ export function globalInputValidator(req, res, next) {
 
     if (payload.month && typeof payload.month === 'string' && payload.month !== 'all') {
       const monthTrim = payload.month.trim();
-      if (monthTrim && !MONTH_REGEX.test(monthTrim) && !/^\d{4}$/.test(monthTrim)) {
-        // Allow YYYY or YYYY-MM
+      const isNumericMonthWithYear =
+        payload.year !== undefined && /^(0?[1-9]|1[0-2])$/.test(monthTrim);
+      if (monthTrim && !MONTH_REGEX.test(monthTrim) && !/^\d{4}$/.test(monthTrim) && !isNumericMonthWithYear) {
+        // Allow YYYY, YYYY-MM, or 1-12 when year is provided
         return res.status(400).json({ message: 'Invalid month format (expected YYYY-MM)' });
       }
     }

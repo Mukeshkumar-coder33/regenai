@@ -96,11 +96,25 @@ class RoleMenuRegistry {
       activeIcon: Icons.payments_rounded,
     ),
     RoleMenuItem(
+      id: 'sales',
+      label: 'Sales',
+      subtitle: 'Employee & monthly sales',
+      icon: Icons.trending_up_outlined,
+      activeIcon: Icons.trending_up_rounded,
+    ),
+    RoleMenuItem(
       id: 'reports',
       label: 'Reports',
       subtitle: 'Workforce analytics & summaries',
       icon: Icons.bar_chart_rounded,
       activeIcon: Icons.bar_chart_rounded,
+    ),
+    RoleMenuItem(
+      id: 'subscription',
+      label: 'Subscription',
+      subtitle: 'Plan, billing & invoices',
+      icon: Icons.credit_card_outlined,
+      activeIcon: Icons.credit_card_rounded,
     ),
     RoleMenuItem(
       id: 'settings',
@@ -174,6 +188,13 @@ class RoleMenuRegistry {
       activeIcon: Icons.payments_rounded,
     ),
     RoleMenuItem(
+      id: 'sales',
+      label: 'Sales',
+      subtitle: 'Daily & monthly product sales',
+      icon: Icons.trending_up_outlined,
+      activeIcon: Icons.trending_up_rounded,
+    ),
+    RoleMenuItem(
       id: 'settings',
       label: 'Settings',
       subtitle: 'Appearance & app settings',
@@ -235,6 +256,13 @@ class RoleMenuRegistry {
       subtitle: 'Platform directory',
       icon: Icons.groups_outlined,
       activeIcon: Icons.groups_rounded,
+    ),
+    RoleMenuItem(
+      id: 'subscriptions',
+      label: 'Subscriptions & Ledger',
+      subtitle: 'Company plans, payments & revenue',
+      icon: Icons.credit_card_outlined,
+      activeIcon: Icons.credit_card_rounded,
     ),
     RoleMenuItem(
       id: 'settings',

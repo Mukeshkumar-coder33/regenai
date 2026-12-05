@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import '../../../core/network/shared_http_client.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../../app/app_config.dart';
@@ -13,7 +14,7 @@ import '../../auth/data/auth_service.dart';
 class PayrollService {
   final http.Client _client;
 
-  PayrollService({http.Client? client}) : _client = client ?? http.Client();
+  PayrollService({http.Client? client}) : _client = client ?? SharedHttpClient.instance;
 
   Future<Map<String, String>> _getHeaders() async {
     final token = await SessionStorage.getToken();

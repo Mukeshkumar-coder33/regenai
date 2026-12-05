@@ -491,8 +491,12 @@ class VoiceMessagePlayer extends StatefulWidget {
 class _VoiceMessagePlayerState extends State<VoiceMessagePlayer> {
   final AudioPlayer _player = AudioPlayer();
   bool _isPlaying = false;
+  bool _isLoadingAudio = false;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
+  String? _cachedLocalPath;
+  Uint8List? _cachedBytes;
+  String? _cachedMime;
 
   @override
   void initState() {
@@ -500,6 +504,16 @@ class _VoiceMessagePlayerState extends State<VoiceMessagePlayer> {
     if (widget.durationSeconds != null && widget.durationSeconds! > 0) {
       _duration = Duration(seconds: widget.durationSeconds!);
     }
+    _player.setAudioContext(
+      AudioContext(
+        android: const AudioContextAndroid(
+          isSpeakerphoneOn: true,
+          contentType: AndroidContentType.music,
+          usageType: AndroidUsageType.media,
+          audioFocus: AndroidAudioFocus.gain,
+        ),
+      ),
+    ).catchError((_) {});
     _player.onDurationChanged.listen((d) {
       if (mounted) setState(() => _duration = d);
     });
@@ -522,8 +536,22 @@ class _VoiceMessagePlayerState extends State<VoiceMessagePlayer> {
     super.dispose();
   }
 
+  String _inferAudioMime(String urlOrMime, {String? headerMime}) {
+    if (headerMime != null && headerMime.trim().isNotEmpty && headerMime != 'application/octet-stream') {
+      return headerMime.split(';').first.trim();
+    }
+    final lower = urlOrMime.toLowerCase();
+    if (lower.contains('.m4a') || lower.contains('audio/mp4')) return 'audio/mp4';
+    if (lower.contains('.webm') || lower.contains('audio/webm')) return 'audio/webm';
+    if (lower.contains('.ogg') || lower.contains('audio/ogg')) return 'audio/ogg';
+    if (lower.contains('.wav') || lower.contains('audio/wav')) return 'audio/wav';
+    if (lower.contains('.mp3') || lower.contains('audio/mp3') || lower.contains('audio/mpeg')) return 'audio/mpeg';
+    if (lower.contains('.aac') || lower.contains('audio/aac')) return 'audio/aac';
+    return 'audio/mp4';
+  }
+
   Future<void> _togglePlay() async {
-    if (widget.audioUrl.isEmpty) return;
+    if (widget.audioUrl.isEmpty || _isLoadingAudio) return;
     try {
       if (_isPlaying) {
         await _player.pause();
@@ -532,16 +560,63 @@ class _VoiceMessagePlayerState extends State<VoiceMessagePlayer> {
         if (widget.audioUrl.startsWith('data:')) {
           final comma = widget.audioUrl.indexOf(',');
           if (comma > 0) {
+            final header = widget.audioUrl.substring(5, comma);
+            final mime = _inferAudioMime(header.split(';').first);
             final bytes = base64Decode(widget.audioUrl.substring(comma + 1));
-            await _player.play(BytesSource(bytes));
+            await _player.play(BytesSource(bytes, mimeType: mime));
           }
         } else {
-          await _player.play(UrlSource(widget.audioUrl));
+          if (_cachedLocalPath != null && !kIsWeb && File(_cachedLocalPath!).existsSync()) {
+            await _player.play(DeviceFileSource(_cachedLocalPath!, mimeType: _cachedMime));
+          } else if (_cachedBytes != null) {
+            await _player.play(BytesSource(_cachedBytes!, mimeType: _cachedMime));
+          } else {
+            if (mounted) setState(() => _isLoadingAudio = true);
+            try {
+              final resp = await http.get(Uri.parse(widget.audioUrl)).timeout(const Duration(seconds: 20));
+              if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
+                final mime = _inferAudioMime(
+                  widget.audioUrl,
+                  headerMime: resp.headers['content-type'],
+                );
+                _cachedMime = mime;
+                if (kIsWeb) {
+                  _cachedBytes = resp.bodyBytes;
+                  await _player.play(BytesSource(_cachedBytes!, mimeType: mime));
+                } else {
+                  final dir = await getTemporaryDirectory();
+                  final ext = mime.contains('webm')
+                      ? 'webm'
+                      : (mime.contains('ogg')
+                          ? 'ogg'
+                          : (mime.contains('wav')
+                              ? 'wav'
+                              : (mime.contains('mpeg') || mime.contains('mp3') ? 'mp3' : 'm4a')));
+                  final file = File('${dir.path}/regen_play_${widget.audioUrl.hashCode}.$ext');
+                  await file.writeAsBytes(resp.bodyBytes, flush: true);
+                  _cachedLocalPath = file.path;
+                  await _player.play(DeviceFileSource(file.path, mimeType: mime));
+                }
+              } else {
+                await _player.play(UrlSource(widget.audioUrl));
+              }
+            } catch (_) {
+              await _player.play(UrlSource(widget.audioUrl));
+            } finally {
+              if (mounted) setState(() => _isLoadingAudio = false);
+            }
+          }
         }
         if (mounted) setState(() => _isPlaying = true);
       }
-    } catch (_) {
-      if (mounted) setState(() => _isPlaying = false);
+    } catch (e) {
+      print('[ReGenVoice] play error: $e url=${widget.audioUrl}');
+      if (mounted) {
+        setState(() {
+          _isPlaying = false;
+          _isLoadingAudio = false;
+        });
+      }
     }
   }
 

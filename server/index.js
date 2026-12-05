@@ -28,6 +28,12 @@ import holidayRoutes from './routes/holidays.js';
 import payrollRoutes from './routes/payroll.js';
 import policyRoutes from './routes/policyRoutes.js';
 import projectRoutes from './routes/projects.js';
+import salesRoutes from './routes/sales.js';
+import subscriptionRoutes from './routes/subscription.js';
+import superAdminSubscriptionRoutes from './routes/superAdminSubscription.js';
+import { razorpayWebhookHandler } from './controllers/subscriptionController.js';
+import { requireActiveSubscription } from './middleware/subscriptionAuth.js';
+import { runSubscriptionExpiryJob } from './services/subscriptionExpiryJob.js';
 import supportRoutes from './routes/support.js';
 import { runBirthdayReminderJob } from './controllers/notificationController.js';
 import { finalizeDayEndAttendance } from './controllers/attendanceController.js';
@@ -108,6 +114,13 @@ app.use(cors({
   },
   credentials: true,
 }));
+// Razorpay webhook must receive raw JSON body before express.json() for HMAC verification
+app.post(
+  '/api/subscription/webhook/razorpay',
+  express.raw({ type: 'application/json' }),
+  razorpayWebhookHandler
+);
+
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 app.use(globalInputValidator);
@@ -351,6 +364,13 @@ async function runDbInit() {
     // no-op
   }
 
+  try {
+    await runSubscriptionExpiryJob();
+    pushLog('CRON', 'Subscription expiry reminder job initialized');
+  } catch {
+    // no-op
+  }
+
   const scheduleDaily = () => {
     const now = new Date();
     const next = new Date(now);
@@ -361,6 +381,12 @@ async function runDbInit() {
       try {
         await runBirthdayReminderJob();
         pushLog('CRON', 'Daily birthday reminder job executed');
+      } catch {
+        // no-op
+      }
+      try {
+        await runSubscriptionExpiryJob();
+        pushLog('CRON', 'Daily subscription expiry reminder job executed');
       } catch {
         // no-op
       }
@@ -1202,21 +1228,24 @@ app.post(['/api/company/:companyId/logo', '/api/company/logo'], (req, res, next)
 });
 
 // Protected API routes (all behind verifyToken + companyScope + maintenanceCheck)
+app.use('/api/subscription', subscriptionRoutes);
+app.use('/api/superadmin/subscriptions', superAdminSubscriptionRoutes);
 app.use('/api/users', userRoutes);
-app.use('/api/tasks', taskRoutes);
-app.use('/api/attendance', attendanceRoutes);
+app.use('/api/tasks', requireActiveSubscription, taskRoutes);
+app.use('/api/attendance', requireActiveSubscription, attendanceRoutes);
 app.use('/api/company', companyRoutes);
 app.use('/api/companies', companyRoutes);
-app.use('/api/leaves', leavesRoutes);
+app.use('/api/leaves', requireActiveSubscription, leavesRoutes);
 app.use('/api/notifications', notificationRoutes);
-app.use('/api/messages', messageRoutes);
-app.use('/api/dm', dmRoutes);
-app.use('/api/meeting-notes', meetingNoteRoutes);
-app.use('/api/scrum', scrumRoutes);
-app.use('/api/holidays', holidayRoutes);
-app.use('/api/payroll', payrollRoutes);
-app.use('/api/policies', policyRoutes);
-app.use('/api/projects', projectRoutes);
+app.use('/api/messages', requireActiveSubscription, messageRoutes);
+app.use('/api/dm', requireActiveSubscription, dmRoutes);
+app.use('/api/meeting-notes', requireActiveSubscription, meetingNoteRoutes);
+app.use('/api/scrum', requireActiveSubscription, scrumRoutes);
+app.use('/api/holidays', requireActiveSubscription, holidayRoutes);
+app.use('/api/payroll', requireActiveSubscription, payrollRoutes);
+app.use('/api/policies', requireActiveSubscription, policyRoutes);
+app.use('/api/projects', requireActiveSubscription, projectRoutes);
+app.use('/api/sales', requireActiveSubscription, salesRoutes);
 app.use('/api/support', supportRoutes);
 
 // === SuperAdmin Deploy Endpoints ===

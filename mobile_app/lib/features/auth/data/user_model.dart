@@ -19,6 +19,7 @@ class UserModel {
   final String? authSource;
   final String? joiningDate;
   final String? dateOfBirth;
+  final String? salary;
   final String? createdAt;
   final List<String> navSlots;
 
@@ -40,6 +41,7 @@ class UserModel {
     this.authSource,
     this.joiningDate,
     this.dateOfBirth,
+    this.salary,
     this.createdAt,
     this.navSlots = const [],
   });
@@ -65,6 +67,7 @@ class UserModel {
       authSource: json['authSource']?.toString(),
       joiningDate: json['joiningDate']?.toString(),
       dateOfBirth: (json['dateOfBirth'] ?? json['dob'])?.toString(),
+      salary: json['salary']?.toString(),
       createdAt: json['createdAt']?.toString(),
       navSlots: (json['navSlots'] is List)
           ? (json['navSlots'] as List).map((e) => e.toString()).toList()
@@ -92,6 +95,7 @@ class UserModel {
       'authSource': authSource,
       'joiningDate': joiningDate,
       'dateOfBirth': dateOfBirth,
+      'salary': salary,
       'createdAt': createdAt,
       'navSlots': navSlots,
     };
@@ -115,6 +119,7 @@ class UserModel {
     String? authSource,
     String? joiningDate,
     String? dateOfBirth,
+    String? salary,
     String? createdAt,
     List<String>? navSlots,
   }) {
@@ -136,6 +141,7 @@ class UserModel {
       authSource: authSource ?? this.authSource,
       joiningDate: joiningDate ?? this.joiningDate,
       dateOfBirth: dateOfBirth ?? this.dateOfBirth,
+      salary: salary ?? this.salary,
       createdAt: createdAt ?? this.createdAt,
       navSlots: navSlots ?? this.navSlots,
     );

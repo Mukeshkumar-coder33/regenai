@@ -1078,7 +1078,7 @@ export default function AttendanceModule({ userProfile }) {
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-emerald-100 uppercase tracking-wider">{format(currentTime, 'EEEE')}</span>
               <div className="flex items-center gap-1 text-[11px] text-emerald-100 bg-white/10 px-2 py-0.5 rounded-full backdrop-blur-xs">
-                <MapPin className="h-3 w-3" /> Shift {workSchedule.checkInTime}–{workSchedule.checkOutTime}
+                <MapPin className="h-3 w-3" /> Shift {workSchedule.checkInTime}–{workSchedule.checkOutTime} ({workSchedule.workingHours}h)
               </div>
             </div>
             <div className="my-3">
@@ -1122,7 +1122,7 @@ export default function AttendanceModule({ userProfile }) {
                 "w-1.5 h-1.5 rounded-full",
                 isCheckedIn && !isCheckedOut ? "bg-emerald-500 animate-pulse" : "bg-muted-foreground"
               )} />
-              <span>{isCheckedIn && !isCheckedOut ? "Currently logging active shift" : "Shift idle"}</span>
+              <span>{isCheckedIn && !isCheckedOut ? "Currently logging active shift" : `Required: ${workSchedule.workingHours}h/day`}</span>
             </div>
           </Card>
 
@@ -1582,7 +1582,20 @@ export default function AttendanceModule({ userProfile }) {
                   type="time"
                   required
                   value={scheduleForm.checkInTime}
-                  onChange={(e) => setScheduleForm({ ...scheduleForm, checkInTime: e.target.value })}
+                  onChange={(e) => {
+                    const nextIn = e.target.value;
+                    setScheduleForm((prev) => {
+                      const next = { ...prev, checkInTime: nextIn };
+                      const [ih, im] = (nextIn || '').split(':').map(Number);
+                      const [oh, om] = (prev.checkOutTime || '').split(':').map(Number);
+                      if (!isNaN(ih) && !isNaN(im) && !isNaN(oh) && !isNaN(om)) {
+                        let mins = (oh * 60 + om) - (ih * 60 + im);
+                        if (mins <= 0) mins += 24 * 60;
+                        next.workingHours = String(Math.round((mins / 60) * 100) / 100);
+                      }
+                      return next;
+                    });
+                  }}
                   className="font-mono text-xs bg-white dark:bg-background text-[#1F2937] dark:text-slate-100 border-border"
                 />
                 <p className="text-[10px] text-[#64748B] dark:text-slate-400">Clock-in past this is marked Late</p>
@@ -1594,7 +1607,20 @@ export default function AttendanceModule({ userProfile }) {
                   type="time"
                   required
                   value={scheduleForm.checkOutTime}
-                  onChange={(e) => setScheduleForm({ ...scheduleForm, checkOutTime: e.target.value })}
+                  onChange={(e) => {
+                    const nextOut = e.target.value;
+                    setScheduleForm((prev) => {
+                      const next = { ...prev, checkOutTime: nextOut };
+                      const [ih, im] = (prev.checkInTime || '').split(':').map(Number);
+                      const [oh, om] = (nextOut || '').split(':').map(Number);
+                      if (!isNaN(ih) && !isNaN(im) && !isNaN(oh) && !isNaN(om)) {
+                        let mins = (oh * 60 + om) - (ih * 60 + im);
+                        if (mins <= 0) mins += 24 * 60;
+                        next.workingHours = String(Math.round((mins / 60) * 100) / 100);
+                      }
+                      return next;
+                    });
+                  }}
                   className="font-mono text-xs bg-white dark:bg-background text-[#1F2937] dark:text-slate-100 border-border"
                 />
                 <p className="text-[10px] text-[#64748B] dark:text-slate-400">End of shift timing</p>

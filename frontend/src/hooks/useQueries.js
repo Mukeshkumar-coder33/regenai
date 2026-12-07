@@ -1322,8 +1322,11 @@ export function useGetAttendanceReport(filters = {}, enabled = true) {
   if (filters.month) params.set('month', filters.month);
   if (filters.year) params.set('year', filters.year);
   if (filters.department && filters.department !== 'all') params.set('department', filters.department);
+  if (filters.employeeId && filters.employeeId !== 'all') params.set('employeeId', filters.employeeId);
   if (filters.status && filters.status !== 'all') params.set('status', filters.status);
   if (filters.search) params.set('search', filters.search);
+  if (filters.page) params.set('page', String(filters.page));
+  if (filters.limit) params.set('limit', String(filters.limit));
 
   return useQuery({
     queryKey: ['attendance', 'report', filters],
@@ -1369,8 +1372,11 @@ export function useGetPayrollReport(filters = {}, enabled = true) {
   if (filters.month) params.set('month', filters.month);
   if (filters.year) params.set('year', filters.year);
   if (filters.department && filters.department !== 'all') params.set('department', filters.department);
+  if (filters.employeeId && filters.employeeId !== 'all') params.set('employeeId', filters.employeeId);
   if (filters.status && filters.status !== 'all') params.set('status', filters.status);
   if (filters.search) params.set('search', filters.search);
+  if (filters.page) params.set('page', String(filters.page));
+  if (filters.limit) params.set('limit', String(filters.limit));
 
   return useQuery({
     queryKey: ['payroll', 'report', filters],
@@ -1411,11 +1417,17 @@ export function useGetSchedulesReport(filters = {}, enabled = true) {
   const params = new URLSearchParams();
   if (filters.period) params.set('period', filters.period);
   if (filters.date) params.set('date', filters.date);
+  if (filters.startDate) params.set('startDate', filters.startDate);
+  if (filters.endDate) params.set('endDate', filters.endDate);
   if (filters.month) params.set('month', filters.month);
   if (filters.year) params.set('year', filters.year);
+  if (filters.scope) params.set('scope', filters.scope);
   if (filters.department && filters.department !== 'all') params.set('department', filters.department);
+  if (filters.employeeId && filters.employeeId !== 'all') params.set('employeeId', filters.employeeId);
   if (filters.status && filters.status !== 'all') params.set('status', filters.status);
   if (filters.search) params.set('search', filters.search);
+  if (filters.page) params.set('page', String(filters.page));
+  if (filters.limit) params.set('limit', String(filters.limit));
 
   return useQuery({
     queryKey: ['tasks', 'report', filters],
@@ -1429,6 +1441,98 @@ export function useGetSchedulesReport(filters = {}, enabled = true) {
     },
     enabled: enabled,
   });
+}
+
+export function useGetProjectReport(filters = {}, enabled = true) {
+  const params = new URLSearchParams();
+  if (filters.period) params.set('period', filters.period);
+  if (filters.date) params.set('date', filters.date);
+  if (filters.startDate) params.set('startDate', filters.startDate);
+  if (filters.endDate) params.set('endDate', filters.endDate);
+  if (filters.month) params.set('month', filters.month);
+  if (filters.year) params.set('year', filters.year);
+  if (filters.department && filters.department !== 'all') params.set('department', filters.department);
+  if (filters.employeeId && filters.employeeId !== 'all') params.set('employeeId', filters.employeeId);
+  if (filters.status && filters.status !== 'all') params.set('status', filters.status);
+  if (filters.search) params.set('search', filters.search);
+  if (filters.page) params.set('page', String(filters.page));
+  if (filters.limit) params.set('limit', String(filters.limit));
+
+  return useQuery({
+    queryKey: ['projects', 'report', filters],
+    queryFn: async () => {
+      const res = await authFetch(`/api/projects/report?${params.toString()}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to fetch project report');
+      }
+      return res.json();
+    },
+    enabled: enabled,
+  });
+}
+
+export function useSendProjectReport() {
+  return useMutation({
+    mutationFn: async (payload) => {
+      const res = await authFetch('/api/projects/send-report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to send project report');
+      }
+      return res.json();
+    },
+  });
+}
+
+export async function downloadCompanyReportExcel(reportType, filters = {}) {
+  const endpointMap = {
+    attendance: '/api/attendance/report',
+    payments: '/api/payroll/report',
+    payroll: '/api/payroll/report',
+    schedules: '/api/tasks/report',
+    tasks: '/api/tasks/report',
+    projects: '/api/projects/report',
+  };
+  const endpoint = endpointMap[reportType] || '/api/attendance/report';
+  const params = new URLSearchParams();
+  params.set('format', 'xlsx');
+  params.set('limit', 'all');
+  if (filters.period) params.set('period', filters.period);
+  if (filters.date) params.set('date', filters.date);
+  if (filters.startDate) params.set('startDate', filters.startDate);
+  if (filters.endDate) params.set('endDate', filters.endDate);
+  if (filters.month) params.set('month', filters.month);
+  if (filters.year) params.set('year', filters.year);
+  if (filters.scope) params.set('scope', filters.scope);
+  if (filters.department && filters.department !== 'all') params.set('department', filters.department);
+  if (filters.employeeId && filters.employeeId !== 'all') params.set('employeeId', filters.employeeId);
+  if (filters.status && filters.status !== 'all') params.set('status', filters.status);
+  if (filters.search) params.set('search', filters.search);
+
+  const res = await authFetch(`${endpoint}?${params.toString()}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || 'Failed to download Excel report');
+  }
+  const blob = await res.blob();
+  const disposition = res.headers.get('content-disposition') || '';
+  const match = /filename="?([^"]+)"?/i.exec(disposition);
+  const filename = match?.[1] || `ReGen_${reportType}_Report.xlsx`;
+
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.URL.revokeObjectURL(url);
+  return filename;
 }
 
 export function useSendSchedulesReport() {
@@ -1477,6 +1581,139 @@ export function useAcceptPolicy() {
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || 'Failed to accept policy');
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['policies'] });
+    },
+  });
+}
+
+export function useAcceptAllPolicies() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const res = await authFetch('/api/policies/accept-all', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agreed: true }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to accept policies');
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['policies'] });
+    },
+  });
+}
+
+export function useGetCompanyPolicies(enabled = true) {
+  return useQuery({
+    queryKey: ['policies', 'manage'],
+    queryFn: async () => {
+      const res = await authFetch('/api/policies');
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to load company policies');
+      }
+      return res.json();
+    },
+    enabled,
+  });
+}
+
+export function useGetPublishedPolicies(enabled = true) {
+  return useQuery({
+    queryKey: ['policies', 'published'],
+    queryFn: async () => {
+      const res = await authFetch('/api/policies/published');
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to load published policies');
+      }
+      return res.json();
+    },
+    enabled,
+  });
+}
+
+export function useCreateCompanyPolicy() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload) => {
+      const res = await authFetch('/api/policies', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to create policy');
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['policies'] });
+    },
+  });
+}
+
+export function useUpdateCompanyPolicy() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ policyId, ...payload }) => {
+      const res = await authFetch(`/api/policies/${policyId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to update policy');
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['policies'] });
+    },
+  });
+}
+
+export function usePublishCompanyPolicy() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ policyId, bumpVersion = false }) => {
+      const res = await authFetch(`/api/policies/${policyId}/publish`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bumpVersion }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to publish policy');
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['policies'] });
+    },
+  });
+}
+
+export function useDeleteCompanyPolicy() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (policyId) => {
+      const res = await authFetch(`/api/policies/${policyId}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to delete policy');
       }
       return res.json();
     },
@@ -1791,13 +2028,22 @@ export function useGetCompanyEmployeeSales(employeeId, { month, year, page = 1, 
 
 export function useGetCompanySalesReports(filters = {}, options = {}) {
   const params = new URLSearchParams();
-  if (filters.allTime) {
+  if (filters.period) params.set('period', filters.period);
+  if (filters.allTime || filters.period === 'all') {
     params.set('allTime', 'true');
+  } else if (filters.fullYear || filters.period === 'year') {
+    params.set('fullYear', 'true');
+    if (filters.year) params.set('year', String(filters.year));
   } else {
+    if (filters.date) params.set('date', filters.date);
+    if (filters.startDate) params.set('startDate', filters.startDate);
+    if (filters.endDate) params.set('endDate', filters.endDate);
     if (filters.month) params.set('month', String(filters.month));
     if (filters.year) params.set('year', String(filters.year));
   }
   if (filters.employeeId && filters.employeeId !== 'all') params.set('employeeId', filters.employeeId);
+  if (filters.department && filters.department !== 'all') params.set('department', filters.department);
+  if (filters.search) params.set('search', filters.search);
   if (filters.productName) params.set('productName', filters.productName);
   params.set('page', String(filters.page || 1));
   params.set('limit', String(filters.limit || 100));
@@ -1818,13 +2064,22 @@ export function useGetCompanySalesReports(filters = {}, options = {}) {
 
 export async function downloadCompanySalesExcel(filters = {}) {
   const params = new URLSearchParams();
-  if (filters.allTime) {
+  if (filters.period) params.set('period', filters.period);
+  if (filters.allTime || filters.period === 'all') {
     params.set('allTime', 'true');
+  } else if (filters.fullYear || filters.period === 'year') {
+    params.set('fullYear', 'true');
+    if (filters.year) params.set('year', String(filters.year));
   } else {
+    if (filters.date) params.set('date', filters.date);
+    if (filters.startDate) params.set('startDate', filters.startDate);
+    if (filters.endDate) params.set('endDate', filters.endDate);
     if (filters.month) params.set('month', String(filters.month));
     if (filters.year) params.set('year', String(filters.year));
   }
   if (filters.employeeId && filters.employeeId !== 'all') params.set('employeeId', filters.employeeId);
+  if (filters.department && filters.department !== 'all') params.set('department', filters.department);
+  if (filters.search) params.set('search', filters.search);
   if (filters.productName) params.set('productName', filters.productName);
 
   const res = await authFetch(`/api/sales/company/export?${params.toString()}`);

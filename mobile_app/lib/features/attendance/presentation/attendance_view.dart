@@ -298,7 +298,8 @@ class _AttendanceViewState extends State<AttendanceView>
 
         if (mounted) setState(() => _lastMeasuredDistance = dist);
 
-        if (dist > maxAllowed) {
+        final effectiveAllowed = maxAllowed + pos.accuracy.clamp(0.0, 25.0);
+        if (dist > effectiveAllowed) {
           if (mounted) {
             _showGeofenceRestrictedDialog(
               actionName: actionName,
@@ -930,7 +931,7 @@ class _AttendanceViewState extends State<AttendanceView>
                 child: _buildPolicyDetailPill(
                   icon: Icons.timelapse_rounded,
                   label: 'Standard Hours',
-                  value: '${_workSchedule.workingHoursPerDay} hrs / day',
+                  value: '${_workSchedule.workingHoursLabel} hrs / day',
                 ),
               ),
             ],

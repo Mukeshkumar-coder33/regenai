@@ -7,7 +7,7 @@ class WorkScheduleModel {
   final String? companyId;
   final String checkInTime;
   final String checkOutTime;
-  final int workingHoursPerDay;
+  final double workingHoursPerDay;
   final int workingDaysPerWeek;
   final int breakTime; // minutes allowed for official/lunch break
   final int casualBreakTime; // minutes allowed for casual/tea break
@@ -21,7 +21,7 @@ class WorkScheduleModel {
     this.companyId,
     this.checkInTime = '09:30',
     this.checkOutTime = '18:30',
-    this.workingHoursPerDay = 8,
+    this.workingHoursPerDay = 8.0,
     this.workingDaysPerWeek = 5,
     this.breakTime = 60,
     this.casualBreakTime = 15,
@@ -33,8 +33,14 @@ class WorkScheduleModel {
 
   String get shiftStart => checkInTime;
   String get shiftEnd => checkOutTime;
+  String get workingHoursLabel => workingHoursPerDay == workingHoursPerDay.roundToDouble()
+      ? workingHoursPerDay.toInt().toString()
+      : workingHoursPerDay.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
 
-  factory WorkScheduleModel.fromJson(Map<String, dynamic> json) {
+  factory WorkScheduleModel.fromJson(Map<String, dynamic> rawJson) {
+    final json = (rawJson['settings'] is Map<String, dynamic>)
+        ? rawJson['settings'] as Map<String, dynamic>
+        : rawJson;
     List<int> offDays = [0, 6];
     if (json['weeklyOffDays'] is List) {
       offDays = (json['weeklyOffDays'] as List)
@@ -47,7 +53,7 @@ class WorkScheduleModel {
       companyId: json['companyId']?.toString(),
       checkInTime: (json['checkInTime'] ?? '09:30').toString(),
       checkOutTime: (json['checkOutTime'] ?? '18:30').toString(),
-      workingHoursPerDay: _parseInt(json['workingHoursPerDay'], defaultVal: 8),
+      workingHoursPerDay: _parseDouble(json['workingHoursPerDay'], defaultVal: 8.0),
       workingDaysPerWeek: _parseInt(json['workingDaysPerWeek'], defaultVal: 5),
       breakTime: _parseInt(json['breakTime'], defaultVal: 60),
       casualBreakTime: _parseInt(json['casualBreakTime'], defaultVal: 15),

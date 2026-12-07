@@ -33,6 +33,7 @@ import subscriptionRoutes from './routes/subscription.js';
 import superAdminSubscriptionRoutes from './routes/superAdminSubscription.js';
 import { razorpayWebhookHandler } from './controllers/subscriptionController.js';
 import { requireActiveSubscription } from './middleware/subscriptionAuth.js';
+import { requirePolicyCompliance } from './middleware/policyAuth.js';
 import { runSubscriptionExpiryJob } from './services/subscriptionExpiryJob.js';
 import supportRoutes from './routes/support.js';
 import { runBirthdayReminderJob } from './controllers/notificationController.js';
@@ -1231,21 +1232,21 @@ app.post(['/api/company/:companyId/logo', '/api/company/logo'], (req, res, next)
 app.use('/api/subscription', subscriptionRoutes);
 app.use('/api/superadmin/subscriptions', superAdminSubscriptionRoutes);
 app.use('/api/users', userRoutes);
-app.use('/api/tasks', requireActiveSubscription, taskRoutes);
-app.use('/api/attendance', requireActiveSubscription, attendanceRoutes);
+app.use('/api/tasks', requireActiveSubscription, requirePolicyCompliance, taskRoutes);
+app.use('/api/attendance', requireActiveSubscription, requirePolicyCompliance, attendanceRoutes);
 app.use('/api/company', companyRoutes);
 app.use('/api/companies', companyRoutes);
-app.use('/api/leaves', requireActiveSubscription, leavesRoutes);
+app.use('/api/leaves', requireActiveSubscription, requirePolicyCompliance, leavesRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/messages', requireActiveSubscription, messageRoutes);
 app.use('/api/dm', requireActiveSubscription, dmRoutes);
-app.use('/api/meeting-notes', requireActiveSubscription, meetingNoteRoutes);
-app.use('/api/scrum', requireActiveSubscription, scrumRoutes);
-app.use('/api/holidays', requireActiveSubscription, holidayRoutes);
-app.use('/api/payroll', requireActiveSubscription, payrollRoutes);
+app.use('/api/meeting-notes', requireActiveSubscription, requirePolicyCompliance, meetingNoteRoutes);
+app.use('/api/scrum', requireActiveSubscription, requirePolicyCompliance, scrumRoutes);
+app.use('/api/holidays', requireActiveSubscription, requirePolicyCompliance, holidayRoutes);
+app.use('/api/payroll', requireActiveSubscription, requirePolicyCompliance, payrollRoutes);
 app.use('/api/policies', requireActiveSubscription, policyRoutes);
-app.use('/api/projects', requireActiveSubscription, projectRoutes);
-app.use('/api/sales', requireActiveSubscription, salesRoutes);
+app.use('/api/projects', requireActiveSubscription, requirePolicyCompliance, projectRoutes);
+app.use('/api/sales', requireActiveSubscription, requirePolicyCompliance, salesRoutes);
 app.use('/api/support', supportRoutes);
 
 // === SuperAdmin Deploy Endpoints ===

@@ -71,11 +71,15 @@ export function buildMonthDateRange(year, month) {
 
 export function parseMonthYearQuery(query, companyTimezone = 'Asia/Kolkata') {
   const current = getCompanyDateParts(companyTimezone);
+  const rawPeriod = String(query?.period || '').toLowerCase().trim();
+
   const allTime =
+    rawPeriod === 'all' ||
     String(query?.allTime || '').toLowerCase() === 'true' ||
     (String(query?.month || '').toLowerCase() === 'all' && !query?.year);
   if (allTime) {
     return {
+      period: 'all',
       allTime: true,
       fullYear: false,
       year: current.year,
@@ -84,14 +88,87 @@ export function parseMonthYearQuery(query, companyTimezone = 'Asia/Kolkata') {
     };
   }
 
+  if (rawPeriod === 'day') {
+    const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(String(query?.date || '').trim())
+      ? String(query.date).trim()
+      : current.isoDate;
+    const [y, m] = targetDate.split('-').map(Number);
+    return {
+      period: 'day',
+      allTime: false,
+      fullYear: false,
+      year: y,
+      month: m,
+      daysInMonth: 1,
+      startDate: targetDate,
+      endDate: targetDate,
+    };
+  }
+
+  if (rawPeriod === 'week') {
+    let start = /^\d{4}-\d{2}-\d{2}$/.test(String(query?.startDate || '').trim())
+      ? String(query.startDate).trim()
+      : null;
+    let end = /^\d{4}-\d{2}-\d{2}$/.test(String(query?.endDate || '').trim())
+      ? String(query.endDate).trim()
+      : null;
+    if (!start || !end) {
+      const anchorStr = /^\d{4}-\d{2}-\d{2}$/.test(String(query?.date || '').trim())
+        ? String(query.date).trim()
+        : current.isoDate;
+      const [ay, am, ad] = anchorStr.split('-').map(Number);
+      const anchorUtc = new Date(Date.UTC(ay, am - 1, ad));
+      const day = anchorUtc.getUTCDay();
+      const diffToMon = day === 0 ? -6 : 1 - day;
+      const mon = new Date(Date.UTC(ay, am - 1, ad + diffToMon));
+      const sun = new Date(Date.UTC(mon.getUTCFullYear(), mon.getUTCMonth(), mon.getUTCDate() + 6));
+      const pad = (v) => String(v).padStart(2, '0');
+      start = `${mon.getUTCFullYear()}-${pad(mon.getUTCMonth() + 1)}-${pad(mon.getUTCDate())}`;
+      end = `${sun.getUTCFullYear()}-${pad(sun.getUTCMonth() + 1)}-${pad(sun.getUTCDate())}`;
+    }
+    const [y, m] = start.split('-').map(Number);
+    return {
+      period: 'week',
+      allTime: false,
+      fullYear: false,
+      year: y,
+      month: m,
+      daysInMonth: 7,
+      startDate: start,
+      endDate: end,
+    };
+  }
+
+  if (rawPeriod === 'range') {
+    const start = /^\d{4}-\d{2}-\d{2}$/.test(String(query?.startDate || '').trim())
+      ? String(query.startDate).trim()
+      : `${current.year}-01-01`;
+    const end = /^\d{4}-\d{2}-\d{2}$/.test(String(query?.endDate || '').trim())
+      ? String(query.endDate).trim()
+      : current.isoDate;
+    const [y, m] = start.split('-').map(Number);
+    return {
+      period: 'range',
+      allTime: false,
+      fullYear: false,
+      year: y,
+      month: m,
+      daysInMonth: current.daysInMonth,
+      startDate: start,
+      endDate: end,
+    };
+  }
+
   let year = query?.year ? parseInt(String(query.year), 10) : current.year;
   if (!Number.isInteger(year) || year < 1970 || year > 2100) year = current.year;
 
   const isFullYear =
+    rawPeriod === 'year' ||
     String(query?.fullYear || '').toLowerCase() === 'true' ||
     (Boolean(query?.year) && String(query?.month || '').toLowerCase() === 'all');
   if (isFullYear) {
     return {
+      period: 'year',
       allTime: false,
       fullYear: true,
       year,
@@ -216,6 +293,8 @@ export async function buildSalesReportAggregation({
   company,
   monthQuery,
   employeeId = '',
+  department = '',
+  search = '',
   productName = '',
   page = 1,
   limit = 50,
@@ -236,11 +315,43 @@ export async function buildSalesReportAggregation({
     match.salesDate = { $gte: monthQuery.startDate, $lte: monthQuery.endDate };
   }
   if (employeeId && String(employeeId).trim() && String(employeeId).trim() !== 'all') {
-    match.employeeId = String(employeeId).trim();
+    const rawEmp = String(employeeId).trim();
+    const empLookupQuery = mongoose.isValidObjectId(rawEmp)
+      ? { companyId: companyObjectId, $or: [{ userId: rawEmp }, { StaffId: rawEmp }, { _id: rawEmp }] }
+      : { companyId: companyObjectId, $or: [{ userId: rawEmp }, { StaffId: rawEmp }] };
+    const matchedEmp = await User.findOne(empLookupQuery).select('userId').lean();
+    match.employeeId = matchedEmp?.userId || rawEmp;
+  }
+  if (department && String(department).trim() && String(department).trim().toLowerCase() !== 'all') {
+    const deptUsers = await User.find({
+      companyId: companyObjectId,
+      department: { $regex: `^${String(department).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' },
+    })
+      .select('userId')
+      .lean();
+    const deptUserIds = deptUsers.map((u) => u.userId).filter(Boolean);
+    if (match.employeeId) {
+      if (!deptUserIds.includes(match.employeeId)) {
+        match.employeeId = '__NO_MATCH__';
+      }
+    } else {
+      match.employeeId = { $in: deptUserIds, ...(excludedOwners.length > 0 ? { $nin: excludedOwners } : {}) };
+    }
   }
   if (productName && String(productName).trim()) {
     const escaped = String(productName).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     match.productName = { $regex: escaped, $options: 'i' };
+  }
+  if (search && String(search).trim()) {
+    const escapedSearch = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    match.$or = [
+      { productName: { $regex: escapedSearch, $options: 'i' } },
+      { configuration: { $regex: escapedSearch, $options: 'i' } },
+      { customerName: { $regex: escapedSearch, $options: 'i' } },
+      { customerNumber: { $regex: escapedSearch, $options: 'i' } },
+      { employeeName: { $regex: escapedSearch, $options: 'i' } },
+      { employeeId: { $regex: escapedSearch, $options: 'i' } },
+    ];
   }
 
   const [empAgg, overallAgg, monthlyAgg, totalCount] = await Promise.all([

@@ -124,8 +124,10 @@ export const verifyGeofenceOrThrow = async (companyId, coords, previousActions =
 
   const rawDistance = calculateHaversineDistance(lat, lon, office.latitude, office.longitude);
   const distance = Math.round(rawDistance * 10) / 10;
+  const jitterTolerance = accuracy !== null ? Math.min(accuracy, 25) : 0;
+  const effectiveAllowedRadius = allowedRadius + jitterTolerance;
 
-  if (office.enabled !== false && distance > allowedRadius) {
+  if (office.enabled !== false && distance > effectiveAllowedRadius) {
     const err = new Error(
       `You are ${distance}m away from your company's ${allowedRadius}m permitted attendance location.`
     );
@@ -202,14 +204,11 @@ export const recordAttendance = async (req, res) => {
       const settings = await PayrollSetting.findOne({ companyId: body.companyId }).lean();
       const checkInTargetStr = settings?.checkInTime || '09:30';
       const graceMins = Number(settings?.graceMinutes) >= 0 ? Number(settings.graceMinutes) : 0;
-      const parts = checkInTargetStr.split(':').map(Number);
-      const tH = parts[0] || 9;
-      const tM = parts.length > 1 ? parts[1] : 30;
-      const targetTotal = (tH * 60) + tM + graceMins;
+      const targetMins = parseTimeToMinutes(checkInTargetStr);
+      const targetTotal = (targetMins !== null ? targetMins : (9 * 60 + 30)) + graceMins;
       if (body.checkIn) {
-        const cDate = new Date(body.checkIn);
-        const actualTotal = (cDate.getHours() * 60) + cDate.getMinutes();
-        if (actualTotal > targetTotal) {
+        const actualTotal = parseTimeToMinutes(body.checkIn);
+        if (actualTotal !== null && actualTotal > targetTotal) {
           body.status = 'late';
         }
       }
@@ -597,7 +596,13 @@ export const buildAttendanceReportData = async (companyId, queryParams = {}) => 
 
   const companyName = company?.name || 'Company';
   const companyCreatedDate = normalizeDateOnly(company?.createdAt);
-  const earliestRecordDate = earliestAtt?.date || companyCreatedDate || '';
+  const earliestEmpJoin = (userLookup.employeeOptions || [])
+    .map((e) => e.joiningDate)
+    .filter(Boolean)
+    .sort()[0] || '';
+  const earliestRecordDate = [earliestAtt?.date, earliestEmpJoin, companyCreatedDate]
+    .filter(Boolean)
+    .sort()[0] || '';
   const window = resolveReportWindow(queryParams, earliestRecordDate);
 
   const shiftStartMins = parseTimeToMinutes(payrollSetting?.checkInTime || '09:30');
@@ -637,7 +642,12 @@ export const buildAttendanceReportData = async (companyId, queryParams = {}) => 
     if (String(timeStr).includes('T')) {
       const d = new Date(timeStr);
       if (!isNaN(d.getTime())) {
-        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
+        return d.toLocaleTimeString('en-IN', {
+          timeZone: 'Asia/Kolkata',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true,
+        });
       }
     }
     return String(timeStr);
@@ -865,8 +875,80 @@ export const buildAttendanceReportData = async (companyId, queryParams = {}) => 
   const cleanLeaves = leaveRows.map(sanitizeRow);
   const cleanHolidays = holidayRows;
 
-  // Build per-employee historical summary from attendance & leave rows
+  // Seed all eligible employees who had joined on or before window.endDate
+  const todayStr = getTodayDateStr();
+  const effectiveWindowEnd = window.endDate || todayStr;
+  const effectiveWindowStart = window.startDate || earliestRecordDate || '';
+  const weeklyOffDays = Array.isArray(payrollSetting?.weeklyOffDays) && payrollSetting.weeklyOffDays.length
+    ? payrollSetting.weeklyOffDays.map((d) => String(d).toLowerCase())
+    : ['sunday'];
+  const holidayDateSet = new Set(holidays.map((h) => h.date).filter(Boolean));
+
+  const countWorkingDaysInSpan = (startStr, endStr) => {
+    if (!startStr || !endStr || startStr > endStr) return 0;
+    const [sy, sm, sd] = startStr.split('-').map(Number);
+    const [ey, em, ed] = endStr.split('-').map(Number);
+    const cur = new Date(Date.UTC(sy, sm - 1, sd));
+    const end = new Date(Date.UTC(ey, em - 1, ed));
+    const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+    let count = 0;
+    while (cur <= end) {
+      const iso = cur.toISOString().slice(0, 10);
+      const wd = WEEKDAYS[cur.getUTCDay()];
+      if (!weeklyOffDays.includes(wd) && !holidayDateSet.has(iso)) {
+        count += 1;
+      }
+      cur.setUTCDate(cur.getUTCDate() + 1);
+    }
+    return count;
+  };
+
+  // Build per-employee historical summary from all eligible employees + attendance & leave rows
   const empAggMap = new Map();
+  for (const empOpt of userLookup.employeeOptions || []) {
+    const resolved = userLookup.resolveUser(empOpt.userId);
+    if (resolved.joiningDate && effectiveWindowEnd && resolved.joiningDate > effectiveWindowEnd) {
+      continue;
+    }
+    if (targetEmployeeFilter && targetEmployeeFilter !== 'all' && !matchesEmployeeFilter(resolved, targetEmployeeFilter)) {
+      continue;
+    }
+    if (department && department !== 'all' && (resolved.department || '').toLowerCase() !== String(department).toLowerCase()) {
+      continue;
+    }
+    if (search) {
+      const q = String(search).toLowerCase().trim();
+      const matched =
+        (resolved.name || '').toLowerCase().includes(q) ||
+        (resolved.staffId || '').toLowerCase().includes(q) ||
+        (resolved.userId || '').toLowerCase().includes(q) ||
+        (resolved.department || '').toLowerCase().includes(q);
+      if (!matched) continue;
+    }
+    const key = resolved.userId || resolved.staffId;
+    empAggMap.set(key, {
+      userId: resolved.userId,
+      staffId: resolved.staffId,
+      name: resolved.name,
+      department: resolved.department,
+      designation: resolved.designation,
+      joiningDate: resolved.joiningDate,
+      employeeStatus: resolved.employeeStatus,
+      totalWorkingDays: 0,
+      totalShifts: 0,
+      presentCount: 0,
+      lateCount: 0,
+      halfDayCount: 0,
+      absentCount: 0,
+      leaveDays: 0,
+      totalWorkingHours: 0,
+      totalOvertimeHours: 0,
+      totalLateMinutes: 0,
+      totalBreakMinutes: 0,
+      totalBreakDelayMinutes: 0,
+    });
+  }
+
   for (const r of rows) {
     const key = r.userId || r.staffId;
     if (!empAggMap.has(key)) {
@@ -878,6 +960,7 @@ export const buildAttendanceReportData = async (companyId, queryParams = {}) => 
         designation: r.designation,
         joiningDate: r.joiningDate,
         employeeStatus: r.employeeStatus,
+        totalWorkingDays: 0,
         totalShifts: 0,
         presentCount: 0,
         lateCount: 0,
@@ -906,9 +989,42 @@ export const buildAttendanceReportData = async (companyId, queryParams = {}) => 
   for (const l of cleanLeaves) {
     if (l.leaveStatus === 'approved') {
       const key = l.userId || l.staffId;
-      if (empAggMap.has(key)) {
-        empAggMap.get(key).leaveDays += l.workingDays || 1;
+      if (!key) continue;
+      if (!empAggMap.has(key)) {
+        empAggMap.set(key, {
+          userId: l.userId || key,
+          staffId: l.staffId || l.userId || key,
+          name: l.name || l.employeeName || key,
+          department: l.department || '',
+          designation: l.designation || '',
+          joiningDate: l.joiningDate || '',
+          employeeStatus: l.employeeStatus || 'active',
+          totalShifts: 0,
+          presentCount: 0,
+          lateCount: 0,
+          halfDayCount: 0,
+          absentCount: 0,
+          leaveDays: 0,
+          totalWorkingHours: 0,
+          totalOvertimeHours: 0,
+          totalLateMinutes: 0,
+          totalBreakMinutes: 0,
+          totalBreakDelayMinutes: 0,
+        });
       }
+      empAggMap.get(key).leaveDays += l.workingDays || 1;
+    }
+  }
+  for (const s of empAggMap.values()) {
+    const empStart = [effectiveWindowStart, s.joiningDate].filter(Boolean).sort().pop() || '';
+    const empEnd = [effectiveWindowEnd, todayStr].filter(Boolean).sort()[0] || todayStr;
+    const totalWorkingDays = empStart && empEnd && empStart <= empEnd
+      ? countWorkingDaysInSpan(empStart, empEnd)
+      : 0;
+    s.totalWorkingDays = totalWorkingDays;
+    const accountedDays = s.presentCount + s.lateCount + s.halfDayCount + s.absentCount + s.leaveDays;
+    if (totalWorkingDays > accountedDays) {
+      s.absentCount += (totalWorkingDays - accountedDays);
     }
   }
   const employeeSummaries = Array.from(empAggMap.values()).sort((a, b) =>
@@ -922,7 +1038,9 @@ export const buildAttendanceReportData = async (companyId, queryParams = {}) => 
   const presentCount = cleanRows.filter((r) => r.status === 'present').length;
   const lateCount = cleanRows.filter((r) => r.status === 'late').length;
   const halfDayCount = cleanRows.filter((r) => r.status === 'half_day').length;
-  const absentCount = cleanRows.filter((r) => r.status === 'absent').length;
+  const recordedAbsentCount = cleanRows.filter((r) => r.status === 'absent').length;
+  const summaryAbsentTotal = employeeSummaries.reduce((sum, e) => sum + (Number(e.absentCount) || 0), 0);
+  const absentCount = normalizedStatus === 'all' ? Math.max(recordedAbsentCount, summaryAbsentTotal) : recordedAbsentCount;
   const leaveCount = cleanLeaves.length;
   const holidayCount = cleanHolidays.length;
   const totalLateMinutes = cleanRows.reduce((sum, r) => sum + (Number(r.lateMinutes) || 0), 0);
@@ -1088,6 +1206,9 @@ export const sendAttendanceReport = async (req, res) => {
     if (!recipientEmail || !recipientEmail.trim()) {
       return res.status(400).json({ message: 'Recipient email is required' });
     }
+
+    const dateErr = validateReportDates(filterParams);
+    if (dateErr) return res.status(400).json({ message: dateErr });
 
     const report = await buildAttendanceReportData(req.companyId, { ...filterParams, limit: 'all' });
 

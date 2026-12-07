@@ -5718,6 +5718,11 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
     final phoneCtrl = TextEditingController(text: emp.phone ?? '');
     final deptCtrl = TextEditingController(text: emp.department ?? '');
     final designationCtrl = TextEditingController(text: emp.designation ?? '');
+    final rawJoin = (emp.joiningDate ?? '').trim();
+    final joiningDateCtrl = TextEditingController(
+      text: rawJoin.length >= 10 ? rawJoin.substring(0, 10) : rawJoin,
+    );
+    final salaryCtrl = TextEditingController(text: emp.salary ?? '');
     String role = emp.role.isNotEmpty ? emp.role : 'staff';
     bool isSaving = false;
 
@@ -5848,6 +5853,42 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                       hintText: 'e.g. Engineering',
                       prefixIcon: Icons.domain_rounded,
                     ),
+                    const SizedBox(height: 12),
+
+                    GestureDetector(
+                      onTap: () async {
+                        final init = DateTime.tryParse(joiningDateCtrl.text.trim()) ??
+                            emp.joinedDate;
+                        final picked = await showDatePicker(
+                          context: ctx,
+                          initialDate: init,
+                          firstDate: DateTime(2000),
+                          lastDate: DateTime.now().add(const Duration(days: 365)),
+                        );
+                        if (picked != null) {
+                          final fmt =
+                              '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+                          setModalState(() => joiningDateCtrl.text = fmt);
+                        }
+                      },
+                      child: AbsorbPointer(
+                        child: _buildCompanyTypingBox(
+                          controller: joiningDateCtrl,
+                          labelText: 'Date of Joining (YYYY-MM-DD)',
+                          hintText: 'Tap to select joining date',
+                          prefixIcon: Icons.calendar_today_rounded,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    _buildCompanyTypingBox(
+                      controller: salaryCtrl,
+                      labelText: 'Monthly Salary (INR)',
+                      hintText: 'e.g. 50000',
+                      prefixIcon: Icons.currency_rupee_rounded,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    ),
                     const SizedBox(height: 14),
 
                     // Role Selector
@@ -5936,6 +5977,12 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                                 'designation': designationCtrl.text.trim(),
                                 'role': role,
                               };
+                              if (joiningDateCtrl.text.trim().isNotEmpty) {
+                                payload['joiningDate'] = joiningDateCtrl.text.trim();
+                              }
+                              if (salaryCtrl.text.trim().isNotEmpty) {
+                                payload['salary'] = salaryCtrl.text.trim();
+                              }
                               if (passwordCtrl.text.trim().isNotEmpty) {
                                 payload['password'] = passwordCtrl.text.trim();
                               }
@@ -7433,19 +7480,210 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
   }
 
   void _showWorkScheduleAndBreakPolicySheet() {
-    final checkInCtrl = TextEditingController(
-      text: _workSchedule.checkInTime.isNotEmpty
-          ? _workSchedule.checkInTime
-          : '09:30',
+    TimeOfDay parseTod(String raw, TimeOfDay fallback) {
+      final upper = raw.trim().toUpperCase();
+      final isPm = upper.contains('PM');
+      final isAm = upper.contains('AM');
+      final clean = upper.replaceAll(RegExp(r'[^0-9:]'), '');
+      final parts = clean.split(':');
+      if (parts.length < 2) return fallback;
+      var h = int.tryParse(parts[0]) ?? fallback.hour;
+      final m = (int.tryParse(parts[1]) ?? fallback.minute).clamp(0, 59);
+      if (isPm && h < 12) h += 12;
+      if (isAm && h == 12) h = 0;
+      return TimeOfDay(hour: h.clamp(0, 23), minute: m);
+    }
+
+    String to24h(TimeOfDay t) =>
+        '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+    String to12hAmPm(TimeOfDay t) {
+      final h12 = t.hour % 12 == 0 ? 12 : t.hour % 12;
+      final ampm = t.hour >= 12 ? 'PM' : 'AM';
+      return '${h12.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')} $ampm';
+    }
+
+    TimeOfDay checkInTod = parseTod(
+      _workSchedule.checkInTime.isNotEmpty ? _workSchedule.checkInTime : '09:30',
+      const TimeOfDay(hour: 9, minute: 30),
     );
-    final checkOutCtrl = TextEditingController(
-      text: _workSchedule.checkOutTime.isNotEmpty
-          ? _workSchedule.checkOutTime
-          : '18:30',
+    TimeOfDay checkOutTod = parseTod(
+      _workSchedule.checkOutTime.isNotEmpty ? _workSchedule.checkOutTime : '18:30',
+      const TimeOfDay(hour: 18, minute: 30),
     );
+
+    final checkInCtrl = TextEditingController(text: to12hAmPm(checkInTod));
+    final checkOutCtrl = TextEditingController(text: to12hAmPm(checkOutTod));
     final hoursCtrl = TextEditingController(
-      text: '${_workSchedule.workingHoursPerDay}',
+      text: _workSchedule.workingHoursLabel,
     );
+    void recalculateWorkingHours() {
+      int mins = (checkOutTod.hour * 60 + checkOutTod.minute) -
+          (checkInTod.hour * 60 + checkInTod.minute);
+      if (mins <= 0) mins += 24 * 60;
+      final hrs = mins / 60.0;
+      hoursCtrl.text = hrs == hrs.roundToDouble()
+          ? hrs.toInt().toString()
+          : hrs.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+    }
+    recalculateWorkingHours();
+
+    Future<TimeOfDay?> pickProfessionalTime(
+      BuildContext dialogCtx,
+      String title,
+      TimeOfDay initial,
+    ) async {
+      int hour12 = initial.hourOfPeriod == 0 ? 12 : initial.hourOfPeriod;
+      int minute = initial.minute;
+      bool isPm = initial.period == DayPeriod.pm;
+
+      return showDialog<TimeOfDay>(
+        context: dialogCtx,
+        builder: (dCtx) => StatefulBuilder(
+          builder: (dCtx, setDState) => AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            title: Text(
+              title,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: CeladonColors.textPrimary,
+              ),
+            ),
+            content: SizedBox(
+              width: 300,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          initialValue: hour12,
+                          decoration: const InputDecoration(
+                            labelText: 'Hour',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                          items: List.generate(12, (i) => i + 1)
+                              .map(
+                                (h) => DropdownMenuItem(
+                                  value: h,
+                                  child: Text(h.toString().padLeft(2, '0')),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) setDState(() => hour12 = v);
+                          },
+                        ),
+                      ),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 8),
+                        child: Text(
+                          ':',
+                          style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          initialValue: minute,
+                          decoration: const InputDecoration(
+                            labelText: 'Minute',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                          items: List.generate(60, (i) => i)
+                              .map(
+                                (m) => DropdownMenuItem(
+                                  value: m,
+                                  child: Text(m.toString().padLeft(2, '0')),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) setDState(() => minute = v);
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      for (final periodOpt in [(false, 'AM'), (true, 'PM')])
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: InkWell(
+                              onTap: () =>
+                                  setDState(() => isPm = periodOpt.$1),
+                              borderRadius: BorderRadius.circular(10),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 10,
+                                ),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: isPm == periodOpt.$1
+                                      ? CeladonColors.primary
+                                      : CeladonColors.searchBackground,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: isPm == periodOpt.$1
+                                        ? CeladonColors.primary
+                                        : CeladonColors.border,
+                                  ),
+                                ),
+                                child: Text(
+                                  periodOpt.$2,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    color: isPm == periodOpt.$1
+                                        ? Colors.white
+                                        : CeladonColors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dCtx).pop(),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: CeladonColors.primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                onPressed: () {
+                  int h24 = hour12 % 12;
+                  if (isPm) h24 += 12;
+                  Navigator.of(dCtx).pop(TimeOfDay(hour: h24, minute: minute));
+                },
+                child: const Text('Apply'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     final breakCtrl = TextEditingController(text: '${_workSchedule.breakTime}');
     final casualBreakCtrl = TextEditingController(
       text: '${_workSchedule.casualBreakTime}',
@@ -7534,22 +7772,59 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                   const SizedBox(height: 16),
 
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
-                        child: _buildCompanyTypingBox(
-                          controller: checkInCtrl,
-                          labelText: 'Standard Check-In',
-                          hintText: '09:30',
-                          prefixIcon: Icons.login_rounded,
+                        child: GestureDetector(
+                          onTap: () async {
+                            final picked = await pickProfessionalTime(
+                              ctx,
+                              'Select Check-In Time',
+                              checkInTod,
+                            );
+                            if (picked != null) {
+                              setModalState(() {
+                                checkInTod = picked;
+                                checkInCtrl.text = to12hAmPm(picked);
+                                recalculateWorkingHours();
+                              });
+                            }
+                          },
+                          child: AbsorbPointer(
+                            child: _buildCompanyTypingBox(
+                              controller: checkInCtrl,
+                              labelText: 'Check-In Time',
+                              hintText: '09:30 AM',
+                              prefixIcon: Icons.login_rounded,
+                            ),
+                          ),
                         ),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
-                        child: _buildCompanyTypingBox(
-                          controller: checkOutCtrl,
-                          labelText: 'Standard Check-Out',
-                          hintText: '18:30',
-                          prefixIcon: Icons.logout_rounded,
+                        child: GestureDetector(
+                          onTap: () async {
+                            final picked = await pickProfessionalTime(
+                              ctx,
+                              'Select Check-Out Time',
+                              checkOutTod,
+                            );
+                            if (picked != null) {
+                              setModalState(() {
+                                checkOutTod = picked;
+                                checkOutCtrl.text = to12hAmPm(picked);
+                                recalculateWorkingHours();
+                              });
+                            }
+                          },
+                          child: AbsorbPointer(
+                            child: _buildCompanyTypingBox(
+                              controller: checkOutCtrl,
+                              labelText: 'Check-Out Time',
+                              hintText: '06:30 PM',
+                              prefixIcon: Icons.logout_rounded,
+                            ),
+                          ),
                         ),
                       ),
                     ],
@@ -7691,14 +7966,10 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                             final updated = WorkScheduleModel(
                               id: _workSchedule.id,
                               companyId: _workSchedule.companyId,
-                              checkInTime: checkInCtrl.text.trim().isNotEmpty
-                                  ? checkInCtrl.text.trim()
-                                  : '09:30',
-                              checkOutTime: checkOutCtrl.text.trim().isNotEmpty
-                                  ? checkOutCtrl.text.trim()
-                                  : '18:30',
+                              checkInTime: to24h(checkInTod),
+                              checkOutTime: to24h(checkOutTod),
                               workingHoursPerDay:
-                                  int.tryParse(hoursCtrl.text.trim()) ?? 8,
+                                  double.tryParse(hoursCtrl.text.trim()) ?? 8.0,
                               workingDaysPerWeek: daysPerWeek,
                               breakTime:
                                   int.tryParse(breakCtrl.text.trim()) ?? 60,
@@ -7710,10 +7981,11 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                             );
 
                             try {
-                              await _attendanceService.updateWorkSchedule(
+                              final savedSchedule =
+                                  await _attendanceService.updateWorkSchedule(
                                 updated,
                               );
-                              setState(() => _workSchedule = updated);
+                              setState(() => _workSchedule = savedSchedule);
                               if (ctx.mounted) Navigator.pop(ctx);
                               if (mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(

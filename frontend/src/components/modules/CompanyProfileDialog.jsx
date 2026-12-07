@@ -292,7 +292,7 @@ export default function CompanyProfileDialog({
                 <div className="text-xs sm:text-sm font-medium text-muted-foreground dark:text-[#A8BAC3] mt-1 flex items-center gap-2 flex-wrap">
                   <span className="text-[#1F2937] dark:text-[#E8F0F4] font-semibold">{company.category || company.industry || 'Enterprise'}</span>
                   <span>•</span>
-                  <span>Owner: <span className="font-semibold text-foreground dark:text-[#E8F0F4]">{company.ownerName || company.ownerId || 'Primary Admin'}</span></span>
+                  <span>Owner: <span className="font-semibold text-foreground dark:text-[#E8F0F4]">{company.ownerName || (company.ownerId?.toText ? company.ownerId.toText() : String(company.ownerId || 'Primary Admin'))}</span></span>
                   {company.city && (
                     <>
                       <span>•</span>
@@ -489,11 +489,11 @@ export default function CompanyProfileDialog({
                     </div>
                     <div className="py-2.5 flex justify-between">
                       <span className="text-muted-foreground dark:text-[#A8BAC3]">Primary Owner / Admin</span>
-                      <span className="font-semibold text-foreground dark:text-[#E8F0F4]">{company.ownerName || company.ownerId || 'Primary Admin'}</span>
+                      <span className="font-semibold text-foreground dark:text-[#E8F0F4]">{company.ownerName || (company.ownerId?.toText ? company.ownerId.toText() : String(company.ownerId || 'Primary Admin'))}</span>
                     </div>
                     <div className="py-2.5 flex justify-between">
                       <span className="text-muted-foreground dark:text-[#A8BAC3]">Email Address</span>
-                      <span className="font-semibold text-foreground dark:text-[#E8F0F4]">{company.email || `${company.ownerId || 'admin'}@company.com`}</span>
+                      <span className="font-semibold text-foreground dark:text-[#E8F0F4]">{company.email || `${company.ownerId?.toText ? company.ownerId.toText() : String(company.ownerId || 'admin')}@company.com`}</span>
                     </div>
                     <div className="py-2.5 flex justify-between">
                       <span className="text-muted-foreground dark:text-[#A8BAC3]">Contact Phone</span>
@@ -729,7 +729,7 @@ export default function CompanyProfileDialog({
                                 {log.date ? format(new Date(log.date), 'EEE, dd MMM yyyy') : 'Recent'}
                               </td>
                               <td className="py-2.5 px-3 whitespace-nowrap">
-                                <span className="font-semibold text-foreground dark:text-[#E8F0F4]">{targetEmp?.name || log.userId || 'Employee'}</span>
+                                <span className="font-semibold text-foreground dark:text-[#E8F0F4]">{targetEmp?.name || (log.userId?.toText ? log.userId.toText() : String(log.userId || 'Employee'))}</span>
                                 {log.staffId && <span className="text-[10px] text-muted-foreground ml-1.5 font-mono">({log.staffId})</span>}
                               </td>
                               <td className="py-2.5 px-3 text-muted-foreground whitespace-nowrap">{formatTimeStr(log.checkIn)}</td>

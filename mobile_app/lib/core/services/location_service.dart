@@ -79,7 +79,7 @@ class LocationService {
   /// coarse 100m-250m readings while allowing realistic precision for larger radii.
   static double getMaxAcceptableAccuracy(double radiusMetres) {
     final r = radiusMetres > 0 ? radiusMetres : 5.0;
-    return (r * 3).clamp(15.0, 80.0);
+    return (r * 4).clamp(65.0, 200.0);
   }
 
   static bool _isFreshReading(Position pos, {int maxAgeSeconds = 15}) {
@@ -87,12 +87,11 @@ class LocationService {
     return ageSec <= maxAgeSeconds;
   }
 
-  /// Acquires a fresh, high-accuracy GPS fix on demand (never continuous tracking,
-  /// never reuses stale cached coordinates) and retries automatically when accuracy
-  /// is moderate or poor.
+  /// Acquires a fresh GPS fix on demand (using an immediate fresh last-known fix if <= 15s old)
+  /// so check-in, breaks, and check-out respond quickly without stalling.
   static Future<Position> getFreshPosition({
     double? maxAcceptableAccuracy,
-    int maxRetries = 2,
+    int maxRetries = 1,
   }) async {
     final serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) {
@@ -119,13 +118,24 @@ class LocationService {
       );
     }
 
-    final targetAcc = maxAcceptableAccuracy ?? 25.0;
+    final targetAcc = maxAcceptableAccuracy ?? 65.0;
+
+    // Fast path: if OS already has a fresh (<= 15s) non-mock reading within accuracy, use it immediately
+    try {
+      final lastKnown = await Geolocator.getLastKnownPosition();
+      if (lastKnown != null &&
+          !lastKnown.isMocked &&
+          _isFreshReading(lastKnown, maxAgeSeconds: 15) &&
+          lastKnown.accuracy <= targetAcc) {
+        return lastKnown;
+      }
+    } catch (_) {}
+
     Position? bestFresh;
 
     for (var attempt = 0; attempt <= maxRetries; attempt++) {
-      final accuracyMode =
-          attempt == 0 ? LocationAccuracy.high : LocationAccuracy.best;
-      final timeoutSec = attempt == 0 ? 8 : 6;
+      final accuracyMode = LocationAccuracy.high;
+      final timeoutSec = attempt == 0 ? 5 : 4;
       try {
         final candidate = await Geolocator.getCurrentPosition(
           locationSettings: LocationSettings(

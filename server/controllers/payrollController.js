@@ -18,6 +18,7 @@ import {
 } from '../utils/payrollCalculator.js';
 import { generatePayslipPdfBuffer } from '../utils/payslipPdf.js';
 import { DEFAULT_LEAVE_POLICY, computeUserLeaveBalance } from './leaveController.js';
+import { syncCompanyCompliancePolicyFromSettings } from './policyController.js';
 import { createAndSendNotification } from './notificationController.js';
 import { emitToCompany, emitToUser } from '../socket.js';
 import { sendReportEmail } from '../utils/mailer.js';
@@ -716,6 +717,7 @@ export const updatePayrollSettings = async (req, res) => {
     });
 
     const fullPayload = { ...DEFAULT_PAYROLL_SETTINGS, ...settings, leavePolicy: updatedCompanyLeavePolicy };
+    await syncCompanyCompliancePolicyFromSettings(companyId, req.user);
     emitToCompany('payroll:settings_updated', companyId, fullPayload);
     emitToCompany('payroll:change', companyId, { action: 'settings_updated' });
 
@@ -2582,14 +2584,17 @@ export const buildPayrollReportData = async (companyId, queryParams = {}) => {
   } else if (period === 'day' || period === 'week') {
     const start = window.startDate;
     const end = window.endDate;
-    const startIso = new Date(`${start}T00:00:00.000Z`);
-    const endIso = new Date(`${end}T23:59:59.999Z`);
-    const currentMonth = start.slice(0, 7);
+    const startIso = new Date(`${start}T00:00:00.000+05:30`);
+    const endIso = new Date(`${end}T23:59:59.999+05:30`);
+    const startMonth = start.slice(0, 7);
+    const endMonth = end.slice(0, 7);
+    const monthsToLoad = startMonth === endMonth ? [startMonth] : [startMonth, endMonth];
+    const currentMonth = endMonth;
 
     const [txs, monthPayrolls, monthAdjustments] = await Promise.all([
       PaymentTransaction.find({ companyId, paidAt: { $gte: startIso, $lte: endIso }, status: 'completed' }).sort({ paidAt: -1 }).lean(),
-      Payroll.find({ companyId, month: currentMonth }).lean(),
-      PayrollAdjustment.find({ companyId, month: currentMonth }).lean(),
+      Payroll.find({ companyId, month: { $in: monthsToLoad } }).lean(),
+      PayrollAdjustment.find({ companyId, month: { $in: monthsToLoad } }).lean(),
     ]);
 
     const reqMockDay = { companyId, user: { role: 'admin' }, query: { month: currentMonth, limit: 1000, includeInactive: 'true' } };
@@ -2803,10 +2808,16 @@ export const buildPayrollReportData = async (companyId, queryParams = {}) => {
         : userLookup.resolveUser(r.userId);
       return matchesEmployeeFilter(meta, targetLower);
     });
-    transactionRows = transactionRows.filter((t) =>
-      String(t.userId || '').toLowerCase() === targetLower ||
-      String(t.staffId || '').toLowerCase() === targetLower,
-    );
+    transactionRows = transactionRows.filter((t) => {
+      if (
+        String(t.userId || '').toLowerCase() === targetLower ||
+        String(t.staffId || '').toLowerCase() === targetLower
+      ) {
+        return true;
+      }
+      const meta = userLookup.resolveUser(t.userId || t.staffId);
+      return matchesEmployeeFilter(meta, targetLower);
+    });
   }
   const txFilter = String(queryParams.transactionId || queryParams.referenceId || '').trim().toLowerCase();
   const modeFilter = String(queryParams.paymentMode || queryParams.paymentMethod || 'all').trim().toLowerCase();
@@ -3062,6 +3073,11 @@ export const sendPayrollReport = async (req, res) => {
     if (!recipientEmail || !recipientEmail.trim()) {
       return res.status(400).json({ message: 'Recipient email is required' });
     }
+    if (!filterParams.month && filterParams.payrollMonth) {
+      filterParams.month = filterParams.payrollMonth;
+    }
+    const dateErr = validateReportDates(filterParams);
+    if (dateErr) return res.status(400).json({ message: dateErr });
 
     const report = await buildPayrollReportData(companyId, { ...filterParams, limit: 'all' });
 

@@ -26,6 +26,16 @@ export function authFetch(url, options = {}) {
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('server-maintenance'));
           }
+        } else if (res.status === 403) {
+          res
+            .clone()
+            .json()
+            .then((body) => {
+              if (body?.code === 'POLICY_ACCEPTANCE_REQUIRED' && typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('regen:policy-required'));
+              }
+            })
+            .catch(() => {});
         }
         return res;
       })

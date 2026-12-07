@@ -143,7 +143,12 @@ export const createUser = async (req, res) => {
     const pwd = pwdRaw || DEFAULT_PASSWORD;
     body.password = await bcrypt.hash(pwd, 10);
     body.mustChangePassword = pwd === DEFAULT_PASSWORD;
-    if (body.joiningDate) body.joiningDate = normalizeIsoDate(body.joiningDate);
+    if (body.joiningDate !== undefined) {
+      body.joiningDate = body.joiningDate ? normalizeIsoDate(body.joiningDate) : '';
+    }
+    if (body.salary !== undefined) {
+      body.salary = body.salary === null ? '' : String(body.salary).trim();
+    }
     if (body.dateOfBirth) body.dateOfBirth = normalizeIsoDate(body.dateOfBirth);
     if (body.dateOfBirth) {
       const age = computeAgeFromDob(body.dateOfBirth);
@@ -397,7 +402,12 @@ export const updateUser = async (req, res) => {
         passwordChanged = true;
       }
     }
-    if (body.joiningDate) body.joiningDate = normalizeIsoDate(body.joiningDate);
+    if (body.joiningDate !== undefined) {
+      body.joiningDate = body.joiningDate ? normalizeIsoDate(body.joiningDate) : '';
+    }
+    if (body.salary !== undefined) {
+      body.salary = body.salary === null ? '' : String(body.salary).trim();
+    }
     if (body.dateOfBirth) body.dateOfBirth = normalizeIsoDate(body.dateOfBirth);
     if (body.dateOfBirth) {
       const age = computeAgeFromDob(body.dateOfBirth);

@@ -49,13 +49,27 @@ export const getWeeklyOffDays = (workingDaysPerWeek = 5, configuredWeeklyOffs = 
 /**
  * Parses time string (e.g. "09:30" or ISO timestamp) to minutes from midnight
  */
-export const parseTimeToMinutes = (timeVal) => {
+export const parseTimeToMinutes = (timeVal, tz = 'Asia/Kolkata') => {
   if (!timeVal) return null;
   const s = String(timeVal).trim();
   if (s.includes('T')) {
     const d = new Date(s);
     if (!isNaN(d.getTime())) {
-      return d.getHours() * 60 + d.getMinutes() + (d.getSeconds() / 60);
+      try {
+        const parts = new Intl.DateTimeFormat('en-GB', {
+          timeZone: tz,
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          hour12: false,
+        }).formatToParts(d);
+        const h = Number(parts.find((p) => p.type === 'hour')?.value ?? 0) % 24;
+        const m = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
+        const sec = Number(parts.find((p) => p.type === 'second')?.value ?? 0);
+        return h * 60 + m + (sec / 60);
+      } catch {
+        return d.getHours() * 60 + d.getMinutes() + (d.getSeconds() / 60);
+      }
     }
   }
   const match = s.match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?/i);

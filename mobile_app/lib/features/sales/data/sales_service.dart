@@ -181,12 +181,18 @@ class SalesService {
   }
 
   Future<CompanySalesReportResponse> getCompanyReports({
+    String? period,
+    String? date,
+    String? startDate,
+    String? endDate,
     bool allTime = false,
     bool fullYear = false,
     int? month,
     int? year,
     String? employeeId,
+    String? department,
     String? productName,
+    String? search,
     int page = 1,
     int limit = 100,
   }) async {
@@ -195,11 +201,19 @@ class SalesService {
       'page': page.toString(),
       'limit': limit.toString(),
     };
-    if (allTime) {
+    if (period != null && period.isNotEmpty) {
+      params['period'] = period;
+    }
+    if (allTime || period == 'all') {
       params['allTime'] = 'true';
-    } else if (fullYear) {
+    } else if (fullYear || period == 'year') {
       params['fullYear'] = 'true';
       if (year != null) params['year'] = year.toString();
+    } else if (period == 'day' || period == 'week') {
+      if (date != null && date.isNotEmpty) params['date'] = date;
+    } else if (period == 'range') {
+      if (startDate != null && startDate.isNotEmpty) params['startDate'] = startDate;
+      if (endDate != null && endDate.isNotEmpty) params['endDate'] = endDate;
     } else {
       if (month != null) params['month'] = month.toString();
       if (year != null) params['year'] = year.toString();
@@ -207,8 +221,14 @@ class SalesService {
     if (employeeId != null && employeeId.isNotEmpty && employeeId != 'all') {
       params['employeeId'] = employeeId;
     }
+    if (department != null && department.isNotEmpty && department != 'all') {
+      params['department'] = department;
+    }
     if (productName != null && productName.trim().isNotEmpty) {
       params['productName'] = productName.trim();
+    }
+    if (search != null && search.trim().isNotEmpty) {
+      params['search'] = search.trim();
     }
 
     final uri = Uri.parse('${AppConfig.activeBaseUrl}/api/sales/company/reports')
@@ -219,20 +239,34 @@ class SalesService {
   }
 
   Future<Map<String, dynamic>> exportSalesExcel({
+    String? period,
+    String? date,
+    String? startDate,
+    String? endDate,
     bool allTime = false,
     bool fullYear = false,
     int? month,
     int? year,
     String? employeeId,
+    String? department,
     String? productName,
+    String? search,
   }) async {
     final headers = await _getHeaders();
     final params = <String, String>{};
-    if (allTime) {
+    if (period != null && period.isNotEmpty) {
+      params['period'] = period;
+    }
+    if (allTime || period == 'all') {
       params['allTime'] = 'true';
-    } else if (fullYear) {
+    } else if (fullYear || period == 'year') {
       params['fullYear'] = 'true';
       if (year != null) params['year'] = year.toString();
+    } else if (period == 'day' || period == 'week') {
+      if (date != null && date.isNotEmpty) params['date'] = date;
+    } else if (period == 'range') {
+      if (startDate != null && startDate.isNotEmpty) params['startDate'] = startDate;
+      if (endDate != null && endDate.isNotEmpty) params['endDate'] = endDate;
     } else {
       if (month != null) params['month'] = month.toString();
       if (year != null) params['year'] = year.toString();
@@ -240,8 +274,14 @@ class SalesService {
     if (employeeId != null && employeeId.isNotEmpty && employeeId != 'all') {
       params['employeeId'] = employeeId;
     }
+    if (department != null && department.isNotEmpty && department != 'all') {
+      params['department'] = department;
+    }
     if (productName != null && productName.trim().isNotEmpty) {
       params['productName'] = productName.trim();
+    }
+    if (search != null && search.trim().isNotEmpty) {
+      params['search'] = search.trim();
     }
 
     final uri = Uri.parse('${AppConfig.activeBaseUrl}/api/sales/company/export')

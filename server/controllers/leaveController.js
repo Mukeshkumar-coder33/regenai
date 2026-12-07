@@ -9,6 +9,7 @@ import { getWeeklyOffDays } from '../utils/payrollCalculator.js';
 import mongoose from 'mongoose';
 import { resolveCompanyId } from '../utils/resolveCompanyId.js';
 import { emitToCompany } from '../socket.js';
+import { syncCompanyCompliancePolicyFromSettings } from './policyController.js';
 import { createAndSendNotification } from './notificationController.js';
 
 import Attendance from '../models/Attendance.js';
@@ -375,6 +376,7 @@ export const updateLeavePolicy = async (req, res) => {
       { new: true, upsert: true }
     ).lean();
     const fullPolicy = mergeCompanyLeavePolicy(comp.leavePolicy);
+    await syncCompanyCompliancePolicyFromSettings(companyId, req.user);
     emitToCompany('payroll:change', companyId, { action: 'leave_policy_updated' });
     res.status(200).json(fullPolicy);
   } catch (error) {

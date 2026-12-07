@@ -2145,7 +2145,7 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
                                   {l.name}
                                 </p>
                                 <div className="flex items-center gap-2 text-xs text-[#64748B] dark:text-[#A6B5C0]">
-                                  <span>@{l.username || l.userId}</span>
+                                  <span>@{l.username || (l.userId?.toText ? l.userId.toText() : String(l.userId || ''))}</span>
                                   {l.department && (
                                     <>
                                       <span>•</span>

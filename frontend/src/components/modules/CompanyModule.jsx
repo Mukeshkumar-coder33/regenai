@@ -62,6 +62,7 @@ import VoiceNoteBadgePlayer, { extractVoiceNote } from '../VoiceNoteBadgePlayer'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import PageHeader from '../PageHeader';
 import OfficeLocationMapModal from './OfficeLocationMapModal';
+import CompanyPolicyModule from './CompanyPolicyModule';
 
 const DEFAULT_TERMS = `Welcome to ReGen Innovations Inc.
 
@@ -1404,19 +1405,20 @@ export default function CompanyModule({ userProfile }) {
           </Card>
         </TabsContent>
 
-        <TabsContent value="policies" className="space-y-4 mt-4">
-          <div className="flex justify-between items-center mb-4">
-              <div>
-                <h3 className="text-lg font-bold text-foreground">Company Policies</h3>
-                <p className="text-xs text-muted-foreground">Internal policies, guidelines, and compliance documents</p>
+        <TabsContent value="policies" className="space-y-6 mt-4">
+          <CompanyPolicyModule
+            isManager={isAdmin || isOwner}
+            companyName={currentCompany?.name || formData.name || 'Company'}
+          />
+
+          {currentCompany?.companyPolicies?.length > 0 && (
+            <div className="space-y-4 pt-4 border-t border-border">
+              <div className="flex justify-between items-center mb-2">
+                <div>
+                  <h4 className="text-sm font-bold text-foreground">Legacy Company Policies</h4>
+                  <p className="text-xs text-muted-foreground">Existing basic policy records</p>
+                </div>
               </div>
-              {(isAdmin || isOwner) && (
-                <Button size="sm" className="bg-primary hover:bg-[#0F766E] text-white font-semibold rounded-xl shadow-xs px-4 h-9 transition-all" onClick={() => setPolicyForm({ title: '', content: '', effectiveDate: new Date().toISOString().slice(0, 10) })}>
-                    <Plus className="h-4 w-4 mr-2" />
-                    Add New Policy
-                </Button>
-              )}
-          </div>
 
           {/* Add / Edit Policy Form */}
           {policyForm && (isAdmin || isOwner) && (
@@ -1493,6 +1495,8 @@ export default function CompanyModule({ userProfile }) {
               )}
             </CardContent>
           </Card>
+          </div>
+          )}
 
           {/* Employee Policy Responses & Owner Review Section */}
           {(isAdmin || isOwner) && (

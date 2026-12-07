@@ -11,6 +11,36 @@ import '../../../app/app_config.dart';
 import '../../../core/storage/session_storage.dart';
 import '../../company/data/company_model.dart';
 
+class PolicySection {
+  final String heading;
+  final String body;
+  final List<String> bullets;
+
+  const PolicySection({
+    this.heading = '',
+    this.body = '',
+    this.bullets = const [],
+  });
+
+  factory PolicySection.fromJson(Map<String, dynamic> json) {
+    final rawBullets = json['bullets'];
+    final bullets = rawBullets is List
+        ? rawBullets.map((e) => e.toString()).where((e) => e.trim().isNotEmpty).toList()
+        : const <String>[];
+    return PolicySection(
+      heading: json['heading']?.toString() ?? '',
+      body: json['body']?.toString() ?? '',
+      bullets: bullets,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'heading': heading,
+        'body': body,
+        'bullets': bullets,
+      };
+}
+
 class PolicyVersionEntry {
   final int version;
   final String policyCategory;
@@ -74,11 +104,15 @@ class CompanyPolicyBundle {
 class CompanyPolicyRecord {
   final String policyId;
   final String companyId;
-  final String policyCategory; // 'leave', 'work', 'payroll', 'general'
+  final String policyCategory; // 'leave', 'work', 'payroll', 'general', or custom
   final String policyTitle;
   final String policyContent;
+  final List<PolicySection> sections;
   final String status; // 'draft', 'published', 'archived'
   final int version;
+  final String versionLabel;
+  final String? effectiveDate;
+  final bool requiresAcceptance;
   final String createdByName;
   final String updatedByName;
   final String publishedByName;
@@ -93,8 +127,12 @@ class CompanyPolicyRecord {
     required this.policyCategory,
     required this.policyTitle,
     required this.policyContent,
+    this.sections = const [],
     required this.status,
     required this.version,
+    this.versionLabel = '',
+    this.effectiveDate,
+    this.requiresAcceptance = true,
     this.createdByName = '',
     this.updatedByName = '',
     this.publishedByName = '',
@@ -113,14 +151,28 @@ class CompanyPolicyRecord {
               .toList()
         : const <PolicyVersionEntry>[];
 
+    final secRaw = json['sections'];
+    final parsedSections = secRaw is List
+        ? secRaw
+              .whereType<Map<String, dynamic>>()
+              .map(PolicySection.fromJson)
+              .toList()
+        : const <PolicySection>[];
+
+    final ver = (json['version'] is num) ? (json['version'] as num).toInt() : 1;
+
     return CompanyPolicyRecord(
       policyId: json['policyId']?.toString() ?? json['_id']?.toString() ?? '',
       companyId: json['companyId']?.toString() ?? '',
-      policyCategory: json['policyCategory']?.toString() ?? 'general',
-      policyTitle: json['policyTitle']?.toString() ?? '',
-      policyContent: json['policyContent']?.toString() ?? '',
+      policyCategory: json['policyCategory']?.toString() ?? json['category']?.toString() ?? 'general',
+      policyTitle: json['policyTitle']?.toString() ?? json['title']?.toString() ?? '',
+      policyContent: json['policyContent']?.toString() ?? json['content']?.toString() ?? '',
+      sections: parsedSections,
       status: json['status']?.toString() ?? 'draft',
-      version: (json['version'] is num) ? (json['version'] as num).toInt() : 1,
+      version: ver,
+      versionLabel: json['versionLabel']?.toString() ?? '$ver.0',
+      effectiveDate: json['effectiveDate']?.toString(),
+      requiresAcceptance: json['requiresAcceptance'] != false,
       createdByName: json['createdByName']?.toString() ?? '',
       updatedByName: json['updatedByName']?.toString() ?? '',
       publishedByName: json['publishedByName']?.toString() ?? '',
@@ -139,8 +191,10 @@ class CompanyPolicyRecord {
         return 'Work Policy';
       case 'payroll':
         return 'Payroll Policy';
-      default:
+      case 'general':
         return 'General Policy';
+      default:
+        return policyCategory.isNotEmpty ? policyCategory : 'General Policy';
     }
   }
 }
@@ -210,11 +264,15 @@ class EmployeePolicyStatus {
   final bool hasBlockedPolicy;
   final List<Map<String, dynamic>> blockedPolicies;
   final List<Map<String, dynamic>> pendingPolicies;
+  final List<Map<String, dynamic>> acceptedPolicies;
+  final bool fetchFailed;
 
   const EmployeePolicyStatus({
     required this.hasBlockedPolicy,
     required this.blockedPolicies,
     required this.pendingPolicies,
+    this.acceptedPolicies = const [],
+    this.fetchFailed = false,
   });
 
   factory EmployeePolicyStatus.fromJson(Map<String, dynamic> json) {
@@ -224,10 +282,15 @@ class EmployeePolicyStatus {
     final pending = (json['pendingPolicies'] as List? ?? [])
         .whereType<Map<String, dynamic>>()
         .toList();
+    final accepted = (json['acceptedPolicies'] as List? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .toList();
     return EmployeePolicyStatus(
       hasBlockedPolicy: json['hasBlockedPolicy'] == true || blocked.isNotEmpty,
       blockedPolicies: blocked,
       pendingPolicies: pending,
+      acceptedPolicies: accepted,
+      fetchFailed: false,
     );
   }
 }
@@ -268,12 +331,14 @@ class PolicyService {
         hasBlockedPolicy: false,
         blockedPolicies: [],
         pendingPolicies: [],
+        fetchFailed: true,
       );
     } catch (_) {
       return const EmployeePolicyStatus(
         hasBlockedPolicy: false,
         blockedPolicies: [],
         pendingPolicies: [],
+        fetchFailed: true,
       );
     }
   }
@@ -289,6 +354,27 @@ class PolicyService {
       final res = await _client
           .post(url, headers: headers)
           .timeout(const Duration(seconds: 10));
+      return res.statusCode == 200 || res.statusCode == 201;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 2b. Employee: Accept All Pending Policies
+  Future<bool> acceptAllPendingPolicies(List<String> policyIds) async {
+    final headers = await _getHeaders();
+    final url = Uri.parse(
+      '${AppConfig.activeBaseUrl}/api/policies/accept-all',
+    );
+
+    try {
+      final res = await _client
+          .post(
+            url,
+            headers: headers,
+            body: jsonEncode({'agreed': true, 'policyIds': policyIds}),
+          )
+          .timeout(const Duration(seconds: 12));
       return res.statusCode == 200 || res.statusCode == 201;
     } catch (_) {
       return false;
@@ -599,6 +685,10 @@ class PolicyService {
     required String title,
     required String content,
     required String status, // 'draft' | 'published'
+    String? versionLabel,
+    String? effectiveDate,
+    bool requiresAcceptance = true,
+    List<PolicySection> sections = const [],
   }) async {
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/policies');
@@ -611,6 +701,13 @@ class PolicyService {
             'policyTitle': title.trim(),
             'policyContent': content.trim(),
             'status': status,
+            if (versionLabel != null && versionLabel.trim().isNotEmpty)
+              'versionLabel': versionLabel.trim(),
+            if (effectiveDate != null && effectiveDate.trim().isNotEmpty)
+              'effectiveDate': effectiveDate.trim(),
+            'requiresAcceptance': requiresAcceptance,
+            if (sections.isNotEmpty)
+              'sections': sections.map((s) => s.toJson()).toList(),
           }),
         )
         .timeout(const Duration(seconds: 15));
@@ -630,6 +727,10 @@ class PolicyService {
     required String title,
     required String content,
     bool publish = false,
+    String? versionLabel,
+    String? effectiveDate,
+    bool requiresAcceptance = true,
+    List<PolicySection> sections = const [],
   }) async {
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/policies/$policyId');
@@ -642,6 +743,13 @@ class PolicyService {
             'policyTitle': title.trim(),
             'policyContent': content.trim(),
             'publish': publish,
+            if (versionLabel != null && versionLabel.trim().isNotEmpty)
+              'versionLabel': versionLabel.trim(),
+            if (effectiveDate != null && effectiveDate.trim().isNotEmpty)
+              'effectiveDate': effectiveDate.trim(),
+            'requiresAcceptance': requiresAcceptance,
+            if (sections.isNotEmpty)
+              'sections': sections.map((s) => s.toJson()).toList(),
           }),
         )
         .timeout(const Duration(seconds: 15));
@@ -683,6 +791,19 @@ class PolicyService {
           : 0,
       message: body['message']?.toString() ?? 'Policy published',
     );
+  }
+
+  /// Company Owner: Delete a policy (resets employee acceptances on backend)
+  Future<void> deleteCompanyPolicy(String policyId) async {
+    final headers = await _getHeaders();
+    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/policies/$policyId');
+    final res = await _client.delete(url, headers: headers).timeout(const Duration(seconds: 15));
+    final body = _tryDecodeMap(res.body);
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception(
+        body?['message'] ?? 'Failed to delete policy (${res.statusCode})',
+      );
+    }
   }
 
   /// Company Owner: Fetch version history for a policy

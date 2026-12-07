@@ -7,6 +7,7 @@ import {
   Search,
   CheckCircle2,
   Loader2,
+  IndianRupee,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -15,6 +16,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import {
   useGetCompanySalesReports,
+  useGetAllUsers,
   downloadCompanySalesExcel,
 } from '../../hooks/useQueries';
 
@@ -33,29 +35,59 @@ const MONTH_OPTIONS = [
   { value: 12, label: 'December' },
 ];
 
+const PERIOD_OPTIONS = [
+  { id: 'all', label: 'All History' },
+  { id: 'day', label: 'Day' },
+  { id: 'week', label: 'Week' },
+  { id: 'month', label: 'Month' },
+  { id: 'year', label: 'Year' },
+  { id: 'range', label: 'Custom Date' },
+];
+
+function getTodayLocalStr() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 export default function SalesReportTab() {
   const now = new Date();
   const currentYear = now.getFullYear();
   const currentMonth = now.getMonth() + 1;
+  const todayStr = getTodayLocalStr();
 
-  const [allTime, setAllTime] = useState(false);
+  const [period, setPeriod] = useState('month');
+  const [selectedDate, setSelectedDate] = useState(todayStr);
+  const [startDate, setStartDate] = useState(todayStr);
+  const [endDate, setEndDate] = useState(todayStr);
   const [year, setYear] = useState(currentYear);
   const [month, setMonth] = useState(currentMonth);
   const [employeeId, setEmployeeId] = useState('all');
-  const [productName, setProductName] = useState('');
+  const [department, setDepartment] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [downloading, setDownloading] = useState(false);
+
+  const { data: users = [] } = useGetAllUsers();
 
   const filters = useMemo(
     () => ({
-      allTime,
+      period,
+      allTime: period === 'all',
+      fullYear: period === 'year',
+      date: period === 'day' || period === 'week' ? selectedDate : undefined,
+      startDate: period === 'range' ? startDate : undefined,
+      endDate: period === 'range' ? endDate : undefined,
       month,
       year,
       employeeId,
-      productName: productName.trim(),
+      department,
+      search: searchQuery.trim(),
       page: 1,
-      limit: 100,
+      limit: 200,
     }),
-    [allTime, month, year, employeeId, productName]
+    [period, selectedDate, startDate, endDate, month, year, employeeId, department, searchQuery]
   );
 
   const { data, isLoading, isError, error } = useGetCompanySalesReports(filters);
@@ -77,6 +109,44 @@ export default function SalesReportTab() {
     return MONTH_OPTIONS.filter((m) => m.value >= minM && m.value <= maxM);
   }, [year, startYear, startMonth, currentYear, currentMonth]);
 
+  const employeeOptions = useMemo(() => {
+    const map = new Map();
+    users
+      .filter((u) => String(u.role || '').toLowerCase() !== 'owner')
+      .forEach((u) => {
+        const rawId = u.userId || u.StaffId || u._id;
+        const id = rawId && typeof rawId === 'object' && typeof rawId.toText === 'function'
+          ? rawId.toText()
+          : String(rawId || '');
+        if (id) {
+          map.set(id, `${u.name || u.username || id} (${id})`);
+        }
+      });
+    (data?.employeeSummary || []).forEach((emp) => {
+      if (emp.employeeId && !map.has(String(emp.employeeId))) {
+        map.set(String(emp.employeeId), `${emp.employeeName || emp.employeeId} (${emp.employeeId})`);
+      }
+    });
+    return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
+  }, [users, data?.employeeSummary]);
+
+  const departmentOptions = useMemo(() => {
+    const set = new Set([
+      ...(data?.departments || []),
+      ...users.map((u) => u.department).filter(Boolean),
+    ]);
+    return Array.from(set).sort();
+  }, [data?.departments, users]);
+
+  const activeRangeLabel = useMemo(() => {
+    if (period === 'all') return 'All History';
+    if (period === 'day') return selectedDate;
+    if (period === 'week') return `Week of ${selectedDate}`;
+    if (period === 'year') return `Full Year ${year}`;
+    if (period === 'range') return `${startDate} to ${endDate}`;
+    return `${data?.monthName || MONTH_OPTIONS.find((m) => m.value === month)?.label || ''} ${year}`;
+  }, [period, selectedDate, startDate, endDate, year, month, data?.monthName]);
+
   const handleDownloadExcel = async () => {
     try {
       setDownloading(true);
@@ -94,102 +164,23 @@ export default function SalesReportTab() {
       {/* Filter Bar */}
       <Card className="rounded-2xl border-[#DFE8EC] dark:border-[#2A3D48]">
         <CardContent className="p-4 sm:p-5 space-y-4">
-          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 flex-1">
-              {/* Period Mode */}
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-muted-foreground">Scope</label>
-                <div className="flex rounded-xl border border-border overflow-hidden h-9">
-                  <button
-                    type="button"
-                    onClick={() => setAllTime(false)}
-                    className={`flex-1 text-xs font-semibold transition-colors ${
-                      !allTime ? 'bg-[#0D9488] text-white' : 'bg-background text-muted-foreground'
-                    }`}
-                  >
-                    Monthly
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAllTime(true)}
-                    className={`flex-1 text-xs font-semibold transition-colors ${
-                      allTime ? 'bg-[#0D9488] text-white' : 'bg-background text-muted-foreground'
-                    }`}
-                  >
-                    All-Time
-                  </button>
-                </div>
-              </div>
-
-              {/* Year */}
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-muted-foreground">Year</label>
-                <select
-                  disabled={allTime}
-                  value={year}
-                  onChange={(e) => {
-                    const nextY = Number(e.target.value);
-                    setYear(nextY);
-                    if (nextY === startYear && month < startMonth) setMonth(startMonth);
-                    if (nextY === currentYear && month > currentMonth) setMonth(currentMonth);
-                  }}
-                  className="w-full h-9 rounded-xl border border-input bg-background px-3 text-sm disabled:opacity-50"
+          {/* Period Pills + Download */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5 bg-[#F4F8FA] dark:bg-[#1D303B] p-1 rounded-xl border border-[#DFE8EC] dark:border-[#2A3D48]">
+              {PERIOD_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setPeriod(opt.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                    period === opt.id
+                      ? 'bg-[#0D9488] text-white shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
                 >
-                  {yearOptions.map((y) => (
-                    <option key={y} value={y}>
-                      {y}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Month */}
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-muted-foreground">Month</label>
-                <select
-                  disabled={allTime}
-                  value={month}
-                  onChange={(e) => setMonth(Number(e.target.value))}
-                  className="w-full h-9 rounded-xl border border-input bg-background px-3 text-sm disabled:opacity-50"
-                >
-                  {monthOptions.map((m) => (
-                    <option key={m.value} value={m.value}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Employee */}
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-muted-foreground">Employee</label>
-                <select
-                  value={employeeId}
-                  onChange={(e) => setEmployeeId(e.target.value)}
-                  className="w-full h-9 rounded-xl border border-input bg-background px-3 text-sm"
-                >
-                  <option value="all">All Employees</option>
-                  {(data?.employeeSummary || []).map((emp) => (
-                    <option key={emp.employeeId} value={emp.employeeId}>
-                      {emp.employeeName} ({emp.employeeId})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Product Search */}
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-muted-foreground">Product Name</label>
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    value={productName}
-                    onChange={(e) => setProductName(e.target.value)}
-                    placeholder="Filter product..."
-                    className="pl-8 h-9 rounded-xl"
-                  />
-                </div>
-              </div>
+                  {opt.label}
+                </button>
+              ))}
             </div>
 
             <Button
@@ -206,19 +197,146 @@ export default function SalesReportTab() {
             </Button>
           </div>
 
+          {/* Dynamic Date + Entity + Search Filters */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            {(period === 'day' || period === 'week') && (
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-muted-foreground">
+                  {period === 'week' ? 'Any Date in Week' : 'Select Date'}
+                </label>
+                <Input
+                  type="date"
+                  value={selectedDate}
+                  onChange={(e) => setSelectedDate(e.target.value)}
+                  className="h-9 rounded-xl"
+                />
+              </div>
+            )}
+
+            {period === 'range' && (
+              <>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-muted-foreground">Start Date</label>
+                  <Input
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => setStartDate(e.target.value)}
+                    className="h-9 rounded-xl"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-muted-foreground">End Date</label>
+                  <Input
+                    type="date"
+                    value={endDate}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    className="h-9 rounded-xl"
+                  />
+                </div>
+              </>
+            )}
+
+            {(period === 'month' || period === 'year') && (
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-muted-foreground">Year</label>
+                <select
+                  value={year}
+                  onChange={(e) => {
+                    const nextY = Number(e.target.value);
+                    setYear(nextY);
+                    if (nextY === startYear && month < startMonth) setMonth(startMonth);
+                    if (nextY === currentYear && month > currentMonth) setMonth(currentMonth);
+                  }}
+                  className="w-full h-9 rounded-xl border border-input bg-background px-3 text-sm"
+                >
+                  {yearOptions.map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {period === 'month' && (
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-muted-foreground">Month</label>
+                <select
+                  value={month}
+                  onChange={(e) => setMonth(Number(e.target.value))}
+                  className="w-full h-9 rounded-xl border border-input bg-background px-3 text-sm"
+                >
+                  {monthOptions.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Employee */}
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-muted-foreground">Employee</label>
+              <select
+                value={employeeId}
+                onChange={(e) => setEmployeeId(e.target.value)}
+                className="w-full h-9 rounded-xl border border-input bg-background px-3 text-sm"
+              >
+                <option value="all">All Employees</option>
+                {employeeOptions.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Department */}
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-muted-foreground">Department</label>
+              <select
+                value={department}
+                onChange={(e) => setDepartment(e.target.value)}
+                className="w-full h-9 rounded-xl border border-input bg-background px-3 text-sm"
+              >
+                <option value="all">All Departments</option>
+                {departmentOptions.map((dept) => (
+                  <option key={dept} value={dept}>
+                    {dept}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Unified Search */}
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-muted-foreground">Search</label>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Product, customer, employee..."
+                  className="pl-8 h-9 rounded-xl"
+                />
+              </div>
+            </div>
+          </div>
+
           <p className="text-xs text-muted-foreground">
-            Historical range starts from company establishment:{' '}
+            Active range: <span className="font-semibold text-foreground">{activeRangeLabel}</span> · Company start:{' '}
             <span className="font-semibold text-foreground">
               {MONTH_OPTIONS.find((m) => m.value === startMonth)?.label} {startYear}
             </span>
-            . Excel export includes both <span className="font-semibold">Sales Summary</span> and{' '}
-            <span className="font-semibold">Detailed Sales</span> worksheets.
+            . Excel export includes <span className="font-semibold">Sales Summary</span> and{' '}
+            <span className="font-semibold">Detailed Sales</span> worksheets matching current filters.
           </p>
         </CardContent>
       </Card>
 
       {/* Summary KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card className="rounded-2xl border-border">
           <CardContent className="p-5 flex items-center gap-4">
             <div className="p-3 rounded-xl bg-[#0D9488]/10 text-[#0D9488]">
@@ -258,6 +376,19 @@ export default function SalesReportTab() {
             </div>
           </CardContent>
         </Card>
+        <Card className="rounded-2xl border-border">
+          <CardContent className="p-5 flex items-center gap-4">
+            <div className="p-3 rounded-xl bg-amber-500/10 text-amber-600">
+              <IndianRupee className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground font-medium">Total Sales Amount</p>
+              <p className="text-2xl font-bold text-foreground">
+                ₹{Number(data?.summary?.totalPrice ?? 0).toLocaleString('en-IN')}
+              </p>
+            </div>
+          </CardContent>
+        </Card>
       </div>
 
       {isLoading ? (
@@ -275,7 +406,7 @@ export default function SalesReportTab() {
             <CardHeader className="py-3.5 px-5 border-b border-border">
               <CardTitle className="text-sm font-bold flex items-center gap-2">
                 <TrendingUp className="w-4 h-4 text-[#0D9488]" />
-                Employee Sales Summary ({data?.allTime ? 'All-Time' : `${data?.monthName} ${data?.year}`})
+                Employee Sales Summary ({activeRangeLabel})
               </CardTitle>
             </CardHeader>
             <div className="overflow-x-auto">

@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import '../data/sales_model.dart';
 import '../data/sales_service.dart';
 
-enum _ReportScope { monthly, fullYear, allTime }
+enum _ReportScope { allHistory, day, week, monthly, fullYear, range }
 
 class CompanySalesReportView extends StatefulWidget {
   const CompanySalesReportView({super.key});
@@ -15,9 +15,12 @@ class _CompanySalesReportViewState extends State<CompanySalesReportView> {
   static const Color _primary = Color(0xFF0D9488);
 
   final SalesService _service = SalesService();
-  final TextEditingController _productCtrl = TextEditingController();
+  final TextEditingController _searchCtrl = TextEditingController();
 
   _ReportScope _scope = _ReportScope.monthly;
+  DateTime _selectedDate = DateTime.now();
+  DateTime _startDate = DateTime.now();
+  DateTime _endDate = DateTime.now();
   int _year = DateTime.now().year;
   int _month = DateTime.now().month;
   String _employeeId = 'all';
@@ -32,6 +35,26 @@ class _CompanySalesReportViewState extends State<CompanySalesReportView> {
     'July', 'August', 'September', 'October', 'November', 'December',
   ];
 
+  String _fmtDate(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  String get _periodParam {
+    switch (_scope) {
+      case _ReportScope.allHistory:
+        return 'all';
+      case _ReportScope.day:
+        return 'day';
+      case _ReportScope.week:
+        return 'week';
+      case _ReportScope.monthly:
+        return 'month';
+      case _ReportScope.fullYear:
+        return 'year';
+      case _ReportScope.range:
+        return 'range';
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -40,7 +63,7 @@ class _CompanySalesReportViewState extends State<CompanySalesReportView> {
 
   @override
   void dispose() {
-    _productCtrl.dispose();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
@@ -51,12 +74,20 @@ class _CompanySalesReportViewState extends State<CompanySalesReportView> {
     });
     try {
       final res = await _service.getCompanyReports(
-        allTime: _scope == _ReportScope.allTime,
+        period: _periodParam,
+        date: (_scope == _ReportScope.day || _scope == _ReportScope.week)
+            ? _fmtDate(_selectedDate)
+            : null,
+        startDate: _scope == _ReportScope.range ? _fmtDate(_startDate) : null,
+        endDate: _scope == _ReportScope.range ? _fmtDate(_endDate) : null,
+        allTime: _scope == _ReportScope.allHistory,
         fullYear: _scope == _ReportScope.fullYear,
         month: _scope == _ReportScope.monthly ? _month : null,
-        year: _scope != _ReportScope.allTime ? _year : null,
+        year: (_scope == _ReportScope.monthly || _scope == _ReportScope.fullYear)
+            ? _year
+            : null,
         employeeId: _employeeId,
-        productName: _productCtrl.text,
+        search: _searchCtrl.text,
       );
       if (!mounted) return;
       setState(() {
@@ -76,12 +107,20 @@ class _CompanySalesReportViewState extends State<CompanySalesReportView> {
     setState(() => _exporting = true);
     try {
       final saved = await _service.exportSalesExcel(
-        allTime: _scope == _ReportScope.allTime,
+        period: _periodParam,
+        date: (_scope == _ReportScope.day || _scope == _ReportScope.week)
+            ? _fmtDate(_selectedDate)
+            : null,
+        startDate: _scope == _ReportScope.range ? _fmtDate(_startDate) : null,
+        endDate: _scope == _ReportScope.range ? _fmtDate(_endDate) : null,
+        allTime: _scope == _ReportScope.allHistory,
         fullYear: _scope == _ReportScope.fullYear,
         month: _scope == _ReportScope.monthly ? _month : null,
-        year: _scope != _ReportScope.allTime ? _year : null,
+        year: (_scope == _ReportScope.monthly || _scope == _ReportScope.fullYear)
+            ? _year
+            : null,
         employeeId: _employeeId,
-        productName: _productCtrl.text,
+        search: _searchCtrl.text,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -171,55 +210,108 @@ class _CompanySalesReportViewState extends State<CompanySalesReportView> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: ChoiceChip(
-                        label: const Center(child: Text('Monthly')),
-                        selected: _scope == _ReportScope.monthly,
-                        onSelected: (v) {
-                          if (v) {
-                            setState(() => _scope = _ReportScope.monthly);
-                            _load();
-                          }
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: ChoiceChip(
-                        label: const Center(child: Text('Full Year')),
-                        selected: _scope == _ReportScope.fullYear,
-                        onSelected: (v) {
-                          if (v) {
-                            setState(() => _scope = _ReportScope.fullYear);
-                            _load();
-                          }
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: ChoiceChip(
-                        label: const Center(child: Text('All-Time')),
-                        selected: _scope == _ReportScope.allTime,
-                        onSelected: (v) {
-                          if (v) {
-                            setState(() => _scope = _ReportScope.allTime);
-                            _load();
-                          }
-                        },
-                      ),
-                    ),
-                  ],
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final entry in const [
+                        (_ReportScope.allHistory, 'All History'),
+                        (_ReportScope.day, 'Day'),
+                        (_ReportScope.week, 'Week'),
+                        (_ReportScope.monthly, 'Month'),
+                        (_ReportScope.fullYear, 'Year'),
+                        (_ReportScope.range, 'Custom'),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: Text(entry.$2),
+                            selected: _scope == entry.$1,
+                            onSelected: (v) {
+                              if (v) {
+                                setState(() => _scope = entry.$1);
+                                _load();
+                              }
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
-                if (_scope != _ReportScope.allTime) ...[
+                if (_scope == _ReportScope.day || _scope == _ReportScope.week) ...[
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: _selectedDate,
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime.now().add(const Duration(days: 365)),
+                      );
+                      if (picked != null) {
+                        setState(() => _selectedDate = picked);
+                        _load();
+                      }
+                    },
+                    icon: const Icon(Icons.calendar_today_rounded, size: 16),
+                    label: Text(
+                      _scope == _ReportScope.week
+                          ? 'Week of ${_fmtDate(_selectedDate)}'
+                          : 'Date: ${_fmtDate(_selectedDate)}',
+                    ),
+                  ),
+                ],
+                if (_scope == _ReportScope.range) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final picked = await showDatePicker(
+                              context: context,
+                              initialDate: _startDate,
+                              firstDate: DateTime(2020),
+                              lastDate: DateTime.now().add(const Duration(days: 365)),
+                            );
+                            if (picked != null) {
+                              setState(() => _startDate = picked);
+                              _load();
+                            }
+                          },
+                          icon: const Icon(Icons.date_range_rounded, size: 15),
+                          label: Text('From: ${_fmtDate(_startDate)}', style: const TextStyle(fontSize: 12)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final picked = await showDatePicker(
+                              context: context,
+                              initialDate: _endDate,
+                              firstDate: DateTime(2020),
+                              lastDate: DateTime.now().add(const Duration(days: 365)),
+                            );
+                            if (picked != null) {
+                              setState(() => _endDate = picked);
+                              _load();
+                            }
+                          },
+                          icon: const Icon(Icons.date_range_rounded, size: 15),
+                          label: Text('To: ${_fmtDate(_endDate)}', style: const TextStyle(fontSize: 12)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (_scope == _ReportScope.monthly || _scope == _ReportScope.fullYear) ...[
                   const SizedBox(height: 10),
                   Row(
                     children: [
                       Expanded(
                         child: DropdownButtonFormField<int>(
-                          initialValue: _year,
+                          initialValue: years.contains(_year) ? _year : years.first,
                           decoration: const InputDecoration(
                             labelText: 'Year',
                             border: OutlineInputBorder(),
@@ -240,7 +332,7 @@ class _CompanySalesReportViewState extends State<CompanySalesReportView> {
                         const SizedBox(width: 10),
                         Expanded(
                           child: DropdownButtonFormField<int>(
-                            initialValue: _month,
+                            initialValue: validMonths.contains(_month) ? _month : validMonths.first,
                             decoration: const InputDecoration(
                               labelText: 'Month',
                               border: OutlineInputBorder(),
@@ -268,7 +360,10 @@ class _CompanySalesReportViewState extends State<CompanySalesReportView> {
                 ],
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
-                  initialValue: _employeeId,
+                  initialValue: (_report?.employeeSummary ?? const <EmployeeSalesSummaryItem>[])
+                          .any((e) => e.employeeId == _employeeId)
+                      ? _employeeId
+                      : 'all',
                   decoration: const InputDecoration(
                     labelText: 'Employee',
                     border: OutlineInputBorder(),
@@ -296,9 +391,9 @@ class _CompanySalesReportViewState extends State<CompanySalesReportView> {
                   children: [
                     Expanded(
                       child: TextField(
-                        controller: _productCtrl,
+                        controller: _searchCtrl,
                         decoration: const InputDecoration(
-                          labelText: 'Product Name (optional)',
+                          labelText: 'Search product, customer, employee',
                           border: OutlineInputBorder(),
                           isDense: true,
                         ),

@@ -10,6 +10,73 @@ import { safeRandomUUID } from '../utils/safeRandomUUID.js';
 import { generatePolicyPdfBuffer } from '../utils/policyPdf.js';
 
 /**
+ * Clears all previously accepted/allowed employee acknowledgments for a company
+ * whenever a policy is newly published, edited, or deleted so every employee
+ * must re-read and agree to the updated company policy set before working.
+ */
+const resetAcceptedAcknowledgmentsForCompany = async (companyId) => {
+  if (!companyId) return;
+  await PolicyAcknowledgment.deleteMany({
+    companyId,
+    status: { $in: ['accepted', 'allowed'] },
+  });
+};
+
+/**
+ * Ensures every active company employee has a pending PolicyAcknowledgment
+ * record in MongoDB for each currently published policy requiring acceptance.
+ */
+const syncPendingAcknowledgmentsForPublishedPolicies = async (companyId) => {
+  if (!companyId) return;
+  const [publishedPolicies, employees] = await Promise.all([
+    CompanyPolicy.find({
+      companyId,
+      status: 'published',
+      requiresAcceptance: { $ne: false },
+    }).lean(),
+    User.find({
+      companyId,
+      status: { $ne: 'inactive' },
+      role: { $in: ['staff', 'employee', 'intern', 'freelancer'] },
+    })
+      .select('userId StaffId name username email department')
+      .lean(),
+  ]);
+
+  for (const p of publishedPolicies) {
+    const version = Number(p.version || 1);
+    for (const emp of employees) {
+      const uId = emp.userId || emp.StaffId || String(emp._id);
+      if (!uId) continue;
+      const existing = await PolicyAcknowledgment.findOne({
+        companyId,
+        policyId: p.policyId,
+        userId: uId,
+        policyVersion: version,
+      });
+      if (!existing) {
+        await PolicyAcknowledgment.create({
+          companyId,
+          policyId: p.policyId,
+          policyVersion: version,
+          versionLabel: p.versionLabel || `${version}.0`,
+          policyCategory: p.policyCategory || 'general',
+          isCompanyPolicy: true,
+          policyTitle: p.policyTitle,
+          policyContent: p.policyContent,
+          effectiveDate: p.effectiveDate || '',
+          userId: uId,
+          userName: emp.name || emp.username || uId,
+          userEmail: emp.email || '',
+          department: emp.department || 'General',
+          status: 'pending',
+        });
+      }
+    }
+  }
+};
+
+/**
  * Sync / Initialize Policy Acknowledgment records for all active employees of a company
  */
 export const syncPolicyAcknowledgmentsForCompany = async (companyId, io) => {
@@ -81,83 +148,361 @@ export const syncPolicyAcknowledgmentsForCompany = async (companyId, io) => {
 };
 
 /**
+ * Builds structured Work Policy + Leave Policy sections directly from
+ * MongoDB PayrollSetting and Company.leavePolicy.
+ */
+const formatHmAmPm = (hhmm) => {
+  const parts = String(hhmm || '').trim().split(':');
+  const h = Number(parts[0]);
+  const m = Number(parts[1] ?? 0);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return String(hhmm || '');
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${ampm}`;
+};
+
+const buildCompliancePolicySectionsFromDb = async (companyId) => {
+  const [company, ps] = await Promise.all([
+    Company.findById(companyId).select('name leavePolicy').lean(),
+    PayrollSetting.findOne({ companyId }).lean(),
+  ]);
+  const companyName = company?.name || 'Company';
+  const checkInRaw = ps?.checkInTime || '09:30';
+  const checkOutRaw = ps?.checkOutTime || '18:30';
+  const checkIn = formatHmAmPm(checkInRaw);
+  const checkOut = formatHmAmPm(checkOutRaw);
+  const workHrs = Number(ps?.workingHoursPerDay) || 8;
+  const daysPerWeek = Number(ps?.workingDaysPerWeek) || 5;
+  const graceMins = Number(ps?.graceMinutes) || 0;
+  const lunchMins = Number(ps?.breakTime) || 60;
+  const casualMins = Number(ps?.casualBreakTime) || 15;
+  const lp = mergeCompanyLeavePolicy(company?.leavePolicy);
+
+  const sections = [
+    {
+      heading: 'Attendance, Shift Timings & Punctuality',
+      body: `Standard working schedule for ${companyName} is ${checkIn} to ${checkOut} (${workHrs} working hours/day, ${daysPerWeek} days/week).`,
+      bullets: [
+        `Check-In Time: ${checkIn} | Check-Out Time: ${checkOut} (Grace Period: ${graceMins} min)`,
+        `Required Working Hours: ${workHrs} hrs/day`,
+        `Break Limits: Official Break ${lunchMins} min | Casual Break ${casualMins} min`,
+      ],
+    },
+    {
+      heading: 'Leave & Time Off Policy',
+      body: 'All planned leaves must be submitted and approved in advance through the ReGen Leave module.',
+      bullets: [
+        `Casual Leave: ${lp.casualLeave?.enabled ? `${lp.casualLeave.monthlyEntitlement ?? 1} day(s)/month` : 'Disabled'}`,
+        `Sick Leave: ${lp.sickLeave?.enabled ? `${lp.sickLeave.monthlyEntitlement ?? 1} day(s)/month` : 'Disabled'}`,
+        `Earned Leave: ${lp.earnedLeave?.enabled ? `${lp.earnedLeave.monthlyEntitlement ?? 0} day(s)/month` : 'Disabled'}`,
+        `Unpaid Leave Deduction: Approved ${lp.unpaidLeave?.approvedDeductionRate ?? 100}% | Unapproved ${lp.unpaidLeave?.unapprovedDeductionRate ?? 100}%`,
+      ],
+    },
+    {
+      heading: 'Workplace Conduct & Confidentiality',
+      body: `All employees of ${companyName} must maintain professional conduct and protect company and customer data.`,
+      bullets: [
+        'Do not share internal credentials, client details, or proprietary documents outside the organization.',
+      ],
+    },
+  ];
+  const policyContent = sections
+    .map((s, idx) => `${idx + 1}. ${s.heading}\n${s.body}\n${s.bullets.map((b) => `• ${b}`).join('\n')}`)
+    .join('\n\n');
+
+  return { companyName, sections, policyContent };
+};
+
+/**
+ * Syncs <Company Name> Workplace & Compliance Policy in MongoDB whenever
+ * Work Policy or Leave Policy changes, clears accepted acknowledgments,
+ * and re-prompts employees to agree.
+ */
+export const syncCompanyCompliancePolicyFromSettings = async (companyId, actor = {}) => {
+  try {
+    if (!companyId) return null;
+    const { companyName, sections, policyContent } = await buildCompliancePolicySectionsFromDb(companyId);
+    const now = new Date();
+    const effectiveDate = now.toISOString().slice(0, 10);
+    const actorId = actor?.userId || String(actor?.id || 'system');
+    const actorName = actor?.name || actor?.username || companyName;
+
+    let policy = await CompanyPolicy.findOne({
+      companyId,
+      $or: [
+        { policyId: /^POL-INIT-/i },
+        { policyTitle: /Workplace & Compliance Policy$/i },
+      ],
+    });
+
+    if (!policy) {
+      policy = await CompanyPolicy.create({
+        policyId: `POL-INIT-${Date.now().toString(36).toUpperCase()}`,
+        companyId,
+        policyCategory: 'Code of Conduct',
+        policyTitle: `${companyName} Workplace & Compliance Policy`,
+        policyContent,
+        sections,
+        effectiveDate,
+        requiresAcceptance: true,
+        status: 'published',
+        version: 1,
+        versionLabel: '1.0',
+        createdBy: actorId,
+        createdByName: actorName,
+        updatedBy: actorId,
+        updatedByName: actorName,
+        publishedBy: actorId,
+        publishedByName: actorName,
+        publishedAt: now,
+        versionHistory: [{
+          version: 1,
+          versionLabel: '1.0',
+          effectiveDate,
+          policyCategory: 'Code of Conduct',
+          policyTitle: `${companyName} Workplace & Compliance Policy`,
+          policyContent,
+          sections,
+          status: 'published',
+          publishedAt: now,
+          updatedAt: now,
+          updatedBy: actorId,
+          updatedByName: actorName,
+          note: 'Synced from company work & leave policy',
+        }],
+      });
+      await Company.updateOne({ _id: companyId }, { $set: { policySeeded: true } });
+    } else {
+      const changed = policy.policyContent !== policyContent;
+      if (!changed && policy.status === 'published') {
+        return policy;
+      }
+      policy.version = Number(policy.version || 1) + (changed ? 1 : 0);
+      policy.versionLabel = `${policy.version}.0`;
+      policy.policyTitle = `${companyName} Workplace & Compliance Policy`;
+      policy.policyContent = policyContent;
+      policy.sections = sections;
+      policy.effectiveDate = effectiveDate;
+      policy.status = 'published';
+      policy.requiresAcceptance = true;
+      policy.updatedBy = actorId;
+      policy.updatedByName = actorName;
+      policy.publishedBy = actorId;
+      policy.publishedByName = actorName;
+      policy.publishedAt = now;
+      policy.versionHistory.push({
+        version: policy.version,
+        versionLabel: policy.versionLabel,
+        effectiveDate,
+        policyCategory: policy.policyCategory,
+        policyTitle: policy.policyTitle,
+        policyContent,
+        sections,
+        status: 'published',
+        publishedAt: now,
+        updatedAt: now,
+        updatedBy: actorId,
+        updatedByName: actorName,
+        note: `Updated v${policy.versionLabel} from company work/leave policy`,
+      });
+      await policy.save();
+    }
+
+    await resetAcceptedAcknowledgmentsForCompany(companyId);
+    await syncPendingAcknowledgmentsForPublishedPolicies(companyId);
+    await notifyEmployeesOnPublish({
+      companyId,
+      policy,
+      publisherId: actorId,
+      publisherName: actorName,
+    });
+    return policy;
+  } catch (err) {
+    console.error('[POLICY-SETTINGS-SYNC-ERROR]', err.message);
+    return null;
+  }
+};
+
+/**
+ * Seeds a real, editable/deletable initial CompanyPolicy document in MongoDB
+ * if a company has never had any policy stored yet, and creates pending
+ * PolicyAcknowledgment records for active employees.
+ */
+const ensureInitialCompanyPolicyInDb = async (companyId) => {
+  if (!companyId) return;
+  const [company, existingCount] = await Promise.all([
+    Company.findById(companyId).select('name policySeeded createdAt').lean(),
+    CompanyPolicy.countDocuments({ companyId }),
+  ]);
+  if (!company || existingCount > 0 || company.policySeeded) {
+    if (existingCount > 0 && company && !company.policySeeded) {
+      await Company.updateOne({ _id: companyId }, { $set: { policySeeded: true } });
+    }
+    return;
+  }
+  await syncCompanyCompliancePolicyFromSettings(companyId, { name: company.name });
+};
+
+/**
+ * Shared version-based compliance evaluator for an employee.
+ * Evaluates all published CompanyPolicy records (exact version match) plus any legacy Company.companyPolicies.
+ */
+export const evaluateEmployeePolicyCompliance = async (companyId, user) => {
+  const role = String(user?.role || '').toLowerCase().trim();
+  if (!companyId || !user || ['owner', 'admin', 'param', 'superadmin'].includes(role)) {
+    return {
+      compliant: true,
+      hasBlockedPolicy: false,
+      hasPendingPolicies: false,
+      blockedPolicies: [],
+      pendingPolicies: [],
+      acceptedPolicies: [],
+      companyName: '',
+    };
+  }
+
+  const candidateIds = Array.from(
+    new Set(
+      [user.userId, user.StaffId, user._id?.toString(), user.id]
+        .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
+        .map((v) => String(v).trim()),
+    ),
+  );
+  const primaryUserId = candidateIds[0];
+
+  await migrateLegacyPoliciesIfEmpty(companyId);
+  await ensureInitialCompanyPolicyInDb(companyId);
+
+  const [company, publishedPolicies, acks] = await Promise.all([
+    Company.findById(companyId).select('companyPolicies name').lean(),
+    CompanyPolicy.find({
+      companyId,
+      status: 'published',
+      requiresAcceptance: { $ne: false },
+    })
+      .sort({ updatedAt: -1 })
+      .lean(),
+    PolicyAcknowledgment.find({
+      companyId,
+      userId: { $in: candidateIds },
+    })
+      .sort({ updatedAt: -1 })
+      .lean(),
+  ]);
+
+  const blockedPolicies = [];
+  const pendingPolicies = [];
+  const acceptedPolicies = [];
+
+  for (const p of publishedPolicies) {
+    const version = Number(p.version || 1);
+    const ack = acks.find(
+      (a) => a.policyId === p.policyId && Number(a.policyVersion || 1) === version,
+    );
+    const payload = {
+      ackId: ack?._id,
+      policyId: p.policyId,
+      title: p.policyTitle,
+      policyTitle: p.policyTitle,
+      content: p.policyContent,
+      policyContent: p.policyContent,
+      sections: p.sections || [],
+      policyCategory: p.policyCategory || 'general',
+      version,
+      versionLabel: p.versionLabel || `${version}.0`,
+      effectiveDate:
+        p.effectiveDate ||
+        (p.publishedAt ? new Date(p.publishedAt).toISOString().slice(0, 10) : ''),
+      publishedAt: p.publishedAt || p.updatedAt,
+      isCompanyPolicy: true,
+    };
+
+    if (ack && (ack.status === 'accepted' || ack.status === 'allowed')) {
+      acceptedPolicies.push({
+        ...payload,
+        status: ack.status,
+        acceptedAt: ack.acceptedAt || ack.allowedAt,
+      });
+    } else if (ack && ack.status === 'declined') {
+      blockedPolicies.push({
+        ...payload,
+        status: 'declined',
+        declineReason: ack.declineReason,
+        declinedAt: ack.declinedAt,
+      });
+    } else {
+      pendingPolicies.push({
+        ...payload,
+        status: 'pending',
+      });
+    }
+  }
+
+  // Also include any unmigrated legacy Company.companyPolicies not already represented by title
+  const publishedTitles = new Set(
+    publishedPolicies.map((p) => String(p.policyTitle || '').trim().toLowerCase()),
+  );
+  for (const legacy of company?.companyPolicies || []) {
+    const legacyTitle = String(legacy.title || '').trim();
+    if (!legacyTitle || publishedTitles.has(legacyTitle.toLowerCase())) continue;
+    const pId = legacy._id ? legacy._id.toString() : legacyTitle;
+    const ack = acks.find((a) => a.policyId === pId);
+    const payload = {
+      ackId: ack?._id,
+      policyId: pId,
+      title: legacyTitle,
+      policyTitle: legacyTitle,
+      content: legacy.content || '',
+      policyContent: legacy.content || '',
+      sections: [],
+      policyCategory: 'general',
+      version: 1,
+      versionLabel: '1.0',
+      effectiveDate: legacy.effectiveDate || '',
+      isCompanyPolicy: false,
+    };
+
+    if (ack && (ack.status === 'accepted' || ack.status === 'allowed')) {
+      acceptedPolicies.push({
+        ...payload,
+        status: ack.status,
+        acceptedAt: ack.acceptedAt || ack.allowedAt,
+      });
+    } else if (ack && ack.status === 'declined') {
+      blockedPolicies.push({
+        ...payload,
+        status: 'declined',
+        declineReason: ack.declineReason,
+        declinedAt: ack.declinedAt,
+      });
+    } else {
+      pendingPolicies.push({
+        ...payload,
+        status: 'pending',
+      });
+    }
+  }
+
+  return {
+    compliant: blockedPolicies.length === 0 && pendingPolicies.length === 0,
+    hasBlockedPolicy: blockedPolicies.length > 0,
+    hasPendingPolicies: pendingPolicies.length > 0,
+    blockedPolicies,
+    pendingPolicies,
+    acceptedPolicies,
+    companyName: company?.name || '',
+    userId: primaryUserId,
+  };
+};
+
+/**
  * Controller: Get Employee Policy Status
- * Returns whether user is blocked by any declined policy, plus pending policies.
+ * Returns whether user is blocked by any declined policy, plus pending & accepted versioned policies.
  */
 export const getEmployeePolicyStatus = async (req, res) => {
   try {
-    const companyId = req.companyId;
-    const user = req.user;
-    if (!companyId || !user) {
-      return res.status(200).json({ hasBlockedPolicy: false, blockedPolicies: [], pendingPolicies: [] });
-    }
-
-    const uId = user.userId || user.StaffId || user._id?.toString() || user.id;
-
-    // Fetch company to ensure we only evaluate policies that currently exist
-    const company = await Company.findById(companyId);
-    if (!company || !company.companyPolicies || company.companyPolicies.length === 0) {
-      return res.status(200).json({ hasBlockedPolicy: false, blockedPolicies: [], pendingPolicies: [] });
-    }
-
-    const activePolicyIds = new Set(company.companyPolicies.map(p => p._id ? p._id.toString() : String(p.title)));
-
-    // Find all acknowledgments for this employee
-    const acks = await PolicyAcknowledgment.find({
-      companyId,
-      userId: uId
-    });
-
-    const ackMap = new Map();
-    acks.forEach(a => ackMap.set(a.policyId, a));
-
-    const blockedPolicies = [];
-    const pendingPolicies = [];
-
-    for (const policy of company.companyPolicies) {
-      const pId = policy._id ? policy._id.toString() : String(policy.title);
-      const ack = ackMap.get(pId);
-
-      if (!ack) {
-        // Pending response
-        pendingPolicies.push({
-          policyId: pId,
-          title: policy.title,
-          content: policy.content,
-          effectiveDate: policy.effectiveDate || '',
-          status: 'pending'
-        });
-      } else if (ack.status === 'declined') {
-        // User declined this policy and owner has not allowed yet -> BLOCKED!
-        blockedPolicies.push({
-          ackId: ack._id,
-          policyId: pId,
-          title: policy.title,
-          content: policy.content,
-          effectiveDate: policy.effectiveDate || '',
-          status: 'declined',
-          declineReason: ack.declineReason,
-          declinedAt: ack.declinedAt
-        });
-      } else if (ack.status === 'pending') {
-        pendingPolicies.push({
-          ackId: ack._id,
-          policyId: pId,
-          title: policy.title,
-          content: policy.content,
-          effectiveDate: policy.effectiveDate || '',
-          status: 'pending'
-        });
-      }
-    }
-
-    const hasBlockedPolicy = blockedPolicies.length > 0;
-
-    res.status(200).json({
-      hasBlockedPolicy,
-      blockedPolicies,
-      pendingPolicies
-    });
+    const result = await evaluateEmployeePolicyCompliance(req.companyId, req.user);
+    res.status(200).json(result);
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -177,20 +522,28 @@ export const acceptPolicy = async (req, res) => {
     }
 
     const uId = user.userId || user.StaffId || user._id?.toString() || user.id;
-    const company = await Company.findById(companyId);
+    const [company, cpDoc] = await Promise.all([
+      Company.findById(companyId),
+      CompanyPolicy.findOne({ companyId, policyId }).lean(),
+    ]);
     if (!company) return res.status(404).json({ message: 'Company not found' });
 
-    const policy = (company.companyPolicies || []).find(
-      p => (p._id ? p._id.toString() : String(p.title)) === policyId
+    const legacyPolicy = (company.companyPolicies || []).find(
+      (p) => (p._id ? p._id.toString() : String(p.title)) === policyId,
     );
 
-    const policyTitle = policy?.title || 'Company Policy';
-    const policyContent = policy?.content || '';
+    const policyTitle = cpDoc?.policyTitle || legacyPolicy?.title || 'Company Policy';
+    const policyContent = cpDoc?.policyContent || legacyPolicy?.content || '';
+    const policyVersion = cpDoc ? Number(cpDoc.version || 1) : 1;
+    const versionLabel = cpDoc?.versionLabel || `${policyVersion}.0`;
+    const policyCategory = cpDoc?.policyCategory || 'general';
+    const effectiveDate = cpDoc?.effectiveDate || legacyPolicy?.effectiveDate || '';
 
     let ack = await PolicyAcknowledgment.findOne({
       companyId,
       policyId,
-      userId: uId
+      userId: uId,
+      policyVersion,
     });
 
     if (ack) {
@@ -198,20 +551,28 @@ export const acceptPolicy = async (req, res) => {
       ack.acceptedAt = new Date();
       ack.policyTitle = policyTitle;
       ack.policyContent = policyContent;
+      ack.versionLabel = versionLabel;
+      ack.policyCategory = policyCategory;
+      ack.effectiveDate = effectiveDate;
+      ack.isCompanyPolicy = Boolean(cpDoc);
       await ack.save();
     } else {
       ack = await PolicyAcknowledgment.create({
         companyId,
         policyId,
+        policyVersion,
+        versionLabel,
+        policyCategory,
+        isCompanyPolicy: Boolean(cpDoc),
         policyTitle,
         policyContent,
-        effectiveDate: policy?.effectiveDate || '',
+        effectiveDate,
         userId: uId,
         userName: user.name || user.username || uId,
         userEmail: user.email || '',
         department: user.department || 'General',
         status: 'accepted',
-        acceptedAt: new Date()
+        acceptedAt: new Date(),
       });
     }
 
@@ -254,6 +615,75 @@ export const acceptPolicy = async (req, res) => {
 };
 
 /**
+ * Controller: Employee Accepts All Pending / Blocked Policies in One Atomic Action
+ */
+export const acceptAllPendingPolicies = async (req, res) => {
+  try {
+    const companyId = req.companyId;
+    const user = req.user;
+    if (!companyId || !user) {
+      return res.status(400).json({ message: 'Authentication and company context required' });
+    }
+    if (req.body?.agreed !== true) {
+      return res.status(400).json({ message: 'You must tick the policy agreement checkbox before continuing.' });
+    }
+
+    const statusBefore = await evaluateEmployeePolicyCompliance(companyId, user);
+    const toAccept = [...statusBefore.pendingPolicies, ...statusBefore.blockedPolicies];
+    const uId = user.userId || user.StaffId || user._id?.toString() || user.id;
+    const now = new Date();
+
+    for (const item of toAccept) {
+      const version = Number(item.version || 1);
+      const existing = await PolicyAcknowledgment.findOne({
+        companyId,
+        policyId: item.policyId,
+        userId: uId,
+        policyVersion: version,
+      });
+      if (existing) {
+        existing.status = 'accepted';
+        existing.acceptedAt = now;
+        existing.policyTitle = item.policyTitle || item.title;
+        existing.policyContent = item.policyContent || item.content;
+        existing.versionLabel = item.versionLabel || `${version}.0`;
+        existing.policyCategory = item.policyCategory || 'general';
+        existing.effectiveDate = item.effectiveDate || '';
+        existing.isCompanyPolicy = Boolean(item.isCompanyPolicy);
+        await existing.save();
+      } else {
+        await PolicyAcknowledgment.create({
+          companyId,
+          policyId: item.policyId,
+          policyVersion: version,
+          versionLabel: item.versionLabel || `${version}.0`,
+          policyCategory: item.policyCategory || 'general',
+          isCompanyPolicy: Boolean(item.isCompanyPolicy),
+          policyTitle: item.policyTitle || item.title,
+          policyContent: item.policyContent || item.content,
+          effectiveDate: item.effectiveDate || '',
+          userId: uId,
+          userName: user.name || user.username || uId,
+          userEmail: user.email || '',
+          department: user.department || 'General',
+          status: 'accepted',
+          acceptedAt: now,
+        });
+      }
+    }
+
+    const updatedStatus = await evaluateEmployeePolicyCompliance(companyId, user);
+    res.status(200).json({
+      message: 'All company policies accepted successfully.',
+      acceptedCount: toAccept.length,
+      ...updatedStatus,
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
  * Controller: Employee Declines Policy with Reason
  */
 export const declinePolicy = async (req, res) => {
@@ -272,20 +702,25 @@ export const declinePolicy = async (req, res) => {
     }
 
     const uId = user.userId || user.StaffId || user._id?.toString() || user.id;
-    const company = await Company.findById(companyId);
+    const [company, cpDoc] = await Promise.all([
+      Company.findById(companyId),
+      CompanyPolicy.findOne({ companyId, policyId }).lean(),
+    ]);
     if (!company) return res.status(404).json({ message: 'Company not found' });
 
     const policy = (company.companyPolicies || []).find(
       p => (p._id ? p._id.toString() : String(p.title)) === policyId
     );
 
-    const policyTitle = policy?.title || 'Company Policy';
-    const policyContent = policy?.content || '';
+    const policyTitle = cpDoc?.policyTitle || policy?.title || 'Company Policy';
+    const policyContent = cpDoc?.policyContent || policy?.content || '';
+    const policyVersion = cpDoc ? Number(cpDoc.version || 1) : 1;
 
     let ack = await PolicyAcknowledgment.findOne({
       companyId,
       policyId,
-      userId: uId
+      userId: uId,
+      policyVersion,
     });
 
     if (ack) {
@@ -299,9 +734,13 @@ export const declinePolicy = async (req, res) => {
       ack = await PolicyAcknowledgment.create({
         companyId,
         policyId,
+        policyVersion,
+        versionLabel: cpDoc?.versionLabel || `${policyVersion}.0`,
+        policyCategory: cpDoc?.policyCategory || 'general',
+        isCompanyPolicy: Boolean(cpDoc),
         policyTitle,
         policyContent,
-        effectiveDate: policy?.effectiveDate || '',
+        effectiveDate: cpDoc?.effectiveDate || policy?.effectiveDate || '',
         userId: uId,
         userName: user.name || user.username || uId,
         userEmail: user.email || '',
@@ -365,6 +804,10 @@ export const getCompanyPolicyReviews = async (req, res) => {
   try {
     const companyId = req.companyId;
     if (!companyId) return res.status(400).json({ message: 'Company context required' });
+
+    await migrateLegacyPoliciesIfEmpty(companyId);
+    await ensureInitialCompanyPolicyInDb(companyId);
+    await syncPendingAcknowledgmentsForPublishedPolicies(companyId);
 
     const acks = await PolicyAcknowledgment.find({ companyId })
       .sort({ createdAt: -1 })
@@ -436,18 +879,18 @@ export const allowEmployeeWorkForward = async (req, res) => {
 // CENTRALIZED COMPANY POLICY MANAGEMENT (Company Owner + Employee Read-Only)
 // ============================================================================
 
-const VALID_POLICY_CATEGORIES = ['leave', 'work', 'payroll', 'general'];
-
 const isPolicyManager = (user) =>
   ['owner', 'admin', 'param'].includes(String(user?.role || '').toLowerCase().trim());
 
 const normalizeCategory = (raw) => {
-  const c = String(raw || '').toLowerCase().trim();
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return null;
+  const c = trimmed.toLowerCase();
   if (c === 'leave' || c === 'leave policy') return 'leave';
   if (c === 'work' || c === 'work policy') return 'work';
   if (c === 'payroll' || c === 'payroll policy') return 'payroll';
   if (c === 'general' || c === 'other') return 'general';
-  return null;
+  return trimmed.slice(0, 80);
 };
 
 const categoryLabel = (cat) => {
@@ -455,7 +898,8 @@ const categoryLabel = (cat) => {
     case 'leave': return 'Leave';
     case 'work': return 'Work';
     case 'payroll': return 'Payroll';
-    default: return 'Company';
+    case 'general': return 'General';
+    default: return String(cat || 'Company');
   }
 };
 
@@ -559,67 +1003,21 @@ async function notifyEmployeesOnPublish({ companyId, policy, publisherId, publis
 const WEEKDAY_LABELS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 async function buildLiveCompanyPolicySections(companyId, { includeDrafts = false } = {}) {
-  const [company, payrollSetting, customPolicies] = await Promise.all([
-    Company.findById(companyId).select('name leavePolicy updatedAt').lean(),
-    PayrollSetting.findOne({ companyId }).lean(),
+  const [company, customPolicies] = await Promise.all([
+    Company.findById(companyId).select('name updatedAt').lean(),
     CompanyPolicy.find(includeDrafts ? { companyId } : { companyId, status: 'published' })
       .sort({ updatedAt: -1 })
       .lean(),
   ]);
 
-  const companyName = company?.name || 'Company';
-  const ps = payrollSetting || {};
-  const lp = mergeCompanyLeavePolicy(company?.leavePolicy);
-
-  const offDays = Array.isArray(ps.weeklyOffDays) && ps.weeklyOffDays.length
-    ? ps.weeklyOffDays.map((d) => WEEKDAY_LABELS[Number(d)] || '').filter(Boolean).join(', ')
-    : 'Sunday, Saturday';
-
-  const workLines = [
-    `• Shift Timing: ${ps.checkInTime || '09:30'} to ${ps.checkOutTime || '18:30'}`,
-    `• Working Hours per Day: ${ps.workingHoursPerDay ?? 8} hours`,
-    `• Working Days per Week: ${ps.workingDaysPerWeek ?? 5} days (Weekly Off: ${offDays})`,
-    `• Grace Period: ${ps.graceMinutes ?? 0} minutes`,
-    `• Official / Lunch Break: ${ps.breakTime ?? 60} minutes`,
-    `• Casual / Tea Break: ${ps.casualBreakTime ?? 15} minutes`,
-  ];
-
-  const leaveLines = [
-    `• Casual Leave: ${lp.casualLeave?.enabled ? `${lp.casualLeave.monthlyEntitlement} day(s)/month` : 'Disabled'}${lp.casualLeave?.carryForward ? ` (Carry forward up to ${lp.casualLeave.maxCarryForward})` : ''}`,
-    `• Sick Leave: ${lp.sickLeave?.enabled ? `${lp.sickLeave.monthlyEntitlement} day(s)/month` : 'Disabled'}${lp.sickLeave?.carryForward ? ` (Carry forward up to ${lp.sickLeave.maxCarryForward})` : ''}`,
-    `• Earned Leave: ${lp.earnedLeave?.enabled ? `${lp.earnedLeave.monthlyEntitlement} day(s)/month` : 'Disabled'}${lp.earnedLeave?.carryForward ? ` (Carry forward up to ${lp.earnedLeave.maxCarryForward})` : ''}`,
-    `• Approved Unpaid Leave Deduction: ${lp.unpaidLeave?.approvedDeductionRate ?? 100}% of daily salary`,
-    `• Unapproved Absence Deduction: ${lp.unpaidLeave?.unapprovedDeductionRate ?? 100}% of daily salary`,
-  ];
-
-  const payrollLines = [
-    `• Daily Salary Basis: ${ps.dailyBasisType === 'calendar_days' ? 'Calendar Days' : 'Scheduled Working Days'}`,
-    `• Approved Unpaid Leave Deduction: ${ps.approvedLeaveDeductionEnabled !== false ? `${ps.approvedLeaveDeductionPct ?? 100}%` : 'Disabled'}`,
-    `• Late Coming Deduction: ${ps.lateDeductionEnabled !== false ? `${ps.lateDeductionRate ?? 100}% (${ps.lateDeductionMode || 'hourly_occurrence'}), Free Lates/Month: ${ps.freeLateOccurrencesPerMonth ?? 0}` : 'Disabled'}`,
-    `• Overtime Pay: ${ps.overtimeEnabled !== false ? `${ps.hourlyOvertimePct ?? 75}% hourly rate (Approval Required: ${ps.overtimeRequiresApproval !== false ? 'Yes' : 'No'})` : 'Disabled'}`,
-    `• Break Delay Deduction: Lunch (${ps.lunchBreakDeductionEnabled !== false ? 'Enabled' : 'Disabled'}), Casual (${ps.casualBreakDeductionEnabled !== false ? 'Enabled' : 'Disabled'})`,
-    `• Provident Fund (PF): ${ps.pfEnabled ? `Enabled (Employee ${ps.pfEmployeeRate ?? 12}%, Employer EPF ${ps.pfEmployerEpfRate ?? 3.67}%)` : 'Not Applicable'}`,
-  ];
-
-  const appendCustom = (cat, lines) => {
-    const items = customPolicies.filter((p) => p.policyCategory === cat);
-    for (const p of items) {
-      const tag = p.status === 'draft' ? ' [DRAFT]' : ` (v${p.version || 1})`;
-      lines.push(`\n${p.policyTitle}${tag}:\n${p.policyContent}`);
-    }
-  };
-  appendCustom('work', workLines);
-  appendCustom('leave', leaveLines);
-  appendCustom('payroll', payrollLines);
-
   return {
-    companyName,
-    workPolicyText: workLines.join('\n'),
-    leavePolicyText: leaveLines.join('\n'),
-    payrollPolicyText: payrollLines.join('\n'),
-    workUpdatedAt: ps.updatedAt || company?.updatedAt || null,
-    leaveUpdatedAt: company?.updatedAt || null,
-    payrollUpdatedAt: ps.updatedAt || company?.updatedAt || null,
+    companyName: company?.name || 'Company',
+    workPolicyText: '',
+    leavePolicyText: '',
+    payrollPolicyText: '',
+    workUpdatedAt: null,
+    leaveUpdatedAt: null,
+    payrollUpdatedAt: null,
     policies: customPolicies,
   };
 }
@@ -634,6 +1032,7 @@ export const getCompanyPolicies = async (req, res) => {
       return res.status(403).json({ message: 'Only company owners/admins can manage company policies' });
     }
     await migrateLegacyPoliciesIfEmpty(req.companyId);
+    await ensureInitialCompanyPolicyInDb(req.companyId);
 
     const data = await buildLiveCompanyPolicySections(req.companyId, { includeDrafts: true });
     res.status(200).json(data);
@@ -674,15 +1073,27 @@ export const createCompanyPolicy = async (req, res) => {
     const policyCategory = normalizeCategory(req.body?.policyCategory || req.body?.category);
     const policyTitle = String(req.body?.policyTitle || req.body?.title || '').trim();
     const policyContent = String(req.body?.policyContent || req.body?.content || '').trim();
+    const effectiveDate = String(req.body?.effectiveDate || '').trim();
+    const versionLabel = String(req.body?.versionLabel || '1.0').trim() || '1.0';
+    const requiresAcceptance = req.body?.requiresAcceptance !== false;
+    const rawSections = Array.isArray(req.body?.sections) ? req.body.sections : [];
+    const sections = rawSections
+      .map((s) => ({
+        heading: String(s?.heading || '').trim(),
+        body: String(s?.body || '').trim(),
+        bullets: Array.isArray(s?.bullets) ? s.bullets.map((b) => String(b || '').trim()).filter(Boolean) : [],
+      }))
+      .filter((s) => s.heading || s.body || s.bullets.length > 0);
     const requestedStatus = String(req.body?.status || 'draft').toLowerCase().trim();
     const status = requestedStatus === 'published' ? 'published' : 'draft';
 
     if (!policyCategory) {
-      return res.status(400).json({ message: 'Valid policyCategory (leave, work, payroll, general) is required' });
+      return res.status(400).json({ message: 'Valid policyCategory is required' });
     }
-    if (!policyTitle || !policyContent) {
+    if (!policyTitle || (!policyContent && sections.length === 0)) {
       return res.status(400).json({ message: 'policyTitle and policyContent are required' });
     }
+    const finalContent = policyContent || sections.map((s, idx) => `${idx + 1}. ${s.heading}\n${s.body}${s.bullets.length ? '\n' + s.bullets.map((b) => `• ${b}`).join('\n') : ''}`).join('\n\n');
 
     const actorId = req.user?.userId || String(req.user?.id || '');
     const actorName = req.user?.name || req.user?.username || 'Company Owner';
@@ -694,9 +1105,13 @@ export const createCompanyPolicy = async (req, res) => {
       companyId: req.companyId,
       policyCategory,
       policyTitle,
-      policyContent,
+      policyContent: finalContent,
+      sections,
+      effectiveDate: effectiveDate || (status === 'published' ? now.toISOString().slice(0, 10) : ''),
+      requiresAcceptance,
       status,
       version: 1,
+      versionLabel,
       createdBy: actorId,
       createdByName: actorName,
       updatedBy: actorId,
@@ -706,20 +1121,25 @@ export const createCompanyPolicy = async (req, res) => {
       publishedAt: status === 'published' ? now : undefined,
       versionHistory: [{
         version: 1,
+        versionLabel,
+        effectiveDate: effectiveDate || (status === 'published' ? now.toISOString().slice(0, 10) : ''),
         policyCategory,
         policyTitle,
-        policyContent,
+        policyContent: finalContent,
+        sections,
         status,
         publishedAt: status === 'published' ? now : undefined,
         updatedAt: now,
         updatedBy: actorId,
         updatedByName: actorName,
-        note: status === 'published' ? 'Published v1' : 'Saved draft v1',
+        note: status === 'published' ? `Published v${versionLabel}` : `Saved draft v${versionLabel}`,
       }],
     });
 
     let notifiedCount = 0;
     if (status === 'published') {
+      await resetAcceptedAcknowledgmentsForCompany(req.companyId);
+      await syncPendingAcknowledgmentsForPublishedPolicies(req.companyId);
       notifiedCount = await notifyEmployeesOnPublish({
         companyId: req.companyId,
         policy,
@@ -773,49 +1193,81 @@ export const updateCompanyPolicy = async (req, res) => {
     }
 
     const publishNow = req.body?.publish === true || String(req.body?.status || '').toLowerCase() === 'published';
+    const archiveNow = String(req.body?.status || '').toLowerCase() === 'archived';
     const actorId = req.user?.userId || String(req.user?.id || '');
     const actorName = req.user?.name || req.user?.username || 'Company Owner';
     const now = new Date();
+
+    const nextEffectiveDate = req.body?.effectiveDate !== undefined ? String(req.body.effectiveDate || '').trim() : (policy.effectiveDate || '');
+    const nextSections = Array.isArray(req.body?.sections)
+      ? req.body.sections
+          .map((s) => ({
+            heading: String(s?.heading || '').trim(),
+            body: String(s?.body || '').trim(),
+            bullets: Array.isArray(s?.bullets) ? s.bullets.map((b) => String(b || '').trim()).filter(Boolean) : [],
+          }))
+          .filter((s) => s.heading || s.body || s.bullets.length > 0)
+      : (policy.sections || []);
 
     const wasPublished = policy.status === 'published';
     const contentChanged =
       nextTitle !== policy.policyTitle ||
       nextContent !== policy.policyContent ||
-      nextCategory !== policy.policyCategory;
+      nextCategory !== policy.policyCategory ||
+      JSON.stringify(nextSections) !== JSON.stringify(policy.sections || []);
 
     if ((wasPublished && contentChanged) || (publishNow && wasPublished)) {
       policy.version = Number(policy.version || 1) + 1;
     }
+    const nextVersionLabel = req.body?.versionLabel !== undefined && String(req.body.versionLabel).trim()
+      ? String(req.body.versionLabel).trim()
+      : `${policy.version}.0`;
 
     policy.policyCategory = nextCategory;
     policy.policyTitle = nextTitle;
     policy.policyContent = nextContent;
+    policy.sections = nextSections;
+    policy.effectiveDate = nextEffectiveDate;
+    policy.versionLabel = nextVersionLabel;
+    if (req.body?.requiresAcceptance !== undefined) {
+      policy.requiresAcceptance = req.body.requiresAcceptance !== false;
+    }
     policy.updatedBy = actorId;
     policy.updatedByName = actorName;
 
-    if (publishNow) {
+    if (archiveNow) {
+      policy.status = 'archived';
+    } else if (publishNow) {
       policy.status = 'published';
       policy.publishedBy = actorId;
       policy.publishedByName = actorName;
       policy.publishedAt = now;
+      if (!policy.effectiveDate) policy.effectiveDate = now.toISOString().slice(0, 10);
     }
 
     policy.versionHistory.push({
       version: policy.version,
+      versionLabel: nextVersionLabel,
+      effectiveDate: policy.effectiveDate,
       policyCategory: policy.policyCategory,
       policyTitle: policy.policyTitle,
       policyContent: policy.policyContent,
+      sections: policy.sections,
       status: policy.status,
       publishedAt: policy.status === 'published' ? (policy.publishedAt || now) : undefined,
       updatedAt: now,
       updatedBy: actorId,
       updatedByName: actorName,
-      note: publishNow ? `Published v${policy.version}` : `Updated v${policy.version}`,
+      note: req.body?.note ? String(req.body.note).trim() : (publishNow ? `Published v${nextVersionLabel}` : archiveNow ? `Archived v${nextVersionLabel}` : `Updated v${nextVersionLabel}`),
     });
 
     await policy.save();
 
     let notifiedCount = 0;
+    if (wasPublished || policy.status === 'published') {
+      await resetAcceptedAcknowledgmentsForCompany(req.companyId);
+      await syncPendingAcknowledgmentsForPublishedPolicies(req.companyId);
+    }
     if (policy.status === 'published' && (publishNow || contentChanged)) {
       notifiedCount = await notifyEmployeesOnPublish({
         companyId: req.companyId,
@@ -888,6 +1340,9 @@ export const publishCompanyPolicy = async (req, res) => {
 
     await policy.save();
 
+    await resetAcceptedAcknowledgmentsForCompany(req.companyId);
+    await syncPendingAcknowledgmentsForPublishedPolicies(req.companyId);
+
     const notifiedCount = await notifyEmployeesOnPublish({
       companyId: req.companyId,
       policy,
@@ -899,6 +1354,43 @@ export const publishCompanyPolicy = async (req, res) => {
       message: `Policy "${policy.policyTitle}" (v${policy.version}) published. Notified ${notifiedCount} active employee(s).`,
       policy,
       notifiedCount,
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * Company Owner: Delete a policy and reset accepted acknowledgments so employees re-confirm remaining policies
+ */
+export const deleteCompanyPolicy = async (req, res) => {
+  try {
+    if (!req.companyId) return res.status(400).json({ message: 'Company context required' });
+    if (!isPolicyManager(req.user)) {
+      return res.status(403).json({ message: 'Only company owners/admins can delete policies' });
+    }
+
+    const { policyId } = req.params;
+    const policy = await CompanyPolicy.findOne({
+      companyId: req.companyId,
+      $or: [{ policyId }, ...(policyId.match(/^[0-9a-fA-F]{24}$/) ? [{ _id: policyId }] : [])],
+    });
+    if (!policy) return res.status(404).json({ message: 'Policy not found' });
+
+    const wasPublished = policy.status === 'published';
+    const deletedPolicyId = policy.policyId;
+    const deletedTitle = policy.policyTitle;
+
+    await CompanyPolicy.deleteOne({ _id: policy._id });
+    await PolicyAcknowledgment.deleteMany({ companyId: req.companyId, policyId: deletedPolicyId });
+    if (wasPublished) {
+      await resetAcceptedAcknowledgmentsForCompany(req.companyId);
+      await syncPendingAcknowledgmentsForPublishedPolicies(req.companyId);
+    }
+
+    res.status(200).json({
+      message: `Policy "${deletedTitle}" deleted successfully.`,
+      policyId: deletedPolicyId,
     });
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -935,6 +1427,7 @@ export const getPublishedCompanyPolicies = async (req, res) => {
   try {
     if (!req.companyId) return res.status(400).json({ message: 'Company context required' });
     await migrateLegacyPoliciesIfEmpty(req.companyId);
+    await ensureInitialCompanyPolicyInDb(req.companyId);
 
     const data = await buildLiveCompanyPolicySections(req.companyId, { includeDrafts: false });
     res.status(200).json(data);

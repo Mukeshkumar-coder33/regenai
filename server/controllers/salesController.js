@@ -443,12 +443,17 @@ export const getCompanySalesReports = async (req, res) => {
       company,
       monthQuery,
       employeeId: req.query.employeeId || '',
+      department: req.query.department || '',
+      search: req.query.search || '',
       productName: req.query.productName || '',
       page: req.query.page || 1,
       limit: req.query.limit || 50,
     });
 
     res.status(200).json({
+      period: monthQuery.period || (monthQuery.allTime ? 'all' : monthQuery.fullYear ? 'year' : 'month'),
+      startDate: monthQuery.startDate || null,
+      endDate: monthQuery.endDate || null,
       allTime: monthQuery.allTime,
       fullYear: Boolean(monthQuery.fullYear),
       month: monthQuery.month,
@@ -482,6 +487,8 @@ export const exportCompanySalesExcel = async (req, res) => {
       company,
       monthQuery,
       employeeId: requestedEmpId,
+      department: req.query.department || '',
+      search: req.query.search || '',
       productName: req.query.productName || '',
       skipPagination: true,
     });
@@ -490,7 +497,9 @@ export const exportCompanySalesExcel = async (req, res) => {
       ? 'All Time'
       : monthQuery.fullYear
         ? `Full Year ${monthQuery.year}`
-        : `${getMonthName(monthQuery.month)} ${monthQuery.year}`;
+        : (monthQuery.period === 'day' || monthQuery.period === 'week' || monthQuery.period === 'range')
+          ? `${monthQuery.startDate} to ${monthQuery.endDate}`
+          : `${getMonthName(monthQuery.month)} ${monthQuery.year}`;
 
     const buffer = await buildSalesExcelBuffer({
       companyName: company.name,

@@ -1652,7 +1652,7 @@ export default function PaymentsModule({ userProfile, selectedYear }) {
                 <div className="p-3 bg-emerald-500/10 border border-emerald-500/25 rounded-xl flex items-center justify-between text-xs">
                   <div>
                     <span className="font-bold text-foreground block">{selectedEmp.name}</span>
-                    <span className="font-mono text-muted-foreground">ID: {selectedEmp.StaffId || selectedEmp.userId} • Dept: {selectedEmp.department || 'General'}</span>
+                    <span className="font-mono text-muted-foreground">ID: {selectedEmp.StaffId || (selectedEmp.userId?.toText ? selectedEmp.userId.toText() : String(selectedEmp.userId || ''))} • Dept: {selectedEmp.department || 'General'}</span>
                     {selectedEmp.amountPaid > 0 && (
                       <span className="text-[11px] text-purple-700 dark:text-purple-300 font-semibold block mt-1">
                         ✓ Base salary already paid (₹{selectedEmp.amountPaid.toLocaleString()}). This bonus will be added alone and can be disbursed later.
@@ -1757,7 +1757,7 @@ export default function PaymentsModule({ userProfile, selectedYear }) {
                 <div className="p-3 bg-red-500/10 border border-red-500/25 rounded-xl flex items-center justify-between text-xs">
                   <div>
                     <span className="font-bold text-foreground block">{selectedEmp.name}</span>
-                    <span className="font-mono text-muted-foreground">ID: {selectedEmp.StaffId || selectedEmp.userId} • Dept: {selectedEmp.department || 'General'}</span>
+                    <span className="font-mono text-muted-foreground">ID: {selectedEmp.StaffId || (selectedEmp.userId?.toText ? selectedEmp.userId.toText() : String(selectedEmp.userId || ''))} • Dept: {selectedEmp.department || 'General'}</span>
                   </div>
                   <div className="text-right">
                     <span className="text-[10px] text-muted-foreground block">Current Total</span>
@@ -1880,7 +1880,7 @@ function PayrollTable({ items = [], isLoading, onOpenPreview, onOpenPayment, onO
                   <TableCell>
                     <div className="flex flex-col">
                       <span className="font-semibold text-xs text-foreground">{emp.name}</span>
-                      <span className="text-[11px] font-mono text-muted-foreground">{emp.StaffId || emp.userId}</span>
+                      <span className="text-[11px] font-mono text-muted-foreground">{emp.StaffId || (emp.userId?.toText ? emp.userId.toText() : String(emp.userId || ''))}</span>
                       <span className="text-[10px] text-muted-foreground/80">{emp.department || 'General'}</span>
                     </div>
                   </TableCell>

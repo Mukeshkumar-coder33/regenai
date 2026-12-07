@@ -4466,7 +4466,7 @@ function ManageUserDialog({ user, dbCompanies = [], onRefresh }) {
                     )}
                   </div>
                   <div className="text-muted-foreground text-xs font-medium mt-1 flex items-center gap-2">
-                    <span>UID: {user.userId}</span>
+                    <span>UID: {user.userId?.toText ? user.userId.toText() : String(user.userId || '')}</span>
                     <span>•</span>
                     {renderRoleBadge(user.role)}
                   </div>
@@ -6017,7 +6017,7 @@ function TabProfile({ data, setData }) {
               <p className="text-muted-foreground text-sm font-medium tracking-wide">{data.designation || 'Super Admin'}</p>
               <div className="flex gap-2 justify-center pt-3">
                 <span className="px-3 py-1 bg-primary/10 text-primary text-[10px] font-bold uppercase rounded-lg border border-primary/20">Super Admin</span>
-                <span className="px-3 py-1 bg-muted text-muted-foreground text-[10px] font-bold uppercase rounded-lg border border-border font-mono">ID: {data.userId}</span>
+                <span className="px-3 py-1 bg-muted text-muted-foreground text-[10px] font-bold uppercase rounded-lg border border-border font-mono">ID: {data.userId?.toText ? data.userId.toText() : String(data.userId || '')}</span>
               </div>
             </div>
 

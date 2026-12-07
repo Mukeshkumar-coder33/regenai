@@ -14,6 +14,7 @@ const companySchema = new mongoose.Schema({
   zip: { type: String },
   taxDetails: { type: String },
   policies: { type: String },
+  policySeeded: { type: Boolean, default: false },
   companyPolicies: [{
     title: { type: String, required: true },
     content: { type: String, required: true },

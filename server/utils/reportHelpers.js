@@ -5,16 +5,29 @@ const WEEKDAY_NAMES = [
   'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
 ];
 
+export const COMPANY_TIMEZONE = 'Asia/Kolkata';
+
 export const pad2 = (n) => String(n).padStart(2, '0');
 
-export const getTodayDateStr = () => {
-  const now = new Date();
-  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+export const formatDateInTz = (date = new Date(), tz = COMPANY_TIMEZONE) => {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz || COMPANY_TIMEZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(date);
+  } catch {
+    return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+  }
 };
 
-export const getCurrentMonthStr = () => {
-  const now = new Date();
-  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}`;
+export const getTodayDateStr = (tz = COMPANY_TIMEZONE) => {
+  return formatDateInTz(new Date(), tz);
+};
+
+export const getCurrentMonthStr = (tz = COMPANY_TIMEZONE) => {
+  return formatDateInTz(new Date(), tz).slice(0, 7);
 };
 
 /**
@@ -97,17 +110,17 @@ export const resolveReportWindow = (query = {}, earliestDate = null) => {
       ? String(query.endDate).trim()
       : null;
     if (!start || !end) {
-      const anchor = /^\d{4}-\d{2}-\d{2}$/.test(String(query.date || '').trim())
-        ? new Date(`${String(query.date).trim()}T00:00:00`)
-        : new Date(now);
-      const day = anchor.getDay();
-      const diffToMon = anchor.getDate() - day + (day === 0 ? -6 : 1);
-      const mon = new Date(anchor);
-      mon.setDate(diffToMon);
-      const sun = new Date(mon);
-      sun.setDate(mon.getDate() + 6);
-      start = `${mon.getFullYear()}-${pad2(mon.getMonth() + 1)}-${pad2(mon.getDate())}`;
-      end = `${sun.getFullYear()}-${pad2(sun.getMonth() + 1)}-${pad2(sun.getDate())}`;
+      const anchorStr = /^\d{4}-\d{2}-\d{2}$/.test(String(query.date || '').trim())
+        ? String(query.date).trim()
+        : todayStr;
+      const [ay, am, ad] = anchorStr.split('-').map(Number);
+      const anchorUtc = new Date(Date.UTC(ay, am - 1, ad));
+      const day = anchorUtc.getUTCDay();
+      const diffToMon = day === 0 ? -6 : 1 - day;
+      const mon = new Date(Date.UTC(ay, am - 1, ad + diffToMon));
+      const sun = new Date(Date.UTC(mon.getUTCFullYear(), mon.getUTCMonth(), mon.getUTCDate() + 6));
+      start = `${mon.getUTCFullYear()}-${pad2(mon.getUTCMonth() + 1)}-${pad2(mon.getUTCDate())}`;
+      end = `${sun.getUTCFullYear()}-${pad2(sun.getUTCMonth() + 1)}-${pad2(sun.getUTCDate())}`;
     }
     return {
       period: 'week',
@@ -122,7 +135,7 @@ export const resolveReportWindow = (query = {}, earliestDate = null) => {
   if (rawPeriod === 'year') {
     const targetYear = /^\d{4}$/.test(String(query.year || '').trim())
       ? String(query.year).trim()
-      : String(now.getFullYear());
+      : todayStr.slice(0, 4);
     return {
       period: 'year',
       periodLabel: `Year (${targetYear})`,
@@ -140,7 +153,7 @@ export const resolveReportWindow = (query = {}, earliestDate = null) => {
   const [yStr, mStr] = targetMonth.split('-');
   const y = Number(yStr);
   const m = Number(mStr);
-  const lastDay = new Date(y, m, 0).getDate();
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
   return {
     period: 'month',
     periodLabel: `Month (${targetMonth})`,
@@ -170,8 +183,9 @@ export const parseDateBreakdown = (dateStr) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) {
     return { date: s, weekday: '', month: '', year: '' };
   }
-  const d = new Date(`${s}T00:00:00`);
-  const weekday = !isNaN(d.getTime()) ? WEEKDAY_NAMES[d.getDay()] : '';
+  const [y, m, dNum] = s.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1, dNum));
+  const weekday = !isNaN(d.getTime()) ? WEEKDAY_NAMES[d.getUTCDay()] : '';
   return {
     date: s,
     weekday,
@@ -181,18 +195,18 @@ export const parseDateBreakdown = (dateStr) => {
 };
 
 /**
- * Normalizes employee joining date into YYYY-MM-DD when valid.
+ * Normalizes employee joining date into YYYY-MM-DD (Asia/Kolkata) when valid.
  */
 export const normalizeDateOnly = (rawDate) => {
   if (!rawDate) return '';
   if (rawDate instanceof Date && !isNaN(rawDate.getTime())) {
-    return rawDate.toISOString().slice(0, 10);
+    return formatDateInTz(rawDate);
   }
   const s = String(rawDate).trim();
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
   const parsed = new Date(s);
   if (!isNaN(parsed.getTime())) {
-    return parsed.toISOString().slice(0, 10);
+    return formatDateInTz(parsed);
   }
   return '';
 };

@@ -510,11 +510,12 @@ export const buildProjectReportData = async (companyId, query = {}) => {
         new Set(Array.from(memberMap.values()).map((m) => m.department).filter(Boolean)),
       ).sort();
 
+      const mgrUser = p.createdBy ? userLookup.resolveUser(p.createdBy) : null;
       return {
         id: p.id,
         name: p.name,
         description: p.description || '',
-        projectManager: p.createdBy || 'Company Admin',
+        projectManager: (mgrUser?.name && mgrUser.name !== p.createdBy ? mgrUser.name : p.createdBy) || 'Company Admin',
         status: p.status || 'active',
         priority: p.priority || 'medium',
         startDate: p.startDate || normalizeDateOnly(p.createdAt),
@@ -560,11 +561,18 @@ export const buildProjectReportData = async (companyId, query = {}) => {
       p.departments.some((d) => d.toLowerCase() === departmentFilter.toLowerCase()),
     );
   }
+  const PROJECT_STATUSES = new Set(['planning', 'active', 'completed', 'on_hold', 'delayed']);
+  const TASK_STATUSES = new Set(['todo', 'in_progress', 'paused', 'blocked', 'review', 'done', 'not_completed']);
+
   if (statusFilter !== 'all') {
     if (statusFilter === 'delayed') {
       projectEntries = projectEntries.filter((p) => p.isDelayed);
-    } else {
+    } else if (PROJECT_STATUSES.has(statusFilter)) {
       projectEntries = projectEntries.filter((p) => (p.status || '').toLowerCase() === statusFilter);
+    } else if (TASK_STATUSES.has(statusFilter)) {
+      projectEntries = projectEntries.filter((p) =>
+        (p.tasks || []).some((t) => String(t.status || '').toLowerCase() === statusFilter),
+      );
     }
   }
   if (searchQuery) {
@@ -665,6 +673,7 @@ export const buildProjectReportData = async (companyId, query = {}) => {
         projectId: p.id,
         projectName: p.name,
         projectStatus: p.status,
+        isProjectDelayed: p.isDelayed,
         taskId: t.id,
         taskTitle: t.title,
         description: t.description || '',
@@ -701,7 +710,13 @@ export const buildProjectReportData = async (companyId, query = {}) => {
     taskRecords = taskRecords.filter((tr) => (tr.department || '').toLowerCase() === departmentFilter.toLowerCase());
   }
   if (statusFilter && statusFilter !== 'all') {
-    taskRecords = taskRecords.filter((tr) => String(tr.taskStatus || '').toLowerCase() === statusFilter);
+    if (statusFilter === 'delayed') {
+      taskRecords = taskRecords.filter((tr) => tr.isProjectDelayed);
+    } else if (PROJECT_STATUSES.has(statusFilter)) {
+      taskRecords = taskRecords.filter((tr) => String(tr.projectStatus || '').toLowerCase() === statusFilter);
+    } else {
+      taskRecords = taskRecords.filter((tr) => String(tr.taskStatus || '').toLowerCase() === statusFilter);
+    }
   }
   if (taskPriorityFilter && taskPriorityFilter !== 'all') {
     taskRecords = taskRecords.filter((tr) => String(tr.priority || '').toLowerCase() === taskPriorityFilter);
@@ -719,6 +734,8 @@ export const buildProjectReportData = async (companyId, query = {}) => {
     taskRecords = taskRecords.filter((tr) =>
       (tr.projectName || '').toLowerCase().includes(searchQuery) ||
       (tr.taskTitle || '').toLowerCase().includes(searchQuery) ||
+      (tr.description || '').toLowerCase().includes(searchQuery) ||
+      (tr.assignedBy || '').toLowerCase().includes(searchQuery) ||
       (tr.employeeName || '').toLowerCase().includes(searchQuery) ||
       (tr.department || '').toLowerCase().includes(searchQuery),
     );
@@ -822,6 +839,8 @@ export const sendProjectReport = async (req, res) => {
     if (!recipientEmail || !recipientEmail.trim()) {
       return res.status(400).json({ message: 'Recipient email is required' });
     }
+    const dateErr = validateReportDates(filterParams);
+    if (dateErr) return res.status(400).json({ message: dateErr });
     const report = await buildProjectReportData(req.companyId, { ...filterParams, limit: 'all' });
     const summaryMetrics = [
       { label: 'Total Projects', value: `${report.totalProjects}` },

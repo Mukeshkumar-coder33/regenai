@@ -790,17 +790,50 @@ export const buildSchedulesReportData = async (companyId, query = {}) => {
     filteredFlatRecords = filteredFlatRecords.filter((r) => r.dueDate === dueDateFilter);
   }
 
-  const employeeStats = Array.from(groupedByEmp.values()).map((e) => ({
-    ...e,
-    completionRate: e.totalTasks > 0 ? Math.round((e.completedTasks / e.totalTasks) * 100) : 0,
-  }));
+  let employeeStats;
+  if (assignedDateFilter || dueDateFilter) {
+    const filteredEmpMap = new Map();
+    for (const [k, v] of groupedByEmp.entries()) {
+      filteredEmpMap.set(k, {
+        ...v,
+        totalTasks: 0,
+        completedTasks: 0,
+        inProgressTasks: 0,
+        todoTasks: 0,
+        notCompletedTasks: 0,
+        overdueTasks: 0,
+        tasks: [],
+      });
+    }
+    for (const r of filteredFlatRecords) {
+      const k = r.employeeId || r.staffId;
+      if (!filteredEmpMap.has(k)) continue;
+      const bucket = filteredEmpMap.get(k);
+      bucket.totalTasks += 1;
+      if (r.isCompleted || r.status === 'done' || r.status === 'completed') bucket.completedTasks += 1;
+      else if (r.status === 'in_progress' || r.status === 'paused' || r.status === 'review' || r.status === 'blocked') bucket.inProgressTasks += 1;
+      else if (r.status === 'todo') bucket.todoTasks += 1;
+      else if (r.status === 'not_completed') bucket.notCompletedTasks += 1;
+      if (r.isOverdue) bucket.overdueTasks += 1;
+      bucket.tasks.push(r);
+    }
+    employeeStats = Array.from(filteredEmpMap.values()).map((e) => ({
+      ...e,
+      completionRate: e.totalTasks > 0 ? Math.round((e.completedTasks / e.totalTasks) * 100) : 0,
+    }));
+  } else {
+    employeeStats = Array.from(groupedByEmp.values()).map((e) => ({
+      ...e,
+      completionRate: e.totalTasks > 0 ? Math.round((e.completedTasks / e.totalTasks) * 100) : 0,
+    }));
+  }
 
-  const totalTasks = flatRecords.length;
-  const totalCompleted = periodTasks.filter((t) => t.isCompleted).length;
-  const totalInProgress = periodTasks.filter((t) => t.effectiveStatus === 'in_progress' || t.effectiveStatus === 'paused').length;
-  const totalTodo = periodTasks.filter((t) => t.effectiveStatus === 'todo').length;
-  const totalNotCompleted = periodTasks.filter((t) => t.effectiveStatus === 'not_completed').length;
-  const totalOverdue = periodTasks.filter((t) => t.delay.isOverdue).length;
+  const totalTasks = filteredFlatRecords.length;
+  const totalCompleted = filteredFlatRecords.filter((r) => r.isCompleted || r.status === 'done' || r.status === 'completed').length;
+  const totalInProgress = filteredFlatRecords.filter((r) => r.status === 'in_progress' || r.status === 'paused' || r.status === 'review' || r.status === 'blocked').length;
+  const totalTodo = filteredFlatRecords.filter((r) => r.status === 'todo').length;
+  const totalNotCompleted = filteredFlatRecords.filter((r) => r.status === 'not_completed').length;
+  const totalOverdue = filteredFlatRecords.filter((r) => r.isOverdue).length;
   const overallCompletionRate = totalTasks > 0 ? Math.round((totalCompleted / totalTasks) * 100) : 0;
   const employeesWithTasks = employeeStats.filter((e) => e.totalTasks > 0).length;
 
@@ -809,7 +842,7 @@ export const buildSchedulesReportData = async (companyId, query = {}) => {
     'Assigned By', 'Scope', 'Priority', 'Progress (%)', 'Created Date', 'Start Date',
     'Due Date', 'Completed Date', 'Working Time', 'Status', 'Overdue', 'Completion Notes',
   ];
-  const csvRows = flatRecords.map((r) => [
+  const csvRows = filteredFlatRecords.map((r) => [
     r.id,
     r.taskTitle,
     r.description,
@@ -940,6 +973,9 @@ export const sendSchedulesReport = async (req, res) => {
     if (!recipientEmail || !recipientEmail.trim()) {
       return res.status(400).json({ message: 'Recipient email is required' });
     }
+
+    const dateErr = validateReportDates(filterParams);
+    if (dateErr) return res.status(400).json({ message: dateErr });
 
     const report = await buildSchedulesReportData(req.companyId, { ...filterParams, limit: 'all' });
 

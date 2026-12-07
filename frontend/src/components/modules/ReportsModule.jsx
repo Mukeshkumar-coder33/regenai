@@ -55,6 +55,9 @@ import {
   useSendPayrollReport,
   useGetSchedulesReport,
   useSendSchedulesReport,
+  useGetProjectReport,
+  useSendProjectReport,
+  downloadCompanyReportExcel,
   useGetCompanyInfo,
   useGetProjects,
   useGetAllTasks,
@@ -78,11 +81,13 @@ export default function ReportsModule({ userProfile }) {
   const currentMonthStr = format(now, 'yyyy-MM');
   const currentYearStr = String(now.getFullYear());
 
-  const [period, setPeriod] = useState('month'); // 'day' | 'week' | 'month' | 'year'
+  const [period, setPeriod] = useState('month'); // 'all' | 'day' | 'week' | 'month' | 'year' | 'range'
   const [selectedDate, setSelectedDate] = useState(todayStr);
   const [selectedWeek, setSelectedWeek] = useState(todayStr);
   const [selectedMonth, setSelectedMonth] = useState(currentMonthStr);
   const [selectedYear, setSelectedYear] = useState(currentYearStr);
+  const [customStartDate, setCustomStartDate] = useState(`${currentMonthStr}-01`);
+  const [customEndDate, setCustomEndDate] = useState(todayStr);
 
   // Selected project in Projects Report
   const [selectedReportProjectId, setSelectedReportProjectId] = useState(null);
@@ -91,8 +96,11 @@ export default function ReportsModule({ userProfile }) {
 
   // Filters
   const [search, setSearch] = useState('');
+  const [employeeId, setEmployeeId] = useState('all');
   const [department, setDepartment] = useState('all');
   const [status, setStatus] = useState('all');
+  const [attendanceViewMode, setAttendanceViewMode] = useState('daily'); // 'daily' | 'employee'
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   // Accordion state for employees in schedules report
   const [expandedEmployees, setExpandedEmployees] = useState(new Set());
@@ -150,41 +158,37 @@ export default function ReportsModule({ userProfile }) {
   }, [selectedWeek]);
 
   // Build Filter Objects for queries (with full month 1 to 31 dates passed)
-  const attendanceFilter = useMemo(() => ({
+  const baseReportFilter = useMemo(() => ({
     period,
     date: selectedDate,
     month: selectedMonth,
     year: selectedYear,
-    startDate: period === 'week' ? format(weekInterval.start, 'yyyy-MM-dd') : period === 'month' ? monthRange.startStr : undefined,
-    endDate: period === 'week' ? format(weekInterval.end, 'yyyy-MM-dd') : period === 'month' ? monthRange.endStr : undefined,
+    startDate:
+      period === 'range'
+        ? customStartDate
+        : period === 'week'
+        ? format(weekInterval.start, 'yyyy-MM-dd')
+        : period === 'month'
+        ? monthRange.startStr
+        : undefined,
+    endDate:
+      period === 'range'
+        ? customEndDate
+        : period === 'week'
+        ? format(weekInterval.end, 'yyyy-MM-dd')
+        : period === 'month'
+        ? monthRange.endStr
+        : undefined,
+    employeeId,
     department,
     status,
     search,
-  }), [period, selectedDate, selectedMonth, selectedYear, weekInterval, monthRange, department, status, search]);
+  }), [period, selectedDate, selectedMonth, selectedYear, customStartDate, customEndDate, weekInterval, monthRange, employeeId, department, status, search]);
 
-  const payrollFilter = useMemo(() => ({
-    period,
-    date: selectedDate,
-    month: selectedMonth,
-    year: selectedYear,
-    startDate: period === 'week' ? format(weekInterval.start, 'yyyy-MM-dd') : period === 'month' ? monthRange.startStr : undefined,
-    endDate: period === 'week' ? format(weekInterval.end, 'yyyy-MM-dd') : period === 'month' ? monthRange.endStr : undefined,
-    department,
-    status,
-    search,
-  }), [period, selectedDate, selectedMonth, selectedYear, weekInterval, monthRange, department, status, search]);
-
-  const schedulesFilter = useMemo(() => ({
-    period,
-    date: selectedDate,
-    month: selectedMonth,
-    year: selectedYear,
-    startDate: period === 'week' ? format(weekInterval.start, 'yyyy-MM-dd') : period === 'month' ? monthRange.startStr : undefined,
-    endDate: period === 'week' ? format(weekInterval.end, 'yyyy-MM-dd') : period === 'month' ? monthRange.endStr : undefined,
-    department,
-    status,
-    search,
-  }), [period, selectedDate, selectedMonth, selectedYear, weekInterval, monthRange, department, status, search]);
+  const attendanceFilter = baseReportFilter;
+  const payrollFilter = baseReportFilter;
+  const schedulesFilter = useMemo(() => ({ ...baseReportFilter, scope: 'general' }), [baseReportFilter]);
+  const projectsFilter = baseReportFilter;
 
   // Queries
   const isAttendanceActive = activeReportTab === 'attendance';
@@ -214,6 +218,12 @@ export default function ReportsModule({ userProfile }) {
     isFetching: schedulesFetching,
   } = useGetSchedulesReport(schedulesFilter, isSchedulesActive);
 
+  const {
+    data: projectReport,
+    isFetching: projectReportFetching,
+    refetch: refetchProjectReport,
+  } = useGetProjectReport(projectsFilter, isProjectsActive);
+
   // Projects & Tasks queries
   const { data: projects = [], isLoading: projectsLoading, refetch: refetchProjects } = useGetProjects();
   const { data: allTasks = [], isLoading: tasksLoading, refetch: refetchTasks } = useGetAllTasks();
@@ -222,8 +232,9 @@ export default function ReportsModule({ userProfile }) {
   const sendAttendanceMutation = useSendAttendanceReport();
   const sendPayrollMutation = useSendPayrollReport();
   const sendSchedulesMutation = useSendSchedulesReport();
+  const sendProjectMutation = useSendProjectReport();
 
-  const isRefreshing = attendanceFetching || payrollFetching || schedulesFetching;
+  const isRefreshing = attendanceFetching || payrollFetching || schedulesFetching || projectReportFetching;
 
   // Robust user ID resolver (supports string, Principal, Mongoose ObjectId, object)
   const extractUserId = (val) => {
@@ -484,79 +495,31 @@ export default function ReportsModule({ userProfile }) {
     toast.success('Refreshing report data...');
   };
 
-  // CSV Download
-  const handleDownloadCsv = () => {
-    if (isProjectsActive) {
-      if (!activeReportProjectTasks.length) {
-        toast.error('No project tasks found in the selected period to export');
-        return;
-      }
-      const headers = ['Project Name', 'Task Title', 'Assigned Employees', 'Status', 'Completed Or Not', 'Completion Time', 'Due Date'];
-      const rows = activeReportProjectTasks.map((t) => {
-        const isDone = t.status === 'done' || t.status === 'completed';
-        const assignees = Array.isArray(t.assignedTo) ? t.assignedTo : t.assignedTo ? [t.assignedTo] : [];
-        const assigneeNames = assignees.map((a) => a?.name || 'Member').join('; ');
-        const compTime = isDone
-          ? format(new Date(t.completedAt || t.updatedAt || Date.now()), 'yyyy-MM-dd HH:mm')
-          : 'N/A';
-        return [
-          `"${(activeReportProject?.name || '').replace(/"/g, '""')}"`,
-          `"${(t.title || '').replace(/"/g, '""')}"`,
-          `"${assigneeNames.replace(/"/g, '""')}"`,
-          `"${t.status || ''}"`,
-          `"${isDone ? 'Completed' : 'Not Completed'}"`,
-          `"${compTime}"`,
-          `"${t.dueDate || t.endDate || ''}"`,
-        ].join(',');
-      });
-      const csvStr = [headers.join(','), ...rows].join('\n');
-      const blob = new Blob([csvStr], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute(
-        'download',
-        `Project_Report_${(activeReportProject?.name || 'Report').replace(/[^a-zA-Z0-9]/g, '_')}_${period}.csv`
-      );
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      toast.success('Downloaded project report CSV');
-      return;
+  // Excel (.xlsx) Download across all filtered records
+  const handleDownloadCsv = async () => {
+    try {
+      setExportingExcel(true);
+      const reportKey = isAttendanceActive
+        ? 'attendance'
+        : isPaymentsActive
+        ? 'payments'
+        : isProjectsActive
+        ? 'projects'
+        : 'schedules';
+      const activeFilters = isAttendanceActive
+        ? attendanceFilter
+        : isPaymentsActive
+        ? payrollFilter
+        : isProjectsActive
+        ? projectsFilter
+        : schedulesFilter;
+      const filename = await downloadCompanyReportExcel(reportKey, activeFilters);
+      toast.success(`Downloaded ${filename}`);
+    } catch (err) {
+      toast.error(err.message || 'Failed to download Excel report');
+    } finally {
+      setExportingExcel(false);
     }
-
-    const csvContent = isAttendanceActive
-      ? attendanceReport?.csvContent
-      : isPaymentsActive
-      ? payrollReport?.csvContent
-      : schedulesReport?.csvContent;
-
-    if (!csvContent) {
-      toast.error('No report data available to download');
-      return;
-    }
-
-    const reportTypeName = isAttendanceActive
-      ? 'Attendance_Report'
-      : isPaymentsActive
-      ? 'Payment_Report'
-      : 'Schedules_Report';
-
-    const filename = `${reportTypeName}_${companyName.replace(/[^a-zA-Z0-9]/g, '_')}_${period}_${
-      period === 'day' ? selectedDate : period === 'year' ? selectedYear : selectedMonth
-    }.csv`;
-
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', filename);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    toast.success(`Downloaded ${filename}`);
   };
 
   // Print Report
@@ -585,6 +548,12 @@ export default function ReportsModule({ userProfile }) {
           notes: emailNotes,
           ...payrollFilter,
         });
+      } else if (isProjectsActive) {
+        await sendProjectMutation.mutateAsync({
+          recipientEmail: recipientEmail.trim(),
+          notes: emailNotes,
+          ...projectsFilter,
+        });
       } else {
         await sendSchedulesMutation.mutateAsync({
           recipientEmail: recipientEmail.trim(),
@@ -603,12 +572,15 @@ export default function ReportsModule({ userProfile }) {
   // Quick reset filters
   const handleClearFilters = () => {
     setSearch('');
+    setEmployeeId('all');
     setDepartment('all');
     setStatus('all');
   };
 
   // Human-readable active period label
   const activePeriodLabel = useMemo(() => {
+    if (period === 'all') return 'All History';
+    if (period === 'range') return `${customStartDate} to ${customEndDate}`;
     if (period === 'day') {
       try {
         const d = new Date(selectedDate + 'T00:00:00');
@@ -697,10 +669,15 @@ export default function ReportsModule({ userProfile }) {
           <Button
             size="sm"
             onClick={handleDownloadCsv}
+            disabled={exportingExcel}
             className="rounded-xl text-xs h-9 bg-[#0D9488] hover:bg-[#0B7A70] text-white shadow-sm gap-1.5"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export CSV</span>
+            {exportingExcel ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
+            )}
+            <span>{exportingExcel ? 'Exporting...' : 'Download Excel (.xlsx)'}</span>
           </Button>
         </div>
       </div>
@@ -814,57 +791,31 @@ export default function ReportsModule({ userProfile }) {
             {/* Period Granularity Selector (Day | Week | Month | Year) */}
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold text-[#64748B] dark:text-[#A6B5C0] uppercase tracking-wider">
-                1. Select Time Range (Day / Week / Month / Year)
+                1. Select Time Range (All / Day / Week / Month / Year / Custom)
               </Label>
-              <div className="inline-flex p-1 rounded-xl bg-[#F4F8FA] dark:bg-[#1D303B] border border-[#DFE8EC] dark:border-[#2A3D48]">
-                <button
-                  type="button"
-                  onClick={() => setPeriod('day')}
-                  className={cn(
-                    'px-3 sm:px-4 py-1.5 rounded-lg text-xs font-semibold transition-all',
-                    period === 'day'
-                      ? 'bg-white dark:bg-[#15232D] text-[#0D9488] shadow-2xs font-bold'
-                      : 'text-[#64748B] dark:text-[#A6B5C0] hover:text-[#172B3A] dark:hover:text-[#E8F0F4]'
-                  )}
-                >
-                  Day View
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPeriod('week')}
-                  className={cn(
-                    'px-3 sm:px-4 py-1.5 rounded-lg text-xs font-semibold transition-all',
-                    period === 'week'
-                      ? 'bg-white dark:bg-[#15232D] text-[#0D9488] shadow-2xs font-bold'
-                      : 'text-[#64748B] dark:text-[#A6B5C0] hover:text-[#172B3A] dark:hover:text-[#E8F0F4]'
-                  )}
-                >
-                  Week View
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPeriod('month')}
-                  className={cn(
-                    'px-3 sm:px-4 py-1.5 rounded-lg text-xs font-semibold transition-all',
-                    period === 'month'
-                      ? 'bg-white dark:bg-[#15232D] text-[#0D9488] shadow-2xs font-bold'
-                      : 'text-[#64748B] dark:text-[#A6B5C0] hover:text-[#172B3A] dark:hover:text-[#E8F0F4]'
-                  )}
-                >
-                  Month View
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPeriod('year')}
-                  className={cn(
-                    'px-3 sm:px-4 py-1.5 rounded-lg text-xs font-semibold transition-all',
-                    period === 'year'
-                      ? 'bg-white dark:bg-[#15232D] text-[#0D9488] shadow-2xs font-bold'
-                      : 'text-[#64748B] dark:text-[#A6B5C0] hover:text-[#172B3A] dark:hover:text-[#E8F0F4]'
-                  )}
-                >
-                  Year View
-                </button>
+              <div className="inline-flex flex-wrap p-1 rounded-xl bg-[#F4F8FA] dark:bg-[#1D303B] border border-[#DFE8EC] dark:border-[#2A3D48] gap-0.5">
+                {[
+                  ['all', 'All History'],
+                  ['day', 'Day'],
+                  ['week', 'Week'],
+                  ['month', 'Month'],
+                  ['year', 'Year'],
+                  ['range', 'Custom Date'],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setPeriod(key)}
+                    className={cn(
+                      'px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-all',
+                      period === key
+                        ? 'bg-white dark:bg-[#15232D] text-[#0D9488] shadow-2xs font-bold'
+                        : 'text-[#64748B] dark:text-[#A6B5C0] hover:text-[#172B3A] dark:hover:text-[#E8F0F4]'
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -874,6 +825,12 @@ export default function ReportsModule({ userProfile }) {
                 2. Target Selection
               </Label>
               <div>
+                {period === 'all' && (
+                  <span className="inline-flex items-center text-xs font-medium text-[#0D9488] bg-[#0D9488]/10 px-3 py-2 rounded-xl border border-[#0D9488]/20">
+                    Showing all historical company records
+                  </span>
+                )}
+
                 {period === 'day' && (
                   <Input
                     type="date"
@@ -920,11 +877,29 @@ export default function ReportsModule({ userProfile }) {
                     </SelectContent>
                   </Select>
                 )}
+
+                {period === 'range' && (
+                  <div className="flex flex-col sm:flex-row items-center gap-2">
+                    <Input
+                      type="date"
+                      value={customStartDate}
+                      onChange={(e) => setCustomStartDate(e.target.value)}
+                      className="rounded-xl text-xs h-9 bg-card border-[#DFE8EC] dark:border-[#2A3D48] w-full sm:w-40"
+                    />
+                    <span className="text-xs text-muted-foreground font-semibold">to</span>
+                    <Input
+                      type="date"
+                      value={customEndDate}
+                      onChange={(e) => setCustomEndDate(e.target.value)}
+                      className="rounded-xl text-xs h-9 bg-card border-[#DFE8EC] dark:border-[#2A3D48] w-full sm:w-40"
+                    />
+                  </div>
+                )}
               </div>
             </div>
           </div>
 
-          <div className="pt-3 border-t border-[#DFE8EC]/80 dark:border-[#2A3D48]/80 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 items-end">
+          <div className="pt-3 border-t border-[#DFE8EC]/80 dark:border-[#2A3D48]/80 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3 items-end">
             {/* Search filter */}
             <div className="space-y-1.5">
               <Label className="text-xs font-medium text-[#64748B] dark:text-[#A6B5C0]">
@@ -941,6 +916,37 @@ export default function ReportsModule({ userProfile }) {
               </div>
             </div>
 
+            {/* Employee filter */}
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium text-[#64748B] dark:text-[#A6B5C0]">Employee</Label>
+              <Select value={employeeId} onValueChange={setEmployeeId}>
+                <SelectTrigger className="rounded-xl text-xs h-9 bg-card border-[#DFE8EC] dark:border-[#2A3D48]">
+                  <SelectValue placeholder="All Employees" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Employees</SelectItem>
+                  {(
+                    (isAttendanceActive
+                      ? attendanceReport?.employees
+                      : isPaymentsActive
+                      ? payrollReport?.employees
+                      : isProjectsActive
+                      ? projectReport?.employees
+                      : schedulesReport?.employees) ||
+                    users.filter((u) => String(u.role || '').toLowerCase() !== 'owner')
+                  ).map((emp, idx) => {
+                    const id = extractUserId(emp.userId || emp.staffId || emp._id) || String(idx);
+                    const label = emp.name || emp.username || id;
+                    return (
+                      <SelectItem key={id} value={id}>
+                        {label} ({id})
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
+            </div>
+
             {/* Department filter */}
             <div className="space-y-1.5">
               <Label className="text-xs font-medium text-[#64748B] dark:text-[#A6B5C0]">Department</Label>
@@ -950,13 +956,24 @@ export default function ReportsModule({ userProfile }) {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Departments</SelectItem>
-                  <SelectItem value="Engineering">Engineering</SelectItem>
-                  <SelectItem value="Product">Product</SelectItem>
-                  <SelectItem value="Design">Design</SelectItem>
-                  <SelectItem value="Marketing">Marketing</SelectItem>
-                  <SelectItem value="Operations">Operations</SelectItem>
-                  <SelectItem value="Sales">Sales</SelectItem>
-                  <SelectItem value="HR">HR</SelectItem>
+                  {Array.from(
+                    new Set([
+                      ...((isAttendanceActive
+                        ? attendanceReport?.departments
+                        : isPaymentsActive
+                        ? payrollReport?.departments
+                        : isProjectsActive
+                        ? projectReport?.departments
+                        : schedulesReport?.departments) || []),
+                      ...users.map((u) => u.department).filter(Boolean),
+                    ])
+                  )
+                    .sort()
+                    .map((dept) => (
+                      <SelectItem key={dept} value={dept}>
+                        {dept}
+                      </SelectItem>
+                    ))}
                 </SelectContent>
               </Select>
             </div>
@@ -976,29 +993,34 @@ export default function ReportsModule({ userProfile }) {
                       <SelectItem value="late">Late Arrival</SelectItem>
                       <SelectItem value="half_day">Half Day</SelectItem>
                       <SelectItem value="absent">Absent</SelectItem>
+                      <SelectItem value="leave">Leave</SelectItem>
+                      <SelectItem value="holiday">Holiday</SelectItem>
                     </>
                   )}
                   {isPaymentsActive && (
                     <>
                       <SelectItem value="paid">Fully Paid</SelectItem>
-                      <SelectItem value="pending">Pending Payment</SelectItem>
                       <SelectItem value="partially_paid">Partially Paid</SelectItem>
+                      <SelectItem value="pending">Pending Payment</SelectItem>
+                      <SelectItem value="unpaid">Unpaid</SelectItem>
                     </>
                   )}
                   {isSchedulesActive && (
                     <>
-                      <SelectItem value="completed">Completed Tasks</SelectItem>
-                      <SelectItem value="in_progress">In Progress (Running)</SelectItem>
+                      <SelectItem value="done">Completed</SelectItem>
+                      <SelectItem value="in_progress">In Progress</SelectItem>
                       <SelectItem value="todo">Pending / To Do</SelectItem>
-                      <SelectItem value="not_completed">Not Completed / Expired</SelectItem>
+                      <SelectItem value="overdue">Overdue</SelectItem>
+                      <SelectItem value="not_completed">Not Completed</SelectItem>
                     </>
                   )}
                   {isProjectsActive && (
                     <>
-                      <SelectItem value="in_progress">In Progress</SelectItem>
+                      <SelectItem value="active">Active</SelectItem>
                       <SelectItem value="planning">Planning</SelectItem>
                       <SelectItem value="completed">Completed</SelectItem>
                       <SelectItem value="on_hold">On Hold</SelectItem>
+                      <SelectItem value="delayed">Delayed</SelectItem>
                     </>
                   )}
                 </SelectContent>
@@ -1475,22 +1497,104 @@ export default function ReportsModule({ userProfile }) {
                 <span className="text-xs font-normal text-[#64748B] dark:text-[#A6B5C0]">
                   (
                   {isAttendanceActive
-                    ? attendanceReport?.rows?.length || 0
+                    ? (attendanceViewMode === 'employee'
+                        ? attendanceReport?.employeeSummaries?.length || 0
+                        : attendanceReport?.records?.length || 0)
                     : isPaymentsActive
-                    ? payrollReport?.items?.length || 0
+                    ? payrollReport?.records?.length || 0
                     : schedulesReport?.records?.length || 0}{' '}
                   entries)
                 </span>
               </CardTitle>
             </div>
-            <Badge variant="outline" className="text-xs font-semibold uppercase tracking-wider text-[#0D9488] border-[#0D9488]/30">
-              {period} view
-            </Badge>
+            <div className="flex items-center gap-2">
+              {isAttendanceActive && (
+                <div className="inline-flex p-0.5 rounded-lg bg-[#F4F8FA] dark:bg-[#1D303B] border border-[#DFE8EC] dark:border-[#2A3D48]">
+                  <button
+                    type="button"
+                    onClick={() => setAttendanceViewMode('daily')}
+                    className={cn(
+                      'px-2.5 py-1 rounded-md text-xs font-semibold',
+                      attendanceViewMode === 'daily'
+                        ? 'bg-white dark:bg-[#15232D] text-[#0D9488] shadow-2xs'
+                        : 'text-[#64748B] dark:text-[#A6B5C0]'
+                    )}
+                  >
+                    Daily Logs
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAttendanceViewMode('employee')}
+                    className={cn(
+                      'px-2.5 py-1 rounded-md text-xs font-semibold',
+                      attendanceViewMode === 'employee'
+                        ? 'bg-white dark:bg-[#15232D] text-[#0D9488] shadow-2xs'
+                        : 'text-[#64748B] dark:text-[#A6B5C0]'
+                    )}
+                  >
+                    Employee Totals (Joining Date)
+                  </button>
+                </div>
+              )}
+              <Badge variant="outline" className="text-xs font-semibold uppercase tracking-wider text-[#0D9488] border-[#0D9488]/30">
+                {period} view
+              </Badge>
+            </div>
           </CardHeader>
 
           <CardContent className="p-0">
             <div className="overflow-x-auto">
               {isAttendanceActive ? (
+                attendanceViewMode === 'employee' ? (
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="bg-[#F8FAFC] dark:bg-[#15232D] border-b border-[#DFE8EC] dark:border-[#2A3D48]">
+                        <TableHead className="font-bold text-xs text-[#172B3A] dark:text-[#E8F0F4] py-3.5">Staff Name</TableHead>
+                        <TableHead className="font-bold text-xs text-[#172B3A] dark:text-[#E8F0F4]">Staff ID</TableHead>
+                        <TableHead className="font-bold text-xs text-[#172B3A] dark:text-[#E8F0F4]">Department</TableHead>
+                        <TableHead className="font-bold text-xs text-[#172B3A] dark:text-[#E8F0F4]">Joining Date</TableHead>
+                        <TableHead className="font-bold text-xs text-[#172B3A] dark:text-[#E8F0F4] text-right">Working Days</TableHead>
+                        <TableHead className="font-bold text-xs text-[#172B3A] dark:text-[#E8F0F4] text-right">Present</TableHead>
+                        <TableHead className="font-bold text-xs text-[#172B3A] dark:text-[#E8F0F4] text-right">Late</TableHead>
+                        <TableHead className="font-bold text-xs text-[#172B3A] dark:text-[#E8F0F4] text-right">Absent</TableHead>
+                        <TableHead className="font-bold text-xs text-[#172B3A] dark:text-[#E8F0F4] text-right">Leave</TableHead>
+                        <TableHead className="font-bold text-xs text-[#172B3A] dark:text-[#E8F0F4] text-right">Total Hours</TableHead>
+                        <TableHead className="font-bold text-xs text-[#172B3A] dark:text-[#E8F0F4] text-right">Overtime</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {attendanceLoading ? (
+                        <TableRow>
+                          <TableCell colSpan={10} className="py-12 text-center text-sm text-[#64748B] dark:text-[#A6B5C0]">
+                            Loading employee attendance totals...
+                          </TableCell>
+                        </TableRow>
+                      ) : !attendanceReport?.employeeSummaries || attendanceReport.employeeSummaries.length === 0 ? (
+                        <TableRow>
+                          <TableCell colSpan={10} className="py-12 text-center text-sm text-[#64748B] dark:text-[#A6B5C0]">
+                            No employee attendance summaries found.
+                          </TableCell>
+                        </TableRow>
+                      ) : (
+                        attendanceReport.employeeSummaries.map((emp, idx) => (
+                          <TableRow key={emp.userId || idx} className="hover:bg-[#F4F8FA]/60 dark:hover:bg-[#1D303B]/40 border-b border-[#DFE8EC]/60 dark:border-[#2A3D48]/60">
+                            <TableCell className="font-bold text-xs text-[#172B3A] dark:text-[#E8F0F4]">{emp.name}</TableCell>
+                            <TableCell className="text-xs text-[#64748B] dark:text-[#A6B5C0]">{emp.staffId || emp.userId}</TableCell>
+                            <TableCell className="text-xs text-[#64748B] dark:text-[#A6B5C0]">{emp.department || '--'}</TableCell>
+                            <TableCell className="text-xs text-[#64748B] dark:text-[#A6B5C0]">{emp.joiningDate || '--'}</TableCell>
+                            <TableCell className="text-xs text-right font-semibold text-foreground">{emp.totalWorkingDays ?? emp.totalShifts ?? 0}</TableCell>
+                            <TableCell className="text-xs text-right font-semibold text-emerald-600">{emp.presentCount || 0}</TableCell>
+                            <TableCell className="text-xs text-right font-semibold text-amber-600">{emp.lateCount || 0}</TableCell>
+                            <TableCell className="text-xs text-right font-semibold text-rose-600">{emp.absentCount || 0}</TableCell>
+                            <TableCell className="text-xs text-right font-semibold text-blue-600">{emp.leaveDays || 0}</TableCell>
+                            <TableCell className="text-xs text-right font-bold text-[#0D9488]">{emp.totalWorkingHours || 0}h</TableCell>
+                            <TableCell className="text-xs text-right font-semibold text-indigo-600">{emp.totalOvertimeHours || 0}h</TableCell>
+                          </TableRow>
+                        ))
+                      )}
+                    </TableBody>
+                  </Table>
+                ) : (
                 <Table>
                   <TableHeader>
                     <TableRow className="bg-[#F8FAFC] dark:bg-[#15232D] border-b border-[#DFE8EC] dark:border-[#2A3D48]">
@@ -1501,25 +1605,26 @@ export default function ReportsModule({ userProfile }) {
                       <TableHead className="font-bold text-xs text-[#172B3A] dark:text-[#E8F0F4]">Check In</TableHead>
                       <TableHead className="font-bold text-xs text-[#172B3A] dark:text-[#E8F0F4]">Check Out</TableHead>
                       <TableHead className="font-bold text-xs text-[#172B3A] dark:text-[#E8F0F4]">Hours Worked</TableHead>
+                      <TableHead className="font-bold text-xs text-[#172B3A] dark:text-[#E8F0F4]">Overtime</TableHead>
                       <TableHead className="font-bold text-xs text-[#172B3A] dark:text-[#E8F0F4] text-right">Status</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {attendanceLoading ? (
                       <TableRow>
-                        <TableCell colSpan={8} className="py-12 text-center text-sm text-[#64748B] dark:text-[#A6B5C0]">
+                        <TableCell colSpan={9} className="py-12 text-center text-sm text-[#64748B] dark:text-[#A6B5C0]">
                           <RefreshCw className="w-5 h-5 animate-spin mx-auto text-[#0D9488] mb-2" />
                           Loading attendance audit data...
                         </TableCell>
                       </TableRow>
-                    ) : !attendanceReport?.rows || attendanceReport.rows.length === 0 ? (
+                    ) : !attendanceReport?.records || attendanceReport.records.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={8} className="py-12 text-center text-sm text-[#64748B] dark:text-[#A6B5C0]">
+                        <TableCell colSpan={9} className="py-12 text-center text-sm text-[#64748B] dark:text-[#A6B5C0]">
                           No attendance records found for this period and filter selection.
                         </TableCell>
                       </TableRow>
                     ) : (
-                      attendanceReport.rows.map((row, idx) => (
+                      attendanceReport.records.map((row, idx) => (
                         <TableRow key={row.id || idx} className="hover:bg-[#F4F8FA]/60 dark:hover:bg-[#1D303B]/40 border-b border-[#DFE8EC]/60 dark:border-[#2A3D48]/60">
                           <TableCell className="font-medium text-xs text-[#172B3A] dark:text-[#E8F0F4]">{row.date}</TableCell>
                           <TableCell className="font-bold text-xs text-[#172B3A] dark:text-[#E8F0F4]">{row.name}</TableCell>
@@ -1532,7 +1637,10 @@ export default function ReportsModule({ userProfile }) {
                             {row.checkOutDisplay || row.checkOut || '--'}
                           </TableCell>
                           <TableCell className="text-xs font-semibold text-[#0D9488] dark:text-[#14B8A6]">
-                            {row.workedHours !== undefined ? `${row.workedHours} hrs` : '--'}
+                            {row.workingHours !== undefined ? `${row.workingHours} hrs` : '--'}
+                          </TableCell>
+                          <TableCell className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+                            {row.overtimeHours ? `${row.overtimeHours} hrs` : '0 hrs'}
                           </TableCell>
                           <TableCell className="text-right">
                             <span
@@ -1555,6 +1663,7 @@ export default function ReportsModule({ userProfile }) {
                     )}
                   </TableBody>
                 </Table>
+                )
               ) : isPaymentsActive ? (
                 <Table>
                   <TableHeader>
@@ -1578,14 +1687,14 @@ export default function ReportsModule({ userProfile }) {
                           Loading payroll report data...
                         </TableCell>
                       </TableRow>
-                    ) : !payrollReport?.items || payrollReport.items.length === 0 ? (
+                    ) : !payrollReport?.records || payrollReport.records.length === 0 ? (
                       <TableRow>
                         <TableCell colSpan={9} className="py-12 text-center text-sm text-[#64748B] dark:text-[#A6B5C0]">
                           No payroll records found for this period and filter selection.
                         </TableCell>
                       </TableRow>
                     ) : (
-                      payrollReport.items.map((item, idx) => (
+                      payrollReport.records.map((item, idx) => (
                         <TableRow key={item.id || idx} className="hover:bg-[#F4F8FA]/60 dark:hover:bg-[#1D303B]/40 border-b border-[#DFE8EC]/60 dark:border-[#2A3D48]/60">
                           <TableCell className="font-medium text-xs text-[#172B3A] dark:text-[#E8F0F4]">{item.period}</TableCell>
                           <TableCell className="font-bold text-xs text-[#172B3A] dark:text-[#E8F0F4]">{item.name}</TableCell>
@@ -2196,6 +2305,8 @@ export default function ReportsModule({ userProfile }) {
                   ? 'Attendance Report'
                   : isPaymentsActive
                   ? 'Payment & Payroll Report'
+                  : isProjectsActive
+                  ? 'Projects Performance Report'
                   : 'Schedules & Tasks Performance Report'}{' '}
                 — {companyName} ({activePeriodLabel})
               </div>
@@ -2228,7 +2339,8 @@ export default function ReportsModule({ userProfile }) {
                 disabled={
                   sendAttendanceMutation.isPending ||
                   sendPayrollMutation.isPending ||
-                  sendSchedulesMutation.isPending
+                  sendSchedulesMutation.isPending ||
+                  sendProjectMutation.isPending
                 }
                 className="rounded-xl text-xs h-9 bg-[#0D9488] hover:bg-[#0B7A70] text-white gap-1.5 shadow-sm"
               >
@@ -2236,7 +2348,8 @@ export default function ReportsModule({ userProfile }) {
                 <span>
                   {sendAttendanceMutation.isPending ||
                   sendPayrollMutation.isPending ||
-                  sendSchedulesMutation.isPending
+                  sendSchedulesMutation.isPending ||
+                  sendProjectMutation.isPending
                     ? 'Dispatching...'
                     : 'Dispatch Report'}
                 </span>

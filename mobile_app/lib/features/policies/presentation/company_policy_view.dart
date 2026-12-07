@@ -25,12 +25,6 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
   bool _isDownloading = false;
   String? _error;
   String _companyName = 'Company';
-  String _workPolicyText = '';
-  String _leavePolicyText = '';
-  String _payrollPolicyText = '';
-  String? _workUpdatedAt;
-  String? _leaveUpdatedAt;
-  String? _payrollUpdatedAt;
   List<CompanyPolicyRecord> _policies = [];
   Map<String, dynamic>? _lastDownloadedPdf;
   bool _openedInitial = false;
@@ -53,12 +47,6 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
       if (!mounted) return;
       setState(() {
         _companyName = result.companyName;
-        _workPolicyText = result.workPolicyText;
-        _leavePolicyText = result.leavePolicyText;
-        _payrollPolicyText = result.payrollPolicyText;
-        _workUpdatedAt = result.workUpdatedAt;
-        _leaveUpdatedAt = result.leaveUpdatedAt;
-        _payrollUpdatedAt = result.payrollUpdatedAt;
         _policies = result.policies;
         _isLoading = false;
       });
@@ -92,9 +80,9 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
     try {
       final res = await _service.downloadCompletePolicyPdf(
         companyName: _companyName,
-        workPolicyText: _workPolicyText,
-        leavePolicyText: _leavePolicyText,
-        payrollPolicyText: _payrollPolicyText,
+        workPolicyText: '',
+        leavePolicyText: '',
+        payrollPolicyText: '',
         policies: _policies,
         employeePublishedOnly: !widget.isOwner,
       );
@@ -186,9 +174,29 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
   }
 
   Future<void> _showCreateOrEditPolicyDialog({CompanyPolicyRecord? existing}) async {
-    String selectedCat = existing?.policyCategory ?? 'leave';
+    const presetCats = ['leave', 'work', 'payroll', 'general'];
+    final existingCat = existing?.policyCategory ?? 'leave';
+    String selectedCat = presetCats.contains(existingCat) ? existingCat : '__custom__';
+    final customCatCtrl = TextEditingController(
+      text: presetCats.contains(existingCat) ? '' : existingCat,
+    );
     final titleCtrl = TextEditingController(text: existing?.policyTitle ?? '');
+    final versionLabelCtrl = TextEditingController(
+      text: existing != null
+          ? (existing.status == 'published'
+              ? '${existing.version + 1}.0'
+              : (existing.versionLabel.isNotEmpty
+                  ? existing.versionLabel
+                  : '${existing.version}.0'))
+          : '1.0',
+    );
+    final effectiveDateCtrl = TextEditingController(
+      text: existing?.effectiveDate != null && existing!.effectiveDate!.isNotEmpty
+          ? existing.effectiveDate!.substring(0, 10)
+          : DateTime.now().toIso8601String().substring(0, 10),
+    );
     final contentCtrl = TextEditingController(text: existing?.policyContent ?? '');
+    bool requiresAcceptance = existing?.requiresAcceptance ?? true;
     final formKey = GlobalKey<FormState>();
     bool saving = false;
 
@@ -197,11 +205,11 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
           title: Text(
-            existing == null ? 'Add Company Policy' : 'Edit Policy (v${existing.version})',
+            existing == null ? 'Add Company Policy' : 'Edit Policy (v${existing.versionLabel.isNotEmpty ? existing.versionLabel : existing.version})',
             style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
           ),
           content: SizedBox(
-            width: 420,
+            width: 440,
             child: Form(
               key: formKey,
               child: SingleChildScrollView(
@@ -216,11 +224,23 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
                         DropdownMenuItem(value: 'work', child: Text('Work Policy')),
                         DropdownMenuItem(value: 'payroll', child: Text('Payroll Policy')),
                         DropdownMenuItem(value: 'general', child: Text('General Policy')),
+                        DropdownMenuItem(value: '__custom__', child: Text('Custom Category...')),
                       ],
                       onChanged: (v) {
                         if (v != null) setDialogState(() => selectedCat = v);
                       },
                     ),
+                    if (selectedCat == '__custom__') ...[
+                      const SizedBox(height: 10),
+                      TextFormField(
+                        controller: customCatCtrl,
+                        decoration: const InputDecoration(labelText: 'Custom Category Name *'),
+                        validator: (v) => selectedCat == '__custom__' &&
+                                (v == null || v.trim().isEmpty)
+                            ? 'Category name is required'
+                            : null,
+                      ),
+                    ],
                     const SizedBox(height: 10),
                     TextFormField(
                       controller: titleCtrl,
@@ -229,11 +249,43 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
                           (v == null || v.trim().isEmpty) ? 'Title is required' : null,
                     ),
                     const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            controller: versionLabelCtrl,
+                            decoration: const InputDecoration(labelText: 'Version Label'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextFormField(
+                            controller: effectiveDateCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Effective Date (YYYY-MM-DD)',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    CheckboxListTile(
+                      value: requiresAcceptance,
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      title: const Text(
+                        'Require mandatory employee acceptance',
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                      onChanged: (v) =>
+                          setDialogState(() => requiresAcceptance = v ?? true),
+                    ),
+                    const SizedBox(height: 8),
                     TextFormField(
                       controller: contentCtrl,
                       maxLines: 6,
                       decoration: const InputDecoration(
-                        labelText: 'Policy Content / Description *',
+                        labelText: 'Policy Content / Sections *',
                         alignLabelWithHint: true,
                       ),
                       validator: (v) =>
@@ -255,21 +307,30 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
                   : () async {
                       if (!formKey.currentState!.validate()) return;
                       setDialogState(() => saving = true);
+                      final resolvedCat = selectedCat == '__custom__'
+                          ? customCatCtrl.text.trim()
+                          : selectedCat;
                       try {
                         if (existing == null) {
                           await _service.createCompanyPolicy(
-                            category: selectedCat,
+                            category: resolvedCat,
                             title: titleCtrl.text,
                             content: contentCtrl.text,
                             status: 'draft',
+                            versionLabel: versionLabelCtrl.text,
+                            effectiveDate: effectiveDateCtrl.text,
+                            requiresAcceptance: requiresAcceptance,
                           );
                         } else {
                           await _service.updateCompanyPolicy(
                             policyId: existing.policyId,
-                            category: selectedCat,
+                            category: resolvedCat,
                             title: titleCtrl.text,
                             content: contentCtrl.text,
                             publish: false,
+                            versionLabel: versionLabelCtrl.text,
+                            effectiveDate: effectiveDateCtrl.text,
+                            requiresAcceptance: requiresAcceptance,
                           );
                         }
                         if (ctx.mounted) Navigator.of(ctx).pop();
@@ -295,21 +356,30 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
                   : () async {
                       if (!formKey.currentState!.validate()) return;
                       setDialogState(() => saving = true);
+                      final resolvedCat = selectedCat == '__custom__'
+                          ? customCatCtrl.text.trim()
+                          : selectedCat;
                       try {
                         if (existing == null) {
                           await _service.createCompanyPolicy(
-                            category: selectedCat,
+                            category: resolvedCat,
                             title: titleCtrl.text,
                             content: contentCtrl.text,
                             status: 'published',
+                            versionLabel: versionLabelCtrl.text,
+                            effectiveDate: effectiveDateCtrl.text,
+                            requiresAcceptance: requiresAcceptance,
                           );
                         } else {
                           await _service.updateCompanyPolicy(
                             policyId: existing.policyId,
-                            category: selectedCat,
+                            category: resolvedCat,
                             title: titleCtrl.text,
                             content: contentCtrl.text,
                             publish: true,
+                            versionLabel: versionLabelCtrl.text,
+                            effectiveDate: effectiveDateCtrl.text,
+                            requiresAcceptance: requiresAcceptance,
                           );
                         }
                         if (ctx.mounted) Navigator.of(ctx).pop();
@@ -516,6 +586,51 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
     );
   }
 
+  Future<void> _confirmAndDelete(CompanyPolicyRecord p) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Company Policy?'),
+        content: Text(
+          'Delete "${p.policyTitle}"? This will remove the policy and require employees to re-agree to remaining active policies.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: CeladonColors.error,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _service.deleteCompanyPolicy(p.policyId);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: CeladonColors.primary,
+            content: Text('Deleted "${p.policyTitle}"'),
+          ),
+        );
+      }
+      await _loadPolicies();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(backgroundColor: CeladonColors.error, content: Text('Delete failed: $e')),
+        );
+      }
+    }
+  }
+
   Widget _buildCategorySection(
     String category,
     String title,
@@ -523,7 +638,9 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
     String liveText = '',
     String? updatedAt,
   }) {
-    final items = _policies.where((p) => p.policyCategory == category).toList();
+    final items = category == 'general'
+        ? _policies.where((p) => !{'work', 'leave', 'payroll'}.contains(p.policyCategory)).toList()
+        : _policies.where((p) => p.policyCategory == category).toList();
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(14),
@@ -694,6 +811,15 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
                   label: const Text('History', style: TextStyle(fontSize: 12)),
                   style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                 ),
+                TextButton.icon(
+                  onPressed: () => _confirmAndDelete(p),
+                  icon: const Icon(Icons.delete_outline_rounded, size: 15, color: CeladonColors.error),
+                  label: const Text(
+                    'Delete',
+                    style: TextStyle(fontSize: 12, color: CeladonColors.error),
+                  ),
+                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                ),
               ],
             ],
           ),
@@ -704,7 +830,9 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
 
   @override
   Widget build(BuildContext context) {
-    final additionalPolicies = _policies.where((p) => p.policyCategory == 'general').toList();
+    final additionalPolicies = _policies
+        .where((p) => !{'work', 'leave', 'payroll'}.contains(p.policyCategory))
+        .toList();
 
     return Scaffold(
       backgroundColor: CeladonColors.background,
@@ -809,30 +937,54 @@ class _CompanyPolicyViewState extends State<CompanyPolicyView> {
                   ),
                   child: Text(_error!, style: const TextStyle(color: CeladonColors.error)),
                 )
+              else if (_policies.isEmpty)
+                Container(
+                  padding: const EdgeInsets.all(24),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: CeladonColors.borderLight),
+                  ),
+                  child: Column(
+                    children: [
+                      const Icon(Icons.policy_outlined, size: 42, color: CeladonColors.textSecondary),
+                      const SizedBox(height: 10),
+                      const Text(
+                        'No Company Policies Added Yet',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: CeladonColors.textPrimary),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        widget.isOwner
+                            ? 'Tap "Add Policy" above to create and publish company policies to the database.'
+                            : 'No published company policies are currently available.',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 12.5, color: CeladonColors.textSecondary),
+                      ),
+                    ],
+                  ),
+                )
               else ...[
-                _buildCategorySection(
-                  'work',
-                  'Work Policy',
-                  Icons.work_outline_rounded,
-                  liveText: _workPolicyText,
-                  updatedAt: _workUpdatedAt,
-                ),
-                _buildCategorySection(
-                  'leave',
-                  'Leave Policy',
-                  Icons.event_busy_outlined,
-                  liveText: _leavePolicyText,
-                  updatedAt: _leaveUpdatedAt,
-                ),
-                _buildCategorySection(
-                  'payroll',
-                  'Payroll Policy',
-                  Icons.payments_outlined,
-                  liveText: _payrollPolicyText,
-                  updatedAt: _payrollUpdatedAt,
-                ),
+                if (_policies.any((p) => p.policyCategory == 'work'))
+                  _buildCategorySection(
+                    'work',
+                    'Work Policy',
+                    Icons.work_outline_rounded,
+                  ),
+                if (_policies.any((p) => p.policyCategory == 'leave'))
+                  _buildCategorySection(
+                    'leave',
+                    'Leave Policy',
+                    Icons.event_busy_outlined,
+                  ),
+                if (_policies.any((p) => p.policyCategory == 'payroll'))
+                  _buildCategorySection(
+                    'payroll',
+                    'Payroll Policy',
+                    Icons.payments_outlined,
+                  ),
                 if (additionalPolicies.isNotEmpty)
-                  _buildCategorySection('general', 'Additional Policies', Icons.policy_outlined),
+                  _buildCategorySection('general', 'Company Policies', Icons.policy_outlined),
               ],
             ],
           ),

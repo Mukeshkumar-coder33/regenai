@@ -2,6 +2,7 @@ import express from 'express';
 import {
   getEmployeePolicyStatus,
   acceptPolicy,
+  acceptAllPendingPolicies,
   declinePolicy,
   getCompanyPolicyReviews,
   allowEmployeeWorkForward,
@@ -10,6 +11,7 @@ import {
   createCompanyPolicy,
   updateCompanyPolicy,
   publishCompanyPolicy,
+  deleteCompanyPolicy,
   getCompanyPolicyHistory,
   getPublishedCompanyPolicies,
   getPublishedCompanyPolicyById,
@@ -21,6 +23,7 @@ const router = express.Router();
 
 // Existing policy acknowledgment routes
 router.get('/employee-status', getEmployeePolicyStatus);
+router.post('/accept-all', acceptAllPendingPolicies);
 router.post('/:policyId/accept', acceptPolicy);
 router.post('/:policyId/decline', declinePolicy);
 router.get('/reviews', getCompanyPolicyReviews);
@@ -38,6 +41,7 @@ router.get('/', getCompanyPolicies);
 router.post('/', createCompanyPolicy);
 router.get('/:policyId', getCompanyPolicyById);
 router.put('/:policyId', updateCompanyPolicy);
+router.delete('/:policyId', deleteCompanyPolicy);
 router.post('/:policyId/publish', publishCompanyPolicy);
 router.get('/:policyId/history', getCompanyPolicyHistory);
 router.get('/:policyId/pdf', downloadCompanyPolicyPdf);

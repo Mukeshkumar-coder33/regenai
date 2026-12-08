@@ -506,6 +506,22 @@ class PolicyService {
     }
   }
 
+  Future<Map<String, dynamic>> verifyAndSaveCompanyGst({
+    required String companyId,
+    required String gstNumber,
+  }) async {
+    final headers = await _getHeaders();
+    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/company/$companyId/gst');
+    final res = await _client
+        .post(url, headers: headers, body: jsonEncode({'gstNumber': gstNumber.trim().toUpperCase()}))
+        .timeout(const Duration(seconds: 15));
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      return data;
+    }
+    throw Exception(data['message']?.toString() ?? 'GST verification failed');
+  }
+
   static const MethodChannel _mediaChannel = MethodChannel(
     'com.mukeshkumar_coder33.regen_mobile/media_download',
   );

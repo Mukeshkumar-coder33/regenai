@@ -92,8 +92,9 @@ class AuthController extends ChangeNotifier {
     return false;
   }
 
-  /// Sign out and purge local credentials
+  /// Sign out and purge local credentials + revoke server JWT
   Future<void> logout() async {
+    await _authService.logout();
     await CommunicationCoordinator.instance.shutdownOnLogout();
     await SessionStorage.clearSession();
     _currentUser = null;

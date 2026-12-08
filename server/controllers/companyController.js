@@ -22,6 +22,7 @@ import { sendCompanyCredentials } from '../utils/mailer.js';
 import { syncPolicyAcknowledgmentsForCompany } from './policyController.js';
 import { syncMongoUserToPg } from '../auth-integration/pgSyncService.js';
 import { emitToCompany } from '../socket.js';
+import { verifyGstinLive } from '../utils/gstService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -770,6 +771,63 @@ export const getOfficeLocation = async (req, res) => {
     });
   } catch (error) {
     res.status(500).json({ message: error.message });
+  }
+};
+
+export const verifyCompanyGst = async (req, res) => {
+  try {
+    const gstNumber = String(req.body?.gstNumber || req.body?.gst || '').trim();
+    if (!gstNumber) {
+      return res.status(400).json({ message: 'GST number is required for verification' });
+    }
+    const result = await verifyGstinLive(gstNumber);
+    res.status(200).json(result);
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ message: error.message, code: error.code });
+  }
+};
+
+export const updateCompanyGst = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const userRole = String(req.user?.role || '').toLowerCase();
+    const userCompanyId = req.companyId ? req.companyId.toString() : null;
+    if (!['owner', 'admin', 'param'].includes(userRole)) {
+      return res.status(403).json({ message: 'Only company owner or admin can update GST details' });
+    }
+    if (userRole !== 'param' && (!userCompanyId || userCompanyId !== id)) {
+      return res.status(403).json({ message: 'You can only update GST details for your own company' });
+    }
+
+    const gstNumber = String(req.body?.gstNumber || req.body?.gst || '').trim();
+    if (!gstNumber) {
+      return res.status(400).json({ message: 'GST number is required' });
+    }
+
+    const gstRes = await verifyGstinLive(gstNumber);
+    const company = await Company.findByIdAndUpdate(
+      id,
+      {
+        $set: {
+          gst: gstRes.gstNumber,
+          gstVerified: true,
+          gstLegalName: gstRes.legalName,
+          gstVerifiedAt: new Date(),
+        },
+      },
+      { new: true }
+    );
+    if (!company) return res.status(404).json({ message: 'Company not found' });
+
+    res.status(200).json({
+      message: 'GST details verified and updated successfully',
+      gst: company.gst,
+      gstVerified: company.gstVerified,
+      gstLegalName: company.gstLegalName,
+      company,
+    });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ message: error.message, code: error.code });
   }
 };
 

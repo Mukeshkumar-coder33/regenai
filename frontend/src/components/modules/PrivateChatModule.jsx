@@ -10,6 +10,7 @@ import {
   useDeleteDirectMessage,
   useEditDirectMessage,
 } from '../../hooks/useQueries';
+import { useActor } from '../../hooks/useActor';
 import { useCustomAuth } from '../../hooks/useCustomAuth';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
@@ -28,7 +29,8 @@ import {
 import { toast } from 'sonner';
 import {
   generateKeyPair, hasKeyPair, deriveSharedKey,
-  encryptMessage, decryptMessage, getStoredPrivateKey
+  encryptMessage, decryptMessage, getStoredPrivateKey,
+  storeImportedPrivateKey, getStoredPublicKey
 } from '../../utils/e2e';
 import { stopMediaStream, parseMediaError } from '../../lib/mediaUtils';
 import EmojiPicker from '../EmojiPicker';
@@ -39,6 +41,7 @@ const EMPTY_ARRAY = [];
 
 export default function PrivateChatModule({ userProfile }) {
   const { identity } = useCustomAuth();
+  const { actor } = useActor();
   const { data: users = EMPTY_ARRAY, isLoading: usersLoading } = useGetAllUsers();
   const { data: conversations = EMPTY_ARRAY, isLoading: convosLoading, refetch: refetchConvos } = useGetMyConversations();
   const getOrCreate = useGetOrCreateConversation();
@@ -432,6 +435,48 @@ export default function PrivateChatModule({ userProfile }) {
 
   const { data: rawMessages = EMPTY_ARRAY, refetch: refetchMessages } = useGetConversationMessages(activeConvoId);
 
+  const parseKeyJwk = useCallback((raw) => {
+    if (!raw) return null;
+    try {
+      let val = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (typeof val === 'string') val = JSON.parse(val);
+      return val && typeof val === 'object' ? val : null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const resolvePeerPublicKey = useCallback((convo, currentUserId, publicKeysMap = null) => {
+    const keys = publicKeysMap || convo?.publicKeys;
+    if (!keys || typeof keys !== 'object') return null;
+    const myNorm = String(currentUserId || '').trim().toLowerCase();
+    const myCandidates = new Set(
+      [
+        myNorm,
+        toIdText(userProfile?.userId).toLowerCase(),
+        toIdText(userProfile?.id).toLowerCase(),
+        toIdText(userProfile?.username).toLowerCase(),
+      ].filter(Boolean)
+    );
+    const peerId = getConvoPeerId(convo, currentUserId);
+    const peerNorm = String(peerId || '').trim().toLowerCase();
+    if (peerNorm) {
+      for (const [k, v] of Object.entries(keys)) {
+        if (String(k || '').trim().toLowerCase() === peerNorm && v) {
+          return v;
+        }
+      }
+    }
+    if (!convo?.isGroup) {
+      for (const [k, v] of Object.entries(keys)) {
+        if (!myCandidates.has(String(k || '').trim().toLowerCase()) && v) {
+          return v;
+        }
+      }
+    }
+    return null;
+  }, [getConvoPeerId, toIdText, userProfile]);
+
   // Decrypt messages when sharedKey changes
   const [decryptedMessages, setDecryptedMessages] = useState(EMPTY_ARRAY);
   useEffect(() => {
@@ -441,16 +486,48 @@ export default function PrivateChatModule({ userProfile }) {
       return;
     }
     const decrypt = async () => {
-      const results = await Promise.all(rawMessages.map(async (msg) => {
-        if (!msg.encrypted || !sharedKey) return msg;
-        const plaintext = await decryptMessage(sharedKey, msg.content, msg.iv);
-        return { ...msg, _decrypted: plaintext };
-      }));
+      let activeKey = sharedKey;
+      let triedRefresh = false;
+      const results = [];
+      for (const msg of rawMessages) {
+        if (!msg.encrypted || !msg.iv) {
+          results.push(msg);
+          continue;
+        }
+        if (!activeKey) {
+          results.push({ ...msg, _decrypted: '🔒 Encrypted message' });
+          continue;
+        }
+        let plaintext = await decryptMessage(activeKey, msg.content, msg.iv);
+        if (plaintext === '🔒 Unable to decrypt' && !triedRefresh && activeConvoId && actor?.getConversationKeys) {
+          triedRefresh = true;
+          try {
+            const keyRes = await actor.getConversationKeys(activeConvoId);
+            const freshPeer = resolvePeerPublicKey(activeConvo, myId, keyRes?.publicKeys);
+            const peerJwk = parseKeyJwk(freshPeer);
+            if (peerJwk) {
+              const refreshedKey = await deriveSharedKey(activeConvoId, peerJwk, myId);
+              if (refreshedKey) {
+                activeKey = refreshedKey;
+                if (!cancelled) {
+                  setSharedKey(refreshedKey);
+                  setE2eReady(true);
+                }
+                plaintext = await decryptMessage(activeKey, msg.content, msg.iv);
+              }
+            }
+          } catch (_) {}
+        }
+        results.push({
+          ...msg,
+          _decrypted: plaintext === '🔒 Unable to decrypt' ? '🔒 Encrypted message' : plaintext,
+        });
+      }
       if (!cancelled) setDecryptedMessages(results);
     };
     decrypt();
     return () => { cancelled = true; };
-  }, [rawMessages, sharedKey]);
+  }, [rawMessages, sharedKey, activeConvoId, activeConvo, myId, actor, resolvePeerPublicKey, parseKeyJwk]);
 
   const messages = decryptedMessages;
 
@@ -481,55 +558,110 @@ export default function PrivateChatModule({ userProfile }) {
       return;
     }
 
+    let cancelled = false;
     const setupE2E = async () => {
       try {
-        // 1. Generate our key pair if we don't have one, or verify server publicKeys[myId] matches localStorage
+        // 1. Check persistent per-user keypair on server first so keys survive across origins/devices
         let localPubJwk = null;
-        if (!hasKeyPair(activeConvoId)) {
-          localPubJwk = await generateKeyPair(activeConvoId);
-          await storeKey.mutateAsync({ conversationId: activeConvoId, publicKey: localPubJwk });
-        } else {
-          const privJwk = getStoredPrivateKey(activeConvoId);
-          if (privJwk?.x && privJwk?.y) {
-            localPubJwk = { kty: 'EC', crv: 'P-256', x: privJwk.x, y: privJwk.y, ext: true };
-            const serverMyKeyRaw = activeConvo.publicKeys?.[myId];
-            let serverMyKey = null;
-            try {
-              serverMyKey = typeof serverMyKeyRaw === 'string' ? JSON.parse(serverMyKeyRaw) : serverMyKeyRaw;
-              if (typeof serverMyKey === 'string') serverMyKey = JSON.parse(serverMyKey);
-            } catch {
-              serverMyKey = null;
-            }
-            if (!serverMyKey || serverMyKey.x !== localPubJwk.x || serverMyKey.y !== localPubJwk.y) {
-              await storeKey.mutateAsync({ conversationId: activeConvoId, publicKey: localPubJwk });
-            }
+        let myKeyFetchOk = false;
+        let serverMyKey = null;
+        if (actor?.getUserConversationKey) {
+          try {
+            serverMyKey = await actor.getUserConversationKey(activeConvoId);
+            myKeyFetchOk = true;
+          } catch (_) {
+            myKeyFetchOk = false;
           }
         }
 
-        // 2. Check if peer has published their key
-        const peerId = getConvoPeerId(activeConvo, myId);
-        const peerKeyStr = activeConvo.publicKeys?.[peerId];
-        if (peerKeyStr) {
-          let peerPubJwk = typeof peerKeyStr === 'string' ? JSON.parse(peerKeyStr) : peerKeyStr;
-          if (typeof peerPubJwk === 'string') {
-            peerPubJwk = JSON.parse(peerPubJwk);
+        if (serverMyKey?.privateKey) {
+          const imported = storeImportedPrivateKey(activeConvoId, serverMyKey.privateKey, myId);
+          localPubJwk = getStoredPublicKey(activeConvoId, myId) || parseKeyJwk(serverMyKey.publicKey);
+          if (!localPubJwk && imported?.x && imported?.y) {
+            localPubJwk = { kty: 'EC', crv: 'P-256', x: imported.x, y: imported.y, ext: true };
           }
-          const derived = await deriveSharedKey(activeConvoId, peerPubJwk);
-          setSharedKey(derived);
-          setE2eReady(true);
+        } else if (hasKeyPair(activeConvoId, myId)) {
+          const privJwk = getStoredPrivateKey(activeConvoId, myId);
+          localPubJwk = getStoredPublicKey(activeConvoId, myId);
+          if (myKeyFetchOk && privJwk && localPubJwk && actor?.storeUserConversationKey) {
+            try {
+              await actor.storeUserConversationKey(activeConvoId, {
+                privateKey: privJwk,
+                publicKey: localPubJwk,
+              });
+            } catch (_) {}
+          }
         } else {
+          localPubJwk = await generateKeyPair(activeConvoId, myId);
+          const privJwk = getStoredPrivateKey(activeConvoId, myId);
+          if (myKeyFetchOk && privJwk && localPubJwk && actor?.storeUserConversationKey) {
+            try {
+              await actor.storeUserConversationKey(activeConvoId, {
+                privateKey: privJwk,
+                publicKey: localPubJwk,
+              });
+            } catch (_) {}
+          } else {
+            await storeKey.mutateAsync({ conversationId: activeConvoId, publicKey: localPubJwk });
+          }
+        }
+
+        if (localPubJwk) {
+          const myCandidates = new Set(
+            [
+              myId,
+              toIdText(userProfile?.userId),
+              toIdText(userProfile?.id),
+              toIdText(userProfile?.username),
+            ]
+              .map((s) => String(s || '').trim().toLowerCase())
+              .filter(Boolean)
+          );
+          let serverMyKeyRaw = null;
+          for (const [k, v] of Object.entries(activeConvo.publicKeys || {})) {
+            if (myCandidates.has(String(k || '').trim().toLowerCase()) && v) {
+              serverMyKeyRaw = v;
+              break;
+            }
+          }
+          const serverMyPub = parseKeyJwk(serverMyKeyRaw);
+          if (!serverMyPub || serverMyPub.x !== localPubJwk.x || serverMyPub.y !== localPubJwk.y) {
+            await storeKey.mutateAsync({ conversationId: activeConvoId, publicKey: localPubJwk });
+          }
+        }
+
+        // 2. Resolve peer public key (fetching latest from server if not yet in convo state)
+        let peerKeyStr = resolvePeerPublicKey(activeConvo, myId);
+        if (!peerKeyStr && actor?.getConversationKeys) {
+          try {
+            const keyRes = await actor.getConversationKeys(activeConvoId);
+            peerKeyStr = resolvePeerPublicKey(activeConvo, myId, keyRes?.publicKeys);
+          } catch (_) {}
+        }
+
+        const peerPubJwk = parseKeyJwk(peerKeyStr);
+        if (peerPubJwk) {
+          const derived = await deriveSharedKey(activeConvoId, peerPubJwk, myId);
+          if (!cancelled) {
+            setSharedKey(derived);
+            setE2eReady(true);
+          }
+        } else if (!cancelled) {
           // Peer hasn't published yet — we can still send unencrypted or wait
           setSharedKey(null);
           setE2eReady(false);
         }
       } catch (err) {
         console.error('[E2E] Setup error:', err);
-        setSharedKey(null);
-        setE2eReady(false);
+        if (!cancelled) {
+          setSharedKey(null);
+          setE2eReady(false);
+        }
       }
     };
     setupE2E();
-  }, [activeConvoId, activeConvo?.publicKeys]);
+    return () => { cancelled = true; };
+  }, [activeConvoId, activeConvo?.publicKeys, myId, actor]);
 
   // Auto-scroll to bottom on new messages
   useEffect(() => {

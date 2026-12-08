@@ -1024,7 +1024,7 @@ class _MessengerViewState extends State<MessengerView>
           activeLocalPub = await E2eCryptoService.generateKeyPair(conv.conversationId, userId: _myUserId);
         }
         final priv = await E2eCryptoService.getStoredPrivateKey(conv.conversationId, userId: _myUserId);
-        if (priv != null && activeLocalPub != null) {
+        if (serverMyKey.ok && priv != null && activeLocalPub != null) {
           await _messengerService.storeUserConversationKey(
             user: widget.user,
             conversationId: conv.conversationId,

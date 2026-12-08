@@ -1084,7 +1084,7 @@ export default function Dashboard({ userProfile }) {
           <SubscriptionGate
             userProfile={userProfile}
             onNavigate={navigateToModule}
-            onLogout={logout}
+            onLogout={handleLogout}
           />
           <ErrorBoundary key={activeModule}>
             <Suspense fallback={

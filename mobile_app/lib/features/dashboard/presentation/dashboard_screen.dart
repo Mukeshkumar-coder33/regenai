@@ -26,6 +26,7 @@ import '../../sales/presentation/employee_sales_view.dart';
 import '../../subscription/data/subscription_model.dart';
 import '../../subscription/data/subscription_service.dart';
 import '../../subscription/presentation/company_subscription_view.dart';
+import '../../subscription/presentation/superadmin_subscription_view.dart';
 import 'dashboard_navigation.dart';
 import 'employee_dashboard_view.dart';
 import 'employee_payroll_view.dart';
@@ -220,6 +221,10 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   void _navigateToPage(String pageId) {
+    if (_currentUser.isSuperAdmin &&
+        const {'tasks', 'calendar', 'attendance', 'team', 'help'}.contains(pageId)) {
+      pageId = 'home';
+    }
     if (pageId != 'messenger') {
       _messengerInChat = false;
     }
@@ -343,6 +348,13 @@ class _DashboardScreenState extends State<DashboardScreen>
         return EmployeeSalesView(
           key: ValueKey('page_sales_${_effectiveUserId}_${_currentUser.role}'),
           onOpenDrawer: _openDrawer,
+        );
+      case 'subscriptions':
+        return SuperAdminSubscriptionView(
+          key: ValueKey(
+            'page_subscriptions_${_effectiveUserId}_${_currentUser.role}',
+          ),
+          onBack: () => _navigateToPage('home'),
         );
       case 'settings':
         return SettingsView(

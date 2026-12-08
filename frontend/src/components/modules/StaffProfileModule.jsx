@@ -33,6 +33,85 @@ export default function StaffProfileModule({ userProfile }) {
   const [name, setName] = useState(userProfile.name || '');
   const [age, setAge] = useState(userProfile.age?.toString() || '');
   const [dateOfBirth, setDateOfBirth] = useState(normalizeDateForInput(userProfile.dateOfBirth));
+  const [loginEmail, setLoginEmail] = useState(userProfile.email || '');
+  const [emailOtp, setEmailOtp] = useState('');
+  const [emailOtpSent, setEmailOtpSent] = useState(false);
+  const [emailOtpBusy, setEmailOtpBusy] = useState(false);
+  const [emailCooldown, setEmailCooldown] = useState(0);
+
+  useEffect(() => {
+    setLoginEmail(userProfile.email || '');
+  }, [userProfile.email]);
+
+  useEffect(() => {
+    if (emailCooldown <= 0) return;
+    const t = setTimeout(() => setEmailCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [emailCooldown]);
+
+  const handleSendEmailOtp = async () => {
+    const clean = loginEmail.trim().toLowerCase();
+    if (!clean || !clean.includes('@')) {
+      toast.error('Enter a valid new email address');
+      return;
+    }
+    setEmailOtpBusy(true);
+    try {
+      const res = await authFetch('/api/auth/profile/email/send-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ newEmail: clean }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || 'Failed to send OTP');
+      setEmailOtpSent(true);
+      setEmailCooldown(Number(data?.cooldownSeconds || 60));
+      toast.success('OTP sent to your new email address');
+    } catch (err) {
+      toast.error(err?.message || 'Failed to send OTP');
+    } finally {
+      setEmailOtpBusy(false);
+    }
+  };
+
+  const handleVerifyAndUpdateEmail = async () => {
+    const clean = loginEmail.trim().toLowerCase();
+    if (!emailOtp.trim()) {
+      toast.error('Enter the 6-digit OTP');
+      return;
+    }
+    setEmailOtpBusy(true);
+    try {
+      const vRes = await authFetch('/api/auth/profile/email/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ newEmail: clean, otp: emailOtp.trim() }),
+      });
+      const vData = await vRes.json().catch(() => ({}));
+      if (!vRes.ok) throw new Error(vData?.message || 'OTP verification failed');
+
+      const uRes = await authFetch('/api/auth/profile/email/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ newEmail: clean, verificationToken: vData.verificationToken }),
+      });
+      const uData = await uRes.json().catch(() => ({}));
+      if (!uRes.ok) throw new Error(uData?.message || 'Email update failed');
+
+      setEmailOtp('');
+      setEmailOtpSent(false);
+      queryClient.setQueriesData({ queryKey: ['currentUserProfile'] }, (old) =>
+        old ? { ...old, email: clean, emailVerified: true } : old
+      );
+      queryClient.invalidateQueries({ queryKey: ['currentUserProfile'] });
+      queryClient.invalidateQueries({ queryKey: ['users'] });
+      toast.success('Login email verified and updated! Use your new email on next sign-in.');
+    } catch (err) {
+      toast.error(err?.message || 'Failed to verify and update email');
+    } finally {
+      setEmailOtpBusy(false);
+    }
+  };
   const [gender, setGender] = useState(userProfile.gender || 'Male');
   const [contact, setContact] = useState(userProfile.contact || userProfile.phone || '');
   const [address, setAddress] = useState(userProfile.address || '');
@@ -376,6 +455,53 @@ export default function StaffProfileModule({ userProfile }) {
                       placeholder="+1 (555) 000-0000"
                       className="h-9.5 text-xs sm:text-sm rounded-xl bg-background border-border"
                     />
+                  </div>
+
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <div className="flex items-center justify-between">
+                      <Label htmlFor="profileLoginEmail" className="text-xs font-semibold text-foreground">Login Email</Label>
+                      {userProfile.emailVerified && (
+                        <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">Verified</span>
+                      )}
+                    </div>
+                    <div className="flex gap-2">
+                      <Input
+                        id="profileLoginEmail"
+                        type="email"
+                        value={loginEmail}
+                        onChange={(e) => { setLoginEmail(e.target.value); setEmailOtpSent(false); }}
+                        placeholder="you@company.com"
+                        className="h-9.5 text-xs sm:text-sm rounded-xl bg-background border-border flex-1"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={emailOtpBusy || emailCooldown > 0 || loginEmail.trim().toLowerCase() === String(userProfile.email || '').trim().toLowerCase()}
+                        onClick={handleSendEmailOtp}
+                        className="h-9.5 rounded-xl text-xs font-semibold shrink-0"
+                      >
+                        {emailCooldown > 0 ? `${emailCooldown}s` : 'Verify Email'}
+                      </Button>
+                    </div>
+                    {emailOtpSent && (
+                      <div className="flex gap-2 mt-2">
+                        <Input
+                          value={emailOtp}
+                          onChange={(e) => setEmailOtp(e.target.value)}
+                          maxLength={6}
+                          placeholder="Enter 6-digit OTP"
+                          className="h-9.5 text-xs sm:text-sm rounded-xl bg-background border-border flex-1"
+                        />
+                        <Button
+                          type="button"
+                          disabled={emailOtpBusy}
+                          onClick={handleVerifyAndUpdateEmail}
+                          className="h-9.5 rounded-xl text-xs font-semibold shrink-0"
+                        >
+                          {emailOtpBusy ? 'Verifying...' : 'Confirm OTP'}
+                        </Button>
+                      </div>
+                    )}
                   </div>
 
                   <div className="space-y-1.5">

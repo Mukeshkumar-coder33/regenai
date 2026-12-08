@@ -159,7 +159,8 @@ export const getOrCreateConversation = async (req, res) => {
       await convo.save();
     }
 
-    const convoObj = convo.toObject ? convo.toObject() : convo;
+    const convoObj = convo.toObject ? convo.toObject() : { ...convo };
+    delete convoObj.userKeys;
     if (convo.publicKeys) {
       convoObj.publicKeys = convo.publicKeys instanceof Map ? Object.fromEntries(convo.publicKeys) : convo.publicKeys;
     }
@@ -242,7 +243,13 @@ export const createGroupConversation = async (req, res) => {
       });
     }
 
-    res.status(201).json(convo);
+    const convoObj = convo.toObject ? convo.toObject() : { ...convo };
+    delete convoObj.userKeys;
+    if (convo.publicKeys) {
+      convoObj.publicKeys = convo.publicKeys instanceof Map ? Object.fromEntries(convo.publicKeys) : convo.publicKeys;
+    }
+
+    res.status(201).json(convoObj);
   } catch (error) {
     console.error('[DM] createGroupConversation error:', error);
     res.status(500).json({ message: error.message });
@@ -324,8 +331,9 @@ export const getMyConversations = async (req, res) => {
         const keysObj = c.publicKeys
           ? (c.publicKeys instanceof Map ? Object.fromEntries(c.publicKeys) : c.publicKeys)
           : {};
+        const { userKeys: _omittedUserKeys, ...safeConvo } = c;
         return {
-          ...c,
+          ...safeConvo,
           publicKeys: keysObj,
           unreadCount: unread,
           otherUser: otherPeer,

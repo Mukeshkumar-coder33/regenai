@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:regen_mobile/core/navigation/role_menu_registry.dart';
 import 'package:regen_mobile/features/auth/data/user_model.dart';
 import 'package:regen_mobile/features/auth/presentation/auth_controller.dart';
 import 'package:regen_mobile/features/messenger/data/e2e_crypto_service.dart';
@@ -100,6 +101,44 @@ void main() {
       expect(authCtrl.errorMessage, isNull);
       expect(MessengerStore.instance.currentUser, isNull);
       expect(WebRtcCallManager.instance.callId, isNull);
+    });
+
+    test('SuperAdmin menu excludes tasks, calendar, attendance, team, and support', () {
+      const superAdminUser = UserModel(
+        id: 'sa_1',
+        userId: 'vyshwa',
+        username: 'vyshwa',
+        name: 'Vyshwa',
+        role: 'param',
+        token: 'token_sa',
+      );
+      const ownerUser = UserModel(
+        id: 'owner_1',
+        userId: 'vyshwa',
+        username: 'vyshwa',
+        name: 'Vyshwa',
+        role: 'owner',
+        token: 'token_owner',
+      );
+
+      final saIds = RoleMenuRegistry.getMenuItemsForRole(superAdminUser)
+          .map((e) => e.id)
+          .toList();
+      final saDefaultSlots = RoleMenuRegistry.getDefaultSlotsForRole(superAdminUser);
+
+      expect(saIds, isNot(contains('tasks')));
+      expect(saIds, isNot(contains('calendar')));
+      expect(saIds, isNot(contains('attendance')));
+      expect(saIds, isNot(contains('team')));
+      expect(saIds, isNot(contains('help')));
+      expect(saIds, containsAll(['home', 'messenger', 'subscriptions', 'profile', 'settings']));
+      expect(saDefaultSlots, equals(['home', 'messenger', 'subscriptions', 'profile']));
+
+      // Company Owner menu remains intact
+      final ownerIds = RoleMenuRegistry.getMenuItemsForRole(ownerUser)
+          .map((e) => e.id)
+          .toList();
+      expect(ownerIds, containsAll(['home', 'employees', 'tasks', 'calender', 'profile']));
     });
   });
 }

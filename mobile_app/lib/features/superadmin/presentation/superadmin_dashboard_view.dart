@@ -255,251 +255,287 @@ class _SuperAdminDashboardViewState extends State<SuperAdminDashboardView> {
     );
   }
 
-  /// 1. Executive Corporate Header matching ReGen Theme with Hamburger Menu & Logout
+  /// 1. Executive Header matching Employee & Company Celadon UI
   Widget _buildExecutiveHeader() {
     final displayName = widget.user.name.isNotEmpty
         ? widget.user.name
         : (widget.user.username.isNotEmpty ? widget.user.username : 'Super Admin');
 
-    return Container(
-      decoration: const BoxDecoration(
-        color: CeladonColors.primary,
-        borderRadius: BorderRadius.only(
-          bottomLeft: Radius.circular(28),
-          bottomRight: Radius.circular(28),
-        ),
-      ),
-      child: SafeArea(
-        bottom: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-                    // Top Bar: Hamburger Menu Button (Left) and Refresh + Logout (Right)
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        // Hamburger Menu Button (Opens AppDrawer)
-                        Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(12),
+    return SafeArea(
+      bottom: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Top Bar matching Employee & Company Dashboard
+            Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: CeladonColors.cardBackground,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: CeladonColors.borderLight),
+                  ),
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    icon: const Icon(
+                      Icons.menu_rounded,
+                      color: CeladonColors.textPrimary,
+                      size: 22,
+                    ),
+                    tooltip: 'Menu',
+                    onPressed: () {
+                      if (widget.onOpenDrawer != null) {
+                        widget.onOpenDrawer!();
+                      } else {
+                        Scaffold.maybeOf(context)?.openDrawer();
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                const BrandLogo(size: 30, borderRadius: 9),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text(
+                        'ReGen Central Console',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w800,
+                          color: CeladonColors.textPrimary,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 1.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: CeladonColors.softMint,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: const Text(
+                          'SUPER ADMIN',
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.9,
+                            color: CeladonColors.primary,
                           ),
-                          child: IconButton(
-                            padding: EdgeInsets.zero,
-                            icon: const Icon(
-                              Icons.menu_rounded,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: CeladonColors.cardBackground,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: CeladonColors.borderLight),
+                      ),
+                      child: IconButton(
+                        padding: EdgeInsets.zero,
+                        icon: const Icon(
+                          Icons.notifications_none_rounded,
+                          color: CeladonColors.textPrimary,
+                          size: 20,
+                        ),
+                        tooltip: 'Notifications',
+                        onPressed: _showNotificationsSheet,
+                      ),
+                    ),
+                    if (_unreadNotificationCount > 0)
+                      Positioned(
+                        right: -3,
+                        top: -3,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 1.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: CeladonColors.error,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          constraints: const BoxConstraints(
+                            minWidth: 16,
+                            minHeight: 16,
+                          ),
+                          child: Text(
+                            _unreadNotificationCount > 99
+                                ? '99+'
+                                : '$_unreadNotificationCount',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
                               color: Colors.white,
-                              size: 24,
-                            ),
-                            tooltip: 'Menu',
-                            onPressed: () {
-                              if (widget.onOpenDrawer != null) {
-                                widget.onOpenDrawer!();
-                              } else {
-                                Scaffold.maybeOf(context)?.openDrawer();
-                              }
-                            },
-                          ),
-                        ),
-
-                        // Title & Badge
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            child: Row(
-                              children: [
-                                const BrandLogo(size: 26, borderRadius: 8),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: const [
-                                      Text(
-                                        'SUPER ADMIN',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w800,
-                                          letterSpacing: 1.2,
-                                          color: CeladonColors.primaryLight,
-                                        ),
-                                      ),
-                                      Text(
-                                        'ReGen Central Console',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 13.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
                             ),
                           ),
                         ),
-
-                        // Right actions: Notifications, Refresh & Logout
-                        Row(
-                          children: [
-                            // Live Notification Bell with consistent red badge
-                            Stack(
-                              clipBehavior: Clip.none,
-                              children: [
-                                Container(
-                                  width: 38,
-                                  height: 38,
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.16),
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  child: IconButton(
-                                    padding: EdgeInsets.zero,
-                                    icon: const Icon(Icons.notifications_none_rounded, color: Colors.white, size: 20),
-                                    tooltip: 'Notifications',
-                                    onPressed: _showNotificationsSheet,
-                                  ),
-                                ),
-                                if (_unreadNotificationCount > 0)
-                                  Positioned(
-                                    right: -3,
-                                    top: -3,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                                      decoration: BoxDecoration(
-                                        color: CeladonColors.error,
-                                        borderRadius: BorderRadius.circular(99),
-                                      ),
-                                      constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
-                                      child: Text(
-                                        _unreadNotificationCount > 99 ? '99+' : '$_unreadNotificationCount',
-                                        textAlign: TextAlign.center,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 9.5,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                            const SizedBox(width: 8),
-                            Container(
-                              width: 38,
-                              height: 38,
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: IconButton(
-                                padding: EdgeInsets.zero,
-                                icon: const Icon(Icons.refresh_rounded, color: Colors.white, size: 20),
-                                tooltip: 'Refresh Data',
-                                onPressed: _loadGlobalData,
-                              ),
-                            ),
-                            if (widget.onLogout != null) ...[
-                              const SizedBox(width: 8),
-                              Container(
-                                width: 38,
-                                height: 38,
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFEF4444).withValues(alpha: 0.28),
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(color: const Color(0xFFEF4444).withValues(alpha: 0.6)),
-                                ),
-                                child: IconButton(
-                                  padding: EdgeInsets.zero,
-                                  icon: const Icon(Icons.logout_rounded, color: Colors.white, size: 20),
-                                  tooltip: 'Sign Out',
-                                  onPressed: _confirmLogout,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-
-                    // Super Admin Identity Card
-                    Row(
-                      children: [
-                        Container(
-                          width: 52,
-                          height: 52,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(color: CeladonColors.primaryLight, width: 2),
-                            color: CeladonColors.primaryContainer,
-                          ),
-                          child: ClipOval(
-                            child: Center(
-                              child: Text(
-                                displayName.isNotEmpty ? displayName[0].toUpperCase() : 'S',
-                                style: const TextStyle(
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w800,
-                                  color: CeladonColors.primaryDark,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                displayName,
-                                style: const TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white,
-                                ),
-                              ),
-                              const SizedBox(height: 3),
-                              Row(
-                                children: [
-                                  Container(
-                                    width: 8,
-                                    height: 8,
-                                    decoration: const BoxDecoration(
-                                      color: Color(0xFF22C55E),
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  const Text(
-                                    'MongoDB Live Cluster Active',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: Color(0xFFB7D5C4),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
                   ],
                 ),
+                const SizedBox(width: 8),
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: CeladonColors.cardBackground,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: CeladonColors.borderLight),
+                  ),
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    icon: const Icon(
+                      Icons.refresh_rounded,
+                      color: CeladonColors.primary,
+                      size: 20,
+                    ),
+                    tooltip: 'Refresh Data',
+                    onPressed: _loadGlobalData,
+                  ),
+                ),
+                if (widget.onLogout != null) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: CeladonColors.errorLight,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: CeladonColors.error.withValues(alpha: 0.25),
+                      ),
+                    ),
+                    child: IconButton(
+                      padding: EdgeInsets.zero,
+                      icon: const Icon(
+                        Icons.logout_rounded,
+                        color: CeladonColors.error,
+                        size: 19,
+                      ),
+                      tooltip: 'Sign Out',
+                      onPressed: _confirmLogout,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            // Clean White Executive Welcome Card matching Company/Employee Home
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: CeladonColors.cardBackground,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: CeladonColors.borderLight),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.04),
+                    blurRadius: 12,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 50,
+                    height: 50,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: CeladonColors.softMint,
+                      border: Border.all(
+                        color: CeladonColors.primary.withValues(alpha: 0.25),
+                        width: 1.5,
+                      ),
+                    ),
+                    child: Center(
+                      child: Text(
+                        displayName.isNotEmpty
+                            ? displayName[0].toUpperCase()
+                            : 'S',
+                        style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          color: CeladonColors.primary,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Welcome, $displayName',
+                          style: const TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w800,
+                            color: CeladonColors.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: CeladonColors.softMint,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 7,
+                                height: 7,
+                                decoration: const BoxDecoration(
+                                  color: CeladonColors.primary,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              const Text(
+                                'MongoDB Live Cluster Active',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: CeladonColors.primary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -561,13 +597,14 @@ class _SuperAdminDashboardViewState extends State<SuperAdminDashboardView> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: CeladonColors.primary,
+        color: CeladonColors.cardBackground,
         borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: CeladonColors.borderSubtleGreen),
         boxShadow: [
           BoxShadow(
-            color: CeladonColors.primary.withValues(alpha: 0.15),
+            color: Colors.black.withValues(alpha: 0.03),
             blurRadius: 10,
-            offset: const Offset(0, 4),
+            offset: const Offset(0, 3),
           ),
         ],
       ),
@@ -575,25 +612,38 @@ class _SuperAdminDashboardViewState extends State<SuperAdminDashboardView> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
-            children: const [
-              Icon(Icons.business_rounded, color: CeladonColors.primaryLight, size: 20),
-              SizedBox(width: 8),
-              Text(
-                'Company Workspace (krish Tech Computer)',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.white,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: CeladonColors.softMint,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.business_rounded,
+                  color: CeladonColors.primary,
+                  size: 19,
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'Company Workspace (krish Tech Computer)',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: CeladonColors.textPrimary,
+                  ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           const Text(
             'Switch to your primary company environment to access staff attendance, company tasks, and local department configuration.',
             style: TextStyle(
               fontSize: 12,
-              color: Color(0xFFB7D5C4),
+              color: CeladonColors.textMuted,
               height: 1.35,
             ),
           ),
@@ -604,18 +654,23 @@ class _SuperAdminDashboardViewState extends State<SuperAdminDashboardView> {
                 ? const SizedBox(
                     width: 16,
                     height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
                   )
                 : const Icon(Icons.swap_horiz_rounded, size: 18),
             label: Text(
-              _isSwitchingToEms ? 'Switching...' : 'Switch to Company Workspace',
+              _isSwitchingToEms
+                  ? 'Switching...'
+                  : 'Switch to Company Workspace',
               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
             ),
             style: ElevatedButton.styleFrom(
               backgroundColor: CeladonColors.primary,
               foregroundColor: Colors.white,
               elevation: 0,
-              padding: const EdgeInsets.symmetric(vertical: 11),
+              padding: const EdgeInsets.symmetric(vertical: 12),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
               ),
@@ -640,8 +695,8 @@ class _SuperAdminDashboardViewState extends State<SuperAdminDashboardView> {
             Expanded(
               child: _buildMetricTile(
                 icon: Icons.corporate_fare_rounded,
-                iconBg: const Color(0xFFE8F5ED),
-                iconColor: CeladonColors.primaryDark,
+                iconBg: CeladonColors.softMint,
+                iconColor: CeladonColors.primary,
                 count: '${_companies.length}',
                 label: 'Total Tenants',
                 subtitle: '$activeCompaniesCount Active instances',
@@ -651,8 +706,8 @@ class _SuperAdminDashboardViewState extends State<SuperAdminDashboardView> {
             Expanded(
               child: _buildMetricTile(
                 icon: Icons.domain_verification_rounded,
-                iconBg: const Color(0xFFDCFCE7),
-                iconColor: const Color(0xFF087A4B),
+                iconBg: CeladonColors.successLight,
+                iconColor: CeladonColors.primary,
                 count: '$activeCompaniesCount',
                 label: 'Active Tenants',
                 subtitle: 'Operational cluster',
@@ -666,8 +721,8 @@ class _SuperAdminDashboardViewState extends State<SuperAdminDashboardView> {
             Expanded(
               child: _buildMetricTile(
                 icon: Icons.people_alt_outlined,
-                iconBg: const Color(0xFFE0F2FE),
-                iconColor: const Color(0xFF3186C8),
+                iconBg: CeladonColors.infoLight,
+                iconColor: CeladonColors.info,
                 count: '${_users.length}',
                 label: 'Global Users',
                 subtitle: 'Platform-wide accounts',
@@ -677,8 +732,8 @@ class _SuperAdminDashboardViewState extends State<SuperAdminDashboardView> {
             Expanded(
               child: _buildMetricTile(
                 icon: Icons.admin_panel_settings_outlined,
-                iconBg: const Color(0xFFFEF3C7),
-                iconColor: const Color(0xFFD97706),
+                iconBg: CeladonColors.warningLight,
+                iconColor: CeladonColors.warning,
                 count: '$totalOwnersCount',
                 label: 'Owners & Admins',
                 subtitle: '$totalStaffCount Staff members',
@@ -733,8 +788,9 @@ class _SuperAdminDashboardViewState extends State<SuperAdminDashboardView> {
         Container(
           padding: const EdgeInsets.all(4),
           decoration: BoxDecoration(
-            color: const Color(0xFFE2EFE9),
+            color: CeladonColors.softMint,
             borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: CeladonColors.borderLight),
           ),
           child: Row(
             children: [

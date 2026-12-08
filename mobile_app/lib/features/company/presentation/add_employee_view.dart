@@ -56,6 +56,7 @@ class _AddEmployeeViewState extends State<AddEmployeeView> {
   final TextEditingController _deptCtrl = TextEditingController();
   final TextEditingController _designationCtrl = TextEditingController();
   final TextEditingController _phoneCtrl = TextEditingController();
+  final TextEditingController _emailCtrl = TextEditingController();
   final TextEditingController _addressCtrl = TextEditingController();
   final TextEditingController _salaryCtrl = TextEditingController();
   final TextEditingController _dobCtrl = TextEditingController();
@@ -96,6 +97,7 @@ class _AddEmployeeViewState extends State<AddEmployeeView> {
     _deptCtrl.dispose();
     _designationCtrl.dispose();
     _phoneCtrl.dispose();
+    _emailCtrl.dispose();
     _addressCtrl.dispose();
     _salaryCtrl.dispose();
     _dobCtrl.dispose();
@@ -186,6 +188,7 @@ class _AddEmployeeViewState extends State<AddEmployeeView> {
     final lastName = _lastNameCtrl.text.trim();
     final aadhaar = _aadhaarCtrl.text.replaceAll(RegExp(r'\D'), '');
     final phone = _phoneCtrl.text.trim().replaceAll(RegExp(r'[\s\-]'), '');
+    final email = _emailCtrl.text.trim().toLowerCase();
     final dob = _dobCtrl.text.trim();
     final joiningDate = _joiningDateCtrl.text.trim();
     final dept = _deptCtrl.text.trim();
@@ -247,6 +250,10 @@ class _AddEmployeeViewState extends State<AddEmployeeView> {
       _showError('Please enter a valid positive monthly salary.');
       return;
     }
+    if (email.isNotEmpty && !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$').hasMatch(email)) {
+      _showError('Please enter a valid Employee Email address.');
+      return;
+    }
     if (address.isEmpty) {
       _showError('Communication Address is required.');
       return;
@@ -276,6 +283,7 @@ class _AddEmployeeViewState extends State<AddEmployeeView> {
       'dateOfBirth': dob,
       'joiningDate': joiningDate,
       'phone': phone,
+      if (email.isNotEmpty) 'email': email,
       'address': address,
       'salary': salary,
       'avatar': _customAvatarUrl!,
@@ -1010,6 +1018,16 @@ class _AddEmployeeViewState extends State<AddEmployeeView> {
             hintText: 'e.g. +91 98765 43210',
             prefixIcon: Icons.phone_outlined,
             keyboardType: TextInputType.phone,
+          ),
+          const SizedBox(height: 12),
+
+          // Employee Email
+          _buildCompanyInputField(
+            controller: _emailCtrl,
+            labelText: 'Employee Email *',
+            hintText: 'employee@company.com',
+            prefixIcon: Icons.email_outlined,
+            keyboardType: TextInputType.emailAddress,
           ),
           const SizedBox(height: 12),
 

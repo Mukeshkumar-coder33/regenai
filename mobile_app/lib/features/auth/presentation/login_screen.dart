@@ -1,24 +1,20 @@
 import 'package:flutter/material.dart';
+import '../../../app/app_config.dart';
 import '../../../core/theme/celadon_colors.dart';
-import '../../../core/widgets/brand_logo.dart';
 import '../../../core/widgets/server_connection_dialog.dart';
 import '../../dashboard/presentation/dashboard_screen.dart';
+import '../data/auth_service.dart';
 import 'auth_controller.dart';
-import '../../../app/app_config.dart';
+import 'auth_ui_components.dart';
+import 'company_registration_view.dart';
+import 'forgot_password_view.dart';
 
-/// ReGen Premium Emerald-Green Glassmorphism Login Screen
+/// ReGen Enterprise Authentication Entry
 ///
-/// Faithfully reproduces the new modern office glassmorphism visual design:
-/// - Photorealistic executive office desk, desktop monitor, window daylight background
-/// - Sophisticated dark emerald & forest green glassmorphism container
-/// - BackdropFilter with subtle blur, translucent gradient surface, thin border, and soft drop shadow
-/// - ReGen glowing emblem, bold white brand typography, and "Sign in to continue"
-/// - Translucent dark input fields with clear icons and crisp white/mint labels
-/// - Mint green checkbox and "Forgot Password?" action
-/// - Vibrant emerald-mint pill action button: "Login ->"
-/// - Clean "or continue with" divider and white circular social SSO badges (Google, Apple, Microsoft)
-/// - "Don't have an account? Sign Up" footer
-/// - Full connection to the Node.js/Express dual-sync backend
+/// Hosts:
+/// 1. Initial Portal Selection Screen (Company Portal / Employee Portal)
+/// 2. Company Portal Login Screen
+/// 3. Employee Portal Login Screen
 class LoginScreen extends StatefulWidget {
   final AuthController? controller;
   final String? initialErrorMessage;
@@ -37,6 +33,7 @@ class _LoginScreenState extends State<LoginScreen> {
   late final AuthController _authController;
   bool _obscurePassword = true;
   bool _rememberMe = true;
+  String? _selectedPortal; // null = portal selection, 'company' | 'employee'
 
   @override
   void initState() {
@@ -69,6 +66,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _handleLogin() async {
+    if (_authController.isLoading) return;
     _authController.clearError();
 
     if (!_formKey.currentState!.validate()) {
@@ -78,7 +76,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final success = await _authController.login(
       username: _usernameController.text.trim(),
       password: _passwordController.text,
-      portal: 'company',
+      portal: _selectedPortal ?? 'company',
     );
 
     if (success && mounted) {
@@ -99,509 +97,13 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: CeladonColors.background,
-      body: CustomPaint(
-        painter: const _LoginWaveBackgroundPainter(),
-        child: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // ReGen Official Branding (Screen 2 Exact Match)
-                    Center(
-                      child: GestureDetector(
-                        onLongPress: _showServerUrlDialog,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: const [
-                            BrandLogo(size: 76, borderRadius: 22),
-                            SizedBox(height: 14),
-                            Text(
-                              'ReGen',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 32,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.5,
-                                color: CeladonColors.textPrimary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-
-                    // Subtitle
-                    const Text(
-                      'Sign in to continue',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w500,
-                        color: CeladonColors.textMuted,
-                      ),
-                    ),
-                    const SizedBox(height: 22),
-
-                    // Surface Card Container
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 22,
-                        vertical: 24,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFFFFF),
-                        borderRadius: BorderRadius.circular(24),
-                        border: Border.all(
-                          color: CeladonColors.border,
-                          width: 1.0,
-                        ),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x100D1F17),
-                            blurRadius: 24,
-                            offset: Offset(0, 8),
-                          ),
-                        ],
-                      ),
-                    child: Form(
-                      key: _formKey,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          // Error Banner
-                          if (_authController.errorMessage != null) ...[
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFFEF2F2),
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(
-                                  color: const Color(0xFFDC4C4C),
-                                  width: 1.0,
-                                ),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Row(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      const Padding(
-                                        padding: EdgeInsets.only(top: 2),
-                                        child: Icon(
-                                          Icons.error_outline_rounded,
-                                          size: 18,
-                                          color: Color(0xFFDC4C4C),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Text(
-                                          _authController.errorMessage!,
-                                          style: const TextStyle(
-                                            fontSize: 12.5,
-                                            color: Color(0xFFDC4C4C),
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  if (_authController.errorMessage!.contains('Cannot reach') ||
-                                      _authController.errorMessage!.contains('Network connection error') ||
-                                      _authController.errorMessage!.contains('SocketException') ||
-                                      _authController.errorMessage!.contains('Company server is unavailable') ||
-                                      _authController.errorMessage!.contains('192.168.')) ...[
-                                    const SizedBox(height: 8),
-                                    Row(
-                                      mainAxisAlignment: MainAxisAlignment.end,
-                                      children: [
-                                        if (AppConfig.isCompanyServer) ...[
-                                          InkWell(
-                                            onTap: () async {
-                                              _authController.clearError();
-                                              final res = await AppConfig.verifyProductionHealth();
-                                              if (!mounted) return;
-                                              if (!res.ok) {
-                                                _authController.setError(res.message);
-                                              }
-                                            },
-                                            borderRadius: BorderRadius.circular(8),
-                                            child: Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xFFECFDF3),
-                                                borderRadius: BorderRadius.circular(8),
-                                                border: Border.all(color: CeladonColors.primary.withValues(alpha: 0.3)),
-                                              ),
-                                              child: const Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  Icon(Icons.refresh_rounded, size: 15, color: CeladonColors.primary),
-                                                  SizedBox(width: 5),
-                                                  Text(
-                                                    'Retry',
-                                                    style: TextStyle(
-                                                      fontSize: 11.5,
-                                                      fontWeight: FontWeight.w700,
-                                                      color: CeladonColors.primary,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 8),
-                                        ],
-                                        InkWell(
-                                          onTap: _showServerUrlDialog,
-                                          borderRadius: BorderRadius.circular(8),
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                            decoration: BoxDecoration(
-                                              color: CeladonColors.primaryLight,
-                                              borderRadius: BorderRadius.circular(8),
-                                              border: Border.all(color: CeladonColors.primary.withValues(alpha: 0.3)),
-                                            ),
-                                            child: const Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Icon(Icons.settings_ethernet_rounded, size: 15, color: CeladonColors.primary),
-                                                SizedBox(width: 6),
-                                                Text(
-                                                  'Switch Server',
-                                                  style: TextStyle(
-                                                    fontSize: 11.5,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: CeladonColors.primary,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                          ],
-
-                          // Email / Username Input Field
-                          _buildGlassTextField(
-                            controller: _usernameController,
-                            hintText: 'Email',
-                            prefixIcon: Icons.mail_outline_rounded,
-                            textInputAction: TextInputAction.next,
-                            enabled: !_authController.isLoading,
-                            validator: (value) {
-                              if (value == null || value.trim().isEmpty) {
-                                return 'Please enter your email or username';
-                              }
-                              return null;
-                            },
-                          ),
-                          const SizedBox(height: 16),
-
-                          // Password Input Field
-                          _buildGlassTextField(
-                            controller: _passwordController,
-                            hintText: 'Password',
-                            prefixIcon: Icons.lock_outline_rounded,
-                            obscureText: _obscurePassword,
-                            textInputAction: TextInputAction.done,
-                            enabled: !_authController.isLoading,
-                            onSubmitted: (_) => _handleLogin(),
-                            suffixIcon: IconButton(
-                              icon: Icon(
-                                _obscurePassword
-                                    ? Icons.visibility_off_outlined
-                                    : Icons.visibility_outlined,
-                                size: 20,
-                                color: CeladonColors.textMuted,
-                              ),
-                              onPressed: () {
-                                setState(() {
-                                  _obscurePassword = !_obscurePassword;
-                                });
-                              },
-                            ),
-                            validator: (value) {
-                              if (value == null || value.isEmpty) {
-                                return 'Please enter your password';
-                              }
-                              return null;
-                            },
-                          ),
-                          const SizedBox(height: 14),
-
-                          // Remember Me & Forgot Password Row
-                          Row(
-                            mainAxisAlignment:
-                                MainAxisAlignment.spaceBetween,
-                            children: [
-                              Flexible(
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: Checkbox(
-                                        value: _rememberMe,
-                                        activeColor: CeladonColors.primary,
-                                        checkColor: Colors.white,
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius:
-                                              BorderRadius.circular(4),
-                                        ),
-                                        side: const BorderSide(
-                                          color: CeladonColors.border,
-                                          width: 1.4,
-                                        ),
-                                        onChanged: (val) {
-                                          setState(() =>
-                                              _rememberMe = val ?? true);
-                                        },
-                                      ),
-                                    ),
-                                    const SizedBox(width: 7),
-                                    const Flexible(
-                                      child: Text(
-                                        'Remember me',
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w500,
-                                          color: CeladonColors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              TextButton(
-                                onPressed: () {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                          'Please contact your company administrator to reset credentials.'),
-                                      backgroundColor:
-                                          CeladonColors.primary,
-                                    ),
-                                  );
-                                },
-                                style: TextButton.styleFrom(
-                                  padding: EdgeInsets.zero,
-                                  minimumSize: Size.zero,
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                child: const Text(
-                                  'Forgot Password?',
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: CeladonColors.primary,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 22),
-
-                          // Primary Emerald Login Button
-                          Container(
-                            width: double.infinity,
-                            height: 52,
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                begin: Alignment.centerLeft,
-                                end: Alignment.centerRight,
-                                colors: CeladonColors.primaryGradient,
-                              ),
-                              borderRadius: BorderRadius.circular(16),
-                              boxShadow: const [
-                                BoxShadow(
-                                  color: Color(0x30075438),
-                                  blurRadius: 14,
-                                  offset: Offset(0, 5),
-                                ),
-                              ],
-                            ),
-                            child: ElevatedButton(
-                              onPressed: _authController.isLoading
-                                  ? null
-                                  : _handleLogin,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.transparent,
-                                shadowColor: Colors.transparent,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius:
-                                      BorderRadius.circular(16),
-                                ),
-                                padding: EdgeInsets.zero,
-                              ),
-                              child: _authController.isLoading
-                                  ? const SizedBox(
-                                      width: 22,
-                                      height: 22,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2.4,
-                                        color: Colors.white,
-                                      ),
-                                    )
-                                  : Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: const [
-                                        Text(
-                                          'Login',
-                                          style: TextStyle(
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.w700,
-                                            letterSpacing: 0.3,
-                                            color: Colors.white,
-                                          ),
-                                        ),
-                                        SizedBox(width: 8),
-                                        Icon(
-                                          Icons.arrow_forward_rounded,
-                                          size: 19,
-                                          color: Colors.white,
-                                        ),
-                                      ],
-                                    ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Center(
-                    child: InkWell(
-                      onTap: _showServerUrlDialog,
-                      borderRadius: BorderRadius.circular(20),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              AppConfig.isCompanyServer
-                                  ? Icons.cloud_done_outlined
-                                  : Icons.lan_outlined,
-                              size: 14,
-                              color: CeladonColors.primary,
-                            ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                '${AppConfig.serverDisplayName} • ${AppConfig.activeBaseUrl}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: CeladonColors.textMuted,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildGlassTextField({
-    required TextEditingController controller,
-    required String hintText,
-    required IconData prefixIcon,
-    bool obscureText = false,
-    bool enabled = true,
-    TextInputAction? textInputAction,
-    Widget? suffixIcon,
-    void Function(String)? onSubmitted,
-    String? Function(String?)? validator,
-  }) {
-    return Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: CeladonColors.inputBackground,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: CeladonColors.border,
-          width: 1.0,
-        ),
-      ),
-      child: TextFormField(
-        controller: controller,
-        obscureText: obscureText,
-        enabled: enabled,
-        textInputAction: textInputAction,
-        onFieldSubmitted: onSubmitted,
-        validator: validator,
-        style: const TextStyle(
-          fontSize: 14.5,
-          color: CeladonColors.textPrimary,
-          fontWeight: FontWeight.w600,
-        ),
-        decoration: InputDecoration(
-          isDense: true,
-          filled: true,
-          fillColor: Colors.transparent,
-          hintText: hintText,
-          hintStyle: const TextStyle(
-            fontSize: 14,
-            color: CeladonColors.textPlaceholder,
-            fontWeight: FontWeight.w400,
-          ),
-          prefixIcon: Padding(
-            padding: const EdgeInsets.only(left: 14, right: 10),
-            child: Icon(
-              prefixIcon,
-              size: 20,
-              color: CeladonColors.textMuted,
-            ),
-          ),
-          prefixIconConstraints:
-              const BoxConstraints(minWidth: 44, minHeight: 44),
-          suffixIcon: suffixIcon,
-          border: InputBorder.none,
-          enabledBorder: InputBorder.none,
-          focusedBorder: InputBorder.none,
-          errorBorder: InputBorder.none,
-          focusedErrorBorder: InputBorder.none,
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
-        ),
-      ),
-    );
+  void _selectPortal(String portal) {
+    _authController.clearError();
+    setState(() {
+      _selectedPortal = portal;
+      _usernameController.clear();
+      _passwordController.clear();
+    });
   }
 
   Future<void> _showServerUrlDialog() async {
@@ -614,116 +116,446 @@ class _LoginScreenState extends State<LoginScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Server set to ${AppConfig.serverDisplayName} (${AppConfig.activeBaseUrl})'),
-          backgroundColor: CeladonColors.primary,
+          backgroundColor: AuthPalette.primary,
         ),
       );
     }
   }
-}
-
-/// Flowing emerald wave curves and fine contour lines matching Screen 2
-class _LoginWaveBackgroundPainter extends CustomPainter {
-  const _LoginWaveBackgroundPainter();
 
   @override
-  void paint(Canvas canvas, Size size) {
-    // 1. Top-Right Wave Ribbon
-    final topPaint = Paint()
-      ..shader = const LinearGradient(
-        begin: Alignment.topRight,
-        end: Alignment.bottomLeft,
-        colors: [
-          Color(0xFF075438),
-          Color(0xFF0B704C),
-          Color(0xFF15803D),
-        ],
-      ).createShader(Rect.fromLTWH(size.width * 0.35, 0, size.width * 0.65, size.height * 0.32))
-      ..style = PaintingStyle.fill;
+  Widget build(BuildContext context) {
+    final isPortalSelection = _selectedPortal == null;
+    final isEmployee = _selectedPortal == 'employee';
 
-    final topPath = Path()
-      ..moveTo(size.width * 0.42, 0)
-      ..quadraticBezierTo(
-        size.width * 0.60,
-        size.height * 0.07,
-        size.width * 0.76,
-        size.height * 0.10,
-      )
-      ..quadraticBezierTo(
-        size.width * 0.90,
-        size.height * 0.13,
-        size.width,
-        size.height * 0.22,
-      )
-      ..lineTo(size.width, 0)
-      ..close();
+    return Scaffold(
+      backgroundColor: AuthPalette.background,
+      body: AuthWaveBackground(
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 430),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Brand Header
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 240),
+                      switchInCurve: Curves.easeOut,
+                      switchOutCurve: Curves.easeIn,
+                      child: isPortalSelection
+                          ? ReGenBrandHeader(
+                              key: const ValueKey('header_portal'),
+                              title: 'ReGen',
+                              tagline: 'Your Workplace. Connected.',
+                              subtitle: 'Choose your portal to continue',
+                              logoSize: 68,
+                              onLogoLongPress: _showServerUrlDialog,
+                            )
+                          : ReGenBrandHeader(
+                              key: ValueKey('header_${_selectedPortal!}'),
+                              title: 'Welcome Back',
+                              subtitle: isEmployee
+                                  ? 'Employee Portal · Your Workplace Access'
+                                  : 'Company Portal · Owners & Administrators',
+                              logoSize: 54,
+                              onLogoLongPress: _showServerUrlDialog,
+                            ),
+                    ),
+                    const SizedBox(height: 22),
 
-    canvas.drawPath(topPath, topPaint);
+                    // Main Content with Fade + Slide Transition
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 260),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      transitionBuilder: (child, anim) => FadeTransition(
+                        opacity: anim,
+                        child: SlideTransition(
+                          position: Tween<Offset>(
+                            begin: const Offset(0, 0.04),
+                            end: Offset.zero,
+                          ).animate(anim),
+                          child: child,
+                        ),
+                      ),
+                      child: isPortalSelection
+                          ? _buildPortalSelectionBody()
+                          : _buildLoginCard(isEmployee: isEmployee),
+                    ),
 
-    // Top-Right Contour Accent Lines
-    final linePaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0
-      ..color = const Color(0xFF096544).withValues(alpha: 0.18);
-
-    for (int i = 0; i < 4; i++) {
-      final linePath = Path()
-        ..moveTo(size.width * (0.34 + i * 0.04), 0)
-        ..quadraticBezierTo(
-          size.width * (0.54 + i * 0.04),
-          size.height * (0.06 + i * 0.02),
-          size.width,
-          size.height * (0.15 + i * 0.04),
-        );
-      canvas.drawPath(linePath, linePaint);
-    }
-
-    // 2. Bottom Wave Ribbon
-    final bottomPaint = Paint()
-      ..shader = const LinearGradient(
-        begin: Alignment.bottomCenter,
-        end: Alignment.topRight,
-        colors: [
-          Color(0xFF075438),
-          Color(0xFF0B704C),
-          Color(0xFF15803D),
-        ],
-      ).createShader(Rect.fromLTWH(0, size.height * 0.72, size.width, size.height * 0.28))
-      ..style = PaintingStyle.fill;
-
-    final bottomPath = Path()
-      ..moveTo(0, size.height * 0.92)
-      ..quadraticBezierTo(
-        size.width * 0.26,
-        size.height * 0.94,
-        size.width * 0.52,
-        size.height * 0.88,
-      )
-      ..quadraticBezierTo(
-        size.width * 0.78,
-        size.height * 0.82,
-        size.width,
-        size.height * 0.78,
-      )
-      ..lineTo(size.width, size.height)
-      ..lineTo(0, size.height)
-      ..close();
-
-    canvas.drawPath(bottomPath, bottomPaint);
-
-    // Bottom Contour Accent Lines
-    for (int i = 0; i < 4; i++) {
-      final linePath = Path()
-        ..moveTo(0, size.height * (0.86 - i * 0.025))
-        ..quadraticBezierTo(
-          size.width * 0.32,
-          size.height * (0.88 - i * 0.025),
-          size.width * 0.75,
-          size.height * (0.75 - i * 0.03),
-        );
-      canvas.drawPath(linePath, linePaint);
-    }
+                    const SizedBox(height: 18),
+                    AuthEnvironmentIndicator(onTap: _showServerUrlDialog),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  Widget _buildPortalSelectionBody() {
+    return Column(
+      key: const ValueKey('portal_selection_body'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_authController.errorMessage != null) ...[
+          _buildErrorBanner(),
+          const SizedBox(height: 14),
+        ],
+        PortalSelectionCard(
+          icon: Icons.business_rounded,
+          title: 'Company Portal',
+          description: 'Manage your organisation, team and workplace.',
+          roleLabel: 'Owners & Administrators',
+          onTap: () => _selectPortal('company'),
+        ),
+        const SizedBox(height: 14),
+        PortalSelectionCard(
+          icon: Icons.badge_outlined,
+          title: 'Employee Portal',
+          description: 'Access your tasks, attendance and workplace.',
+          roleLabel: 'Employees',
+          onTap: () => _selectPortal('employee'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLoginCard({required bool isEmployee}) {
+    return Container(
+      key: ValueKey('login_card_${_selectedPortal ?? 'company'}'),
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        color: AuthPalette.cardBg,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: AuthPalette.border),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0F075B43),
+            blurRadius: 22,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Form(
+        key: _formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_authController.errorMessage != null) ...[
+              _buildErrorBanner(),
+              const SizedBox(height: 16),
+            ],
+
+            AuthInputField(
+              controller: _usernameController,
+              labelText: isEmployee ? 'Employee Email' : 'Company Email',
+              hintText: isEmployee ? 'employee@company.com' : 'owner@company.com',
+              prefixIcon: Icons.mail_outline_rounded,
+              keyboardType: TextInputType.emailAddress,
+              textInputAction: TextInputAction.next,
+              autofillHints: const [AutofillHints.email, AutofillHints.username],
+              enabled: !_authController.isLoading,
+              validator: (value) {
+                final v = (value ?? '').trim();
+                if (v.isEmpty) {
+                  return isEmployee
+                      ? 'Please enter your employee email'
+                      : 'Please enter your company email';
+                }
+                if (isEmployee && !v.contains('@')) {
+                  return 'Please enter a valid employee email address';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: 14),
+
+            AuthInputField(
+              controller: _passwordController,
+              labelText: 'Password',
+              hintText: 'Enter your password',
+              prefixIcon: Icons.lock_outline_rounded,
+              obscureText: _obscurePassword,
+              textInputAction: TextInputAction.done,
+              autofillHints: const [AutofillHints.password],
+              enabled: !_authController.isLoading,
+              onSubmitted: (_) => _handleLogin(),
+              suffixIcon: IconButton(
+                icon: Icon(
+                  _obscurePassword
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
+                  size: 20,
+                  color: const Color(0xFF405B50),
+                ),
+                onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+              ),
+              validator: (value) {
+                if (value == null || value.isEmpty) {
+                  return 'Please enter your password';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: 12),
+
+            // Remember Me & Forgot Password
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              runSpacing: 6,
+              children: [
+                InkWell(
+                  onTap: () => setState(() => _rememberMe = !_rememberMe),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: Checkbox(
+                          value: _rememberMe,
+                          activeColor: AuthPalette.primary,
+                          checkColor: Colors.white,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+                          side: const BorderSide(color: AuthPalette.border, width: 1.4),
+                          onChanged: (val) => setState(() => _rememberMe = val ?? true),
+                        ),
+                      ),
+                      const SizedBox(width: 7),
+                      const Text(
+                        'Remember me',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: AuthPalette.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                TextButton(
+                  onPressed: _authController.isLoading
+                      ? null
+                      : () async {
+                          final portal = _selectedPortal ?? 'company';
+                          final updatedEmail = await Navigator.of(context).push<String>(
+                            _buildSlideRoute(
+                              ForgotPasswordView(
+                                authService: AuthService(),
+                                portal: portal,
+                                initialEmail: _usernameController.text.contains('@')
+                                    ? _usernameController.text.trim()
+                                    : '',
+                              ),
+                            ),
+                          );
+                          if (updatedEmail != null && updatedEmail.isNotEmpty && mounted) {
+                            setState(() {
+                              _usernameController.text = updatedEmail;
+                              _passwordController.clear();
+                            });
+                          }
+                        },
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text(
+                    'Forgot Password?',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: AuthPalette.primary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+
+            AuthPrimaryButton(
+              label: 'Sign In',
+              trailingIcon: Icons.arrow_forward_rounded,
+              isLoading: _authController.isLoading,
+              onPressed: _handleLogin,
+            ),
+
+            if (!isEmployee) ...[
+              const SizedBox(height: 12),
+              AuthSecondaryButton(
+                label: 'Register Your Company',
+                icon: Icons.add_business_outlined,
+                onPressed: _authController.isLoading
+                    ? null
+                    : () async {
+                        final registeredEmail = await Navigator.of(context).push<String>(
+                          _buildSlideRoute(
+                            CompanyRegistrationView(authService: AuthService()),
+                          ),
+                        );
+                        if (registeredEmail != null && registeredEmail.isNotEmpty && mounted) {
+                          setState(() {
+                            _usernameController.text = registeredEmail;
+                            _passwordController.clear();
+                          });
+                        }
+                      },
+              ),
+            ],
+
+            const SizedBox(height: 12),
+            TextButton.icon(
+              onPressed: _authController.isLoading
+                  ? null
+                  : () {
+                      _authController.clearError();
+                      setState(() => _selectedPortal = null);
+                    },
+              icon: const Icon(Icons.swap_horiz_rounded, size: 17, color: AuthPalette.textSecondary),
+              label: const Text(
+                'Switch Portal',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AuthPalette.textSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorBanner() {
+    final msg = _authController.errorMessage ?? '';
+    final isNetworkError = msg.contains('Cannot reach') ||
+        msg.contains('Network connection error') ||
+        msg.contains('SocketException') ||
+        msg.contains('Company server is unavailable') ||
+        msg.contains('192.168.');
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFEF2F2),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AuthPalette.error.withValues(alpha: 0.7)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(
+                padding: EdgeInsets.only(top: 1),
+                child: Icon(Icons.error_outline_rounded, size: 18, color: AuthPalette.error),
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Text(
+                  msg,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: AuthPalette.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (isNetworkError) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (AppConfig.isCompanyServer)
+                  InkWell(
+                    onTap: () async {
+                      _authController.clearError();
+                      final res = await AppConfig.verifyProductionHealth();
+                      if (!mounted) return;
+                      if (!res.ok) _authController.setError(res.message);
+                    },
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFECFDF3),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: AuthPalette.primary.withValues(alpha: 0.3)),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.refresh_rounded, size: 14, color: AuthPalette.primary),
+                          SizedBox(width: 4),
+                          Text(
+                            'Retry',
+                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AuthPalette.primary),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                InkWell(
+                  onTap: _showServerUrlDialog,
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: CeladonColors.primaryLight,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AuthPalette.primary.withValues(alpha: 0.3)),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.settings_ethernet_rounded, size: 14, color: AuthPalette.primary),
+                        SizedBox(width: 5),
+                        Text(
+                          'Switch Server',
+                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AuthPalette.primary),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  PageRoute<T> _buildSlideRoute<T>(Widget page) {
+    return PageRouteBuilder<T>(
+      pageBuilder: (_, _, _) => page,
+      transitionDuration: const Duration(milliseconds: 240),
+      transitionsBuilder: (_, animation, _, child) {
+        final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(
+            position: Tween<Offset>(begin: const Offset(0.05, 0), end: Offset.zero).animate(curved),
+            child: child,
+          ),
+        );
+      },
+    );
+  }
 }

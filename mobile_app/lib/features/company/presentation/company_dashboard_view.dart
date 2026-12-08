@@ -26,6 +26,8 @@ import '../../attendance/data/attendance_service.dart';
 import '../../attendance/data/work_schedule_model.dart';
 import '../../auth/data/auth_service.dart';
 import '../../auth/data/user_model.dart';
+import '../../auth/presentation/email_update_dialog.dart';
+import '../../../core/storage/session_storage.dart';
 import '../../calendar/data/holiday_model.dart';
 import '../../calendar/data/leave_service.dart';
 import '../../calendar/presentation/widgets/calendar_item_detail_dialog.dart';
@@ -163,6 +165,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
       _bottomNavSlots[_selectedBottomTab.clamp(0, _bottomNavSlots.length - 1)];
 
   int _selectedProfileSubTab = 0; // 0=Company, 1=My Profile, 2=Settings
+  String? _ownerEmailOverride;
   int _selectedEmployeeFilter = 0; // 0=All, 1=Active, 2=On Leave, 3=Inactive
   String _selectedEmployeeRoleFilter =
       'all'; // 'all', 'owner', 'admin', 'staff', 'intern', 'freelancer'
@@ -10882,7 +10885,8 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
         ? widget.user.name
         : widget.user.username;
     final role = widget.user.roleDisplayName;
-    final email = widget.user.email ?? '';
+    final rawEmail = _ownerEmailOverride ?? widget.user.email ?? '';
+    final email = rawEmail.isNotEmpty ? rawEmail : 'Not set — tap Edit Profile to verify';
     final location = _company?.city ?? 'Not specified';
     final avatarUrl = _companyAvatar ?? widget.user.avatar ?? '';
 
@@ -10987,13 +10991,43 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Personal Information',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: CeladonColors.textPrimary,
-                ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Personal Information',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: CeladonColors.textPrimary,
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () async {
+                      await showProfileEmailUpdateDialog(
+                        context,
+                        currentEmail: _ownerEmailOverride ?? widget.user.email ?? '',
+                        bearerToken: widget.user.token,
+                        onEmailUpdated: (newEmail) async {
+                          final updated = UserModel.fromJson({
+                            ...widget.user.toJson(),
+                            'email': newEmail,
+                            'token': widget.user.token,
+                          });
+                          await SessionStorage.saveSession(updated);
+                          if (mounted) {
+                            setState(() => _ownerEmailOverride = newEmail);
+                          }
+                        },
+                      );
+                    },
+                    icon: const Icon(Icons.edit_outlined, size: 15, color: CeladonColors.primary),
+                    label: const Text(
+                      'Edit Profile',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: CeladonColors.primary),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 12),
               _buildProfileRow(Icons.email_outlined, 'Email', email),
@@ -11033,6 +11067,26 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                 ),
               ),
               const SizedBox(height: 10),
+              _buildSettingsRow(
+                Icons.email_outlined,
+                'Update Login Email',
+                () async {
+                  await showProfileEmailUpdateDialog(
+                    context,
+                    currentEmail: widget.user.email ?? '',
+                    bearerToken: widget.user.token,
+                    onEmailUpdated: (newEmail) async {
+                      final updated = UserModel.fromJson({
+                        ...widget.user.toJson(),
+                        'email': newEmail,
+                        'token': widget.user.token,
+                      });
+                      await SessionStorage.saveSession(updated);
+                      if (mounted) setState(() => _ownerEmailOverride = newEmail);
+                    },
+                  );
+                },
+              ),
               _buildSettingsRow(
                 Icons.lock_outline_rounded,
                 'Change Password',
@@ -12238,11 +12292,13 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
           mainAxisAlignment: MainAxisAlignment.spaceAround,
           children: List.generate(_bottomNavSlots.length, (slotIndex) {
             final item = _companyShortcutForId(_bottomNavSlots[slotIndex]);
-            return _buildBottomNavItem(
-              slotIndex,
-              item.label,
-              item.icon,
-              item.activeIcon,
+            return Expanded(
+              child: _buildBottomNavItem(
+                slotIndex,
+                item.label,
+                item.icon,
+                item.activeIcon,
+              ),
             );
           }),
         ),
@@ -12536,6 +12592,48 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                     labelText: 'GST / Tax ID',
                     hintText: 'e.g. 33AAAAA0000A1Z5',
                     prefixIcon: Icons.receipt_long_rounded,
+                  ),
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: isSaving
+                          ? null
+                          : () async {
+                              final compId = _company?.id;
+                              final gst = taxCtrl.text.trim().toUpperCase();
+                              if (compId == null || compId.isEmpty || gst.isEmpty) return;
+                              final messenger = ScaffoldMessenger.of(context);
+                              setDlgState(() => isSaving = true);
+                              try {
+                                final res = await _policyService.verifyAndSaveCompanyGst(
+                                  companyId: compId,
+                                  gstNumber: gst,
+                                );
+                                messenger.showSnackBar(
+                                  SnackBar(
+                                    content: Text('GST verified: ${res['gstLegalName'] ?? gst}'),
+                                    backgroundColor: const Color(0xFF0A6B4A),
+                                  ),
+                                );
+                                _loadCompanyData();
+                              } catch (e) {
+                                messenger.showSnackBar(
+                                  SnackBar(
+                                    content: Text(e.toString().replaceFirst('Exception: ', '')),
+                                    backgroundColor: Colors.redAccent,
+                                  ),
+                                );
+                              } finally {
+                                setDlgState(() => isSaving = false);
+                              }
+                            },
+                      icon: const Icon(Icons.verified_outlined, size: 16, color: Color(0xFF0A6B4A)),
+                      label: const Text(
+                        'Verify & Save GST',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0A6B4A)),
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 10),
                   _buildCompanyTypingBox(

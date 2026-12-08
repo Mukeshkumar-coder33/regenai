@@ -4,8 +4,13 @@ const companySchema = new mongoose.Schema({
   name: { type: String, required: true },
   logo: { type: String },
   gst: { type: String },
+  gstVerified: { type: Boolean, default: false },
+  gstLegalName: { type: String, default: '' },
+  gstVerifiedAt: { type: Date },
   phoneNumber: { type: String, required: true },
-  email: { type: String },
+  email: { type: String, lowercase: true, trim: true },
+  emailVerified: { type: Boolean, default: false },
+  emailVerifiedAt: { type: Date },
   category: { type: String },
   about: { type: String },
   address: { type: String }, 
@@ -83,5 +88,8 @@ const companySchema = new mongoose.Schema({
     updatedAt: { type: Date },
   },
 }, { timestamps: true });
+
+companySchema.index({ ownerId: 1 });
+companySchema.index({ email: 1 });
 
 export default mongoose.model('Company', companySchema);

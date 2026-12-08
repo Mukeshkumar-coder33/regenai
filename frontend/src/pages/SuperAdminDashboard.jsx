@@ -2248,39 +2248,6 @@ function TabCompanies({ dbCompanies, searchTerm, onRefresh, selectedYear }) {
           <span className="text-xs text-muted-foreground hidden md:inline">
             Showing <strong className="text-foreground font-semibold">{filtered.length}</strong> {filtered.length === 1 ? 'organization' : 'organizations'}
           </span>
-          <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-            <DialogTrigger asChild>
-              <Button className="h-10 px-4 bg-primary hover:bg-[#0f766e] text-white font-medium text-sm rounded-lg shadow-sm shadow-primary/20 flex items-center gap-2 transition-all cursor-pointer">
-                <Plus className="w-4 h-4" />
-                <span>Add Company</span>
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto border border-border/80 bg-card text-foreground p-0 rounded-2xl shadow-2xl">
-              <div className="p-6 sm:p-8">
-                <DialogHeader className="mb-5 text-left">
-                  <DialogTitle className="text-xl font-bold tracking-tight text-foreground flex items-center gap-2.5">
-                    <div className="p-2 rounded-lg bg-primary/10 border border-primary/20 text-primary">
-                      <Building2 className="w-5 h-5" />
-                    </div>
-                    Company Registration
-                  </DialogTitle>
-                  <p className="text-xs text-muted-foreground mt-1">Register a new enterprise organization and provision its tenant credentials.</p>
-                </DialogHeader>
-                <CompanyFormFields data={formData} setData={setFormData} />
-                <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 mt-6 pt-4 border-t border-border/80">
-                  <Button variant="ghost" onClick={() => setIsDialogOpen(false)} className="h-10 rounded-lg text-muted-foreground hover:bg-muted font-medium text-sm">
-                    Cancel
-                  </Button>
-                  <Button variant="outline" onClick={(e) => handleSubmit(e, true)} className="h-10 border-border/80 bg-background/60 text-foreground font-medium text-sm rounded-lg hover:bg-muted">
-                    Add & Continue
-                  </Button>
-                  <Button onClick={(e) => handleSubmit(e, false)} className="h-10 px-5 bg-primary text-white hover:bg-[#0f766e] font-semibold text-sm rounded-lg shadow-sm shadow-primary/20 transition-all">
-                    Register Company
-                  </Button>
-                </div>
-              </div>
-            </DialogContent>
-          </Dialog>
         </div>
       </div>
 

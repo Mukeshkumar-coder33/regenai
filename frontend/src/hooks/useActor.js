@@ -1199,11 +1199,30 @@ export const createHttpActor = (identity) => {
             headers
         }));
     },
+    getConversationKeys: async (conversationId) => {
+        return fetchJson(`${API_BASE}/dm/conversations/${conversationId}/keys`, { publicKeys: {} });
+    },
     storePublicKey: async (conversationId, publicKey) => {
         return handleResponse(await apiFetch(`${API_BASE}/dm/conversations/${conversationId}/keys`, {
             method: 'POST',
             headers,
-            body: JSON.stringify({ publicKey: JSON.stringify(publicKey) })
+            body: JSON.stringify({ publicKey: typeof publicKey === 'string' ? publicKey : JSON.stringify(publicKey) })
+        }));
+    },
+    getUserConversationKey: async (conversationId) => {
+        return handleResponse(await apiFetch(`${API_BASE}/dm/conversations/${conversationId}/my-key`, {
+            method: 'GET',
+            headers
+        }));
+    },
+    storeUserConversationKey: async (conversationId, { privateKey, publicKey }) => {
+        return handleResponse(await apiFetch(`${API_BASE}/dm/conversations/${conversationId}/my-key`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+                privateKey: typeof privateKey === 'string' ? privateKey : JSON.stringify(privateKey),
+                publicKey: typeof publicKey === 'string' ? publicKey : JSON.stringify(publicKey)
+            })
         }));
     },
     editDirectMessage: async (messageId, payload) => {

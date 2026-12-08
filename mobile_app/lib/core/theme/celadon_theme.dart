@@ -89,6 +89,11 @@ abstract final class CeladonTheme {
         onSurface: CeladonColors.textPrimary,
       ),
       textTheme: textTheme,
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: CeladonColors.primary,
+        selectionColor: CeladonColors.primary.withValues(alpha: 0.22),
+        selectionHandleColor: CeladonColors.primary,
+      ),
       appBarTheme: const AppBarTheme(
         backgroundColor: CeladonColors.surface,
         foregroundColor: CeladonColors.textPrimary,

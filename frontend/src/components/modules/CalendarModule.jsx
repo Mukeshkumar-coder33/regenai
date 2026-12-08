@@ -748,9 +748,9 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
 
   return (
     <div className="space-y-4 sm:space-y-5">
-      {/* 1. Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-3 border-b border-[#D5E5D7] dark:border-[#2A3D48]">
-        {portalType !== 'superadmin' ? (
+      {/* 1. Page Header (hidden in superadmin portal which already renders its own page heading) */}
+      {portalType !== 'superadmin' && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-3 border-b border-[#D5E5D7] dark:border-[#2A3D48]">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-2xl bg-[#15966A]/10 text-[#15966A] dark:text-[#14B8A6] flex items-center justify-center shrink-0 shadow-2xs">
               <CalendarDays className="h-5 w-5" />
@@ -764,22 +764,8 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
               </p>
             </div>
           </div>
-        ) : (
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-teal-500/10 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0 shadow-2xs">
-              <CalendarDays className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground leading-snug">
-                Master Organization Calendar
-              </h2>
-              <p className="text-xs sm:text-sm text-muted-foreground mt-0.5 font-normal">
-                Organization-wide holidays, tenant staff leaves, and celebrations across all companies.
-              </p>
-            </div>
-          </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* 2. Compact Event Summary Cards (Real Month Data) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">

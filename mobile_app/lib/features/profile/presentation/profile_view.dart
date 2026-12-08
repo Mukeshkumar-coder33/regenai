@@ -6,6 +6,8 @@ import '../../../core/theme/celadon_colors.dart';
 import '../../../core/widgets/regen_page_header.dart';
 import '../../auth/data/auth_service.dart';
 import '../../auth/data/user_model.dart';
+import '../../auth/presentation/email_update_dialog.dart';
+import '../../../core/storage/session_storage.dart';
 import '../data/profile_service.dart';
 import 'app_drawer.dart';
 
@@ -360,19 +362,48 @@ class _ProfileViewState extends State<ProfileView> {
                       ),
                       const SizedBox(height: 16),
 
-                      // Personal Email Field
-                      const Text(
-                        'Personal Email',
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: CeladonColors.textPrimary),
+                      // Personal Email Field (OTP Verified)
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Login Email (OTP Verified)',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: CeladonColors.textPrimary),
+                          ),
+                          TextButton(
+                            onPressed: () async {
+                              await showProfileEmailUpdateDialog(
+                                context,
+                                currentEmail: emailController.text.trim(),
+                                bearerToken: _currentUser.token,
+                                onEmailUpdated: (newEmail) async {
+                                  emailController.text = newEmail;
+                                  final updated = UserModel.fromJson({
+                                    ..._currentUser.toJson(),
+                                    'email': newEmail,
+                                    'token': _currentUser.token,
+                                  });
+                                  await SessionStorage.saveSession(updated);
+                                  if (mounted) {
+                                    setState(() => _currentUser = updated);
+                                    widget.onUserUpdated?.call(updated);
+                                  }
+                                },
+                              );
+                            },
+                            child: const Text('Verify / Change', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: CeladonColors.primary)),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 6),
                       TextFormField(
                         controller: emailController,
+                        readOnly: true,
                         keyboardType: TextInputType.emailAddress,
                         style: const TextStyle(fontSize: 14, color: CeladonColors.textPrimary, fontWeight: FontWeight.w600),
                         decoration: InputDecoration(
                           prefixIcon: const Icon(Icons.email_outlined, color: CeladonColors.primary),
-                          hintText: 'user@example.com',
+                          hintText: 'Not set — tap Verify / Change',
                           fillColor: CeladonColors.background,
                           filled: true,
                           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -381,13 +412,6 @@ class _ProfileViewState extends State<ProfileView> {
                             borderSide: const BorderSide(color: CeladonColors.borderLight),
                           ),
                         ),
-                        validator: (val) {
-                          final v = (val ?? '').trim();
-                          if (v.isNotEmpty && !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(v)) {
-                            return 'Enter a valid email address';
-                          }
-                          return null;
-                        },
                       ),
                       const SizedBox(height: 18),
 
@@ -510,7 +534,6 @@ class _ProfileViewState extends State<ProfileView> {
                                           token: _currentUser.token,
                                           name: nameController.text.trim(),
                                           phone: phoneController.text.trim(),
-                                          email: emailController.text.trim(),
                                           password: newPasswordController.text.trim().isNotEmpty
                                               ? newPasswordController.text.trim()
                                               : null,
@@ -1064,7 +1087,7 @@ class _ProfileViewState extends State<ProfileView> {
         : 'Not provided';
     final emailDisplay = (_currentUser.email != null && _currentUser.email!.isNotEmpty)
         ? _currentUser.email!
-        : '${_currentUser.username}@regen.com';
+        : 'Not set';
 
     return Container(
       padding: const EdgeInsets.all(20),

@@ -137,22 +137,23 @@ export const CustomAuthProvider = ({ children }) => {
     return newIdentity;
   };
 
-  const login = async (username, password) => {
+  const login = async (username, password, portal = 'company') => {
     setIsLoggingIn(true);
     await new Promise(resolve => setTimeout(resolve, 500));
 
     if (!username || !password) {
         setIsLoggingIn(false);
-        throw new Error("Username and password are required");
+        throw new Error("Email/ID and password are required");
     }
 
     const db = getAuthDb();
     let sessionKey = username;
+    let loginMeta = null;
     try {
       const response = await apiFetch(`/api/auth/login`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: username, password, portal: 'company' })
+        headers: { 'Content-Type': 'application/json', 'x-portal-view': portal },
+        body: JSON.stringify({ identifier: username, password, portal })
       });
       if (response.status === 503) {
         const err = await response.json().catch(() => ({}));
@@ -173,6 +174,7 @@ export const CustomAuthProvider = ({ children }) => {
         throw new Error(err.message || 'Invalid credentials');
       }
       const backendUser = await response.json();
+      loginMeta = backendUser;
       if (backendUser?.userId) {
         sessionKey = backendUser.userId;
       }
@@ -213,7 +215,7 @@ export const CustomAuthProvider = ({ children }) => {
         setIdentity(identity);
         setIsAuthenticated(true);
         setIsLoggingIn(false);
-        return identity;
+        return { identity, user: loginMeta };
     } catch (e) {
         setIsLoggingIn(false);
         throw new Error("Failed to restore identity");
@@ -221,7 +223,17 @@ export const CustomAuthProvider = ({ children }) => {
   };
 
   const logout = async () => {
+    try {
+      const token = localStorage.getItem('auth_token') || localStorage.getItem('sa_auth_token');
+      if (token) {
+        await apiFetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        }).catch(() => {});
+      }
+    } catch (_) {}
     clearEnvironmentAuthSession();
+    try { sessionStorage.clear(); } catch (_) {}
     setIdentity(null);
     setIsAuthenticated(false);
   };

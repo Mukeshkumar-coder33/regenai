@@ -129,35 +129,193 @@ class AuthService {
     }
   }
 
-  /// Mock login for UI testing without live backend
-  Future<UserModel> mockLogin({
-    required String username,
-    required String password,
-    String role = 'staff',
+  Future<Map<String, dynamic>> _postJson(
+    String path,
+    Map<String, dynamic> payload, {
+    String? bearerToken,
   }) async {
-    await Future.delayed(const Duration(milliseconds: 600));
+    try {
+      await AppConfig.ensureReadyForRequest();
+      if (AppConfig.isCompanyServer && !AppConfig.productionVerified) {
+        final health = await AppConfig.verifyProductionHealth();
+        if (!health.ok) {
+          throw AuthException(message: health.message);
+        }
+      }
+      final headers = <String, String>{
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        if (bearerToken != null && bearerToken.isNotEmpty)
+          'Authorization': 'Bearer $bearerToken',
+      };
+      final response = await _client
+          .post(
+            Uri.parse('${AppConfig.activeBaseUrl}$path'),
+            headers: headers,
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 15));
 
-    if (password.length < 3) {
-      throw const AuthException(
-        message: 'Invalid credentials. Password too short.',
-        statusCode: 401,
+      final Map<String, dynamic> body = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return body;
+      }
+      throw AuthException(
+        message: body['message']?.toString() ?? 'Request failed (${response.statusCode})',
+        code: body['code']?.toString(),
+        statusCode: response.statusCode,
       );
+    } on AuthException {
+      rethrow;
+    } on SocketException {
+      throw AuthException(
+        message: 'Cannot reach server at ${AppConfig.activeBaseUrl}.',
+        statusCode: 0,
+      );
+    } on FormatException {
+      throw const AuthException(
+        message: 'Invalid server response.',
+        statusCode: 500,
+      );
+    } catch (e) {
+      throw AuthException(message: e.toString(), statusCode: 0);
     }
+  }
 
-    final user = UserModel(
-      id: 'mock_123',
-      userId: username.toUpperCase(),
-      username: username,
-      name: username.replaceRange(0, 1, username[0].toUpperCase()),
-      role: role,
-      company: 'krish Tech Computer',
-      companyId: 'comp_123',
-      token: 'mock_jwt_token_for_testing',
-      authSource: 'mock:test',
-    );
+  Future<Map<String, dynamic>> sendOtp({
+    required String email,
+    String purpose = 'company_register',
+    String companyName = '',
+  }) =>
+      _postJson('/api/auth/send-otp', {
+        'email': email.trim().toLowerCase(),
+        'purpose': purpose,
+        'companyName': companyName.trim(),
+      });
 
-    await SessionStorage.saveSession(user);
-    return user;
+  Future<Map<String, dynamic>> verifyOtp({
+    required String email,
+    required String otp,
+    String purpose = 'company_register',
+  }) =>
+      _postJson('/api/auth/verify-otp', {
+        'email': email.trim().toLowerCase(),
+        'otp': otp.trim(),
+        'purpose': purpose,
+      });
+
+  Future<Map<String, dynamic>> verifyGst({required String gstNumber}) =>
+      _postJson('/api/auth/verify-gst', {
+        'gstNumber': gstNumber.trim().toUpperCase(),
+      });
+
+  Future<Map<String, dynamic>> registerCompany({
+    required String companyName,
+    required String address,
+    required String mobile,
+    required String email,
+    required String verificationToken,
+    required String password,
+    required String confirmPassword,
+    String gstNumber = '',
+  }) =>
+      _postJson('/api/auth/register-company', {
+        'companyName': companyName.trim(),
+        'address': address.trim(),
+        'mobile': mobile.trim(),
+        'email': email.trim().toLowerCase(),
+        'verificationToken': verificationToken,
+        'gstNumber': gstNumber.trim().toUpperCase(),
+        'password': password,
+        'confirmPassword': confirmPassword,
+      });
+
+  Future<Map<String, dynamic>> forgotPasswordSendOtp({
+    required String email,
+    required String portal,
+  }) =>
+      _postJson('/api/auth/forgot-password/send-otp', {
+        'email': email.trim().toLowerCase(),
+        'portal': portal,
+      });
+
+  Future<Map<String, dynamic>> forgotPasswordVerifyOtp({
+    required String email,
+    required String portal,
+    required String otp,
+  }) =>
+      _postJson('/api/auth/forgot-password/verify-otp', {
+        'email': email.trim().toLowerCase(),
+        'portal': portal,
+        'otp': otp.trim(),
+      });
+
+  Future<Map<String, dynamic>> forgotPasswordReset({
+    required String email,
+    required String portal,
+    required String verificationToken,
+    required String newPassword,
+    required String confirmPassword,
+  }) =>
+      _postJson('/api/auth/forgot-password/reset', {
+        'email': email.trim().toLowerCase(),
+        'portal': portal,
+        'verificationToken': verificationToken,
+        'newPassword': newPassword,
+        'confirmPassword': confirmPassword,
+      });
+
+  Future<Map<String, dynamic>> profileEmailSendOtp({
+    required String newEmail,
+    required String bearerToken,
+  }) =>
+      _postJson(
+        '/api/auth/profile/email/send-otp',
+        {'newEmail': newEmail.trim().toLowerCase()},
+        bearerToken: bearerToken,
+      );
+
+  Future<Map<String, dynamic>> profileEmailVerifyOtp({
+    required String newEmail,
+    required String otp,
+    required String bearerToken,
+  }) =>
+      _postJson(
+        '/api/auth/profile/email/verify-otp',
+        {'newEmail': newEmail.trim().toLowerCase(), 'otp': otp.trim()},
+        bearerToken: bearerToken,
+      );
+
+  Future<Map<String, dynamic>> profileEmailUpdate({
+    required String newEmail,
+    required String verificationToken,
+    required String bearerToken,
+  }) =>
+      _postJson(
+        '/api/auth/profile/email/update',
+        {
+          'newEmail': newEmail.trim().toLowerCase(),
+          'verificationToken': verificationToken,
+        },
+        bearerToken: bearerToken,
+      );
+
+  /// Revoke current session JWT on backend before clearing local session
+  Future<void> logout() async {
+    try {
+      final token = await SessionStorage.getToken();
+      if (token != null && token.isNotEmpty) {
+        await _client
+            .post(
+              Uri.parse('${AppConfig.activeBaseUrl}/api/auth/logout'),
+              headers: {
+                'Authorization': 'Bearer $token',
+                'Accept': 'application/json',
+              },
+            )
+            .timeout(const Duration(seconds: 5));
+      }
+    } catch (_) {}
   }
 
   /// Switch from Super Admin to EMS Company Owner mode

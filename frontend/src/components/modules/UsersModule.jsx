@@ -57,6 +57,7 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
     gender: '',
     address: '',
     phone: '',
+    email: '',
   });
 
   const [previewUrl, setPreviewUrl] = useState('');
@@ -296,6 +297,7 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
         gender: user.gender || '',
         address: user.address || '',
         phone: user.phone || '',
+        email: user.email || '',
       });
       setPreviewUrl(user.avatar || '');
     } else {
@@ -317,6 +319,7 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
         gender: '',
         address: '',
         phone: '',
+        email: '',
       });
       setPreviewUrl(''); // will show Camera icon until gender selected
     }
@@ -408,6 +411,7 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
         gender: formData.gender || undefined,
         address: formData.address || undefined,
         phone: formData.phone || undefined,
+        email: formData.email ? formData.email.trim().toLowerCase() : undefined,
       };
 
       if (editingUser) {
@@ -670,6 +674,17 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
                     value={formData.phone}
                     onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                     placeholder="e.g. +91 98765 43210"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="email">Employee Email *</Label>
+                  <Input
+                    id="email"
+                    tabIndex={12}
+                    type="email"
+                    value={formData.email}
+                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                    placeholder="employee@company.com"
                   />
                 </div>
                 <div className="space-y-2 md:col-span-2">

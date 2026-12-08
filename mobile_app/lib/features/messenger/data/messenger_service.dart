@@ -520,7 +520,7 @@ class MessengerService {
   }
 
   /// Get user's own persistent keypair from server (`GET /api/dm/conversations/:id/my-key`)
-  Future<({String? privateKey, String? publicKey})> getUserConversationKey({
+  Future<({bool ok, String? privateKey, String? publicKey})> getUserConversationKey({
     required UserModel user,
     required String conversationId,
   }) async {
@@ -532,11 +532,11 @@ class MessengerService {
         final data = jsonDecode(res.body) as Map<String, dynamic>;
         final priv = data['privateKey']?.toString();
         final pub = data['publicKey']?.toString();
-        return (privateKey: priv, publicKey: pub);
+        return (ok: true, privateKey: priv, publicKey: pub);
       }
-      return (privateKey: null, publicKey: null);
+      return (ok: false, privateKey: null, publicKey: null);
     } catch (_) {
-      return (privateKey: null, publicKey: null);
+      return (ok: false, privateKey: null, publicKey: null);
     }
   }
 

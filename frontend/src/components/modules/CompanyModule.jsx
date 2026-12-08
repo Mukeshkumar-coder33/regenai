@@ -177,6 +177,8 @@ export default function CompanyModule({ userProfile }) {
         contactEmail: info.email || '',
         contactPhone: info.phoneNumber || '',
         gst: info.gst || '',
+        gstVerified: Boolean(info.gstVerified),
+        gstLegalName: info.gstLegalName || '',
         taxDetails: info.taxDetails || '',
         policies: info.policies || DEFAULT_TERMS,
       }));
@@ -230,39 +232,47 @@ export default function CompanyModule({ userProfile }) {
     reader.readAsDataURL(file);
   };
 
-  const handleGstAutofill = () => {
+  const [gstVerifying, setGstVerifying] = useState(false);
+
+  const handleGstAutofill = async () => {
     if (!isAdmin && !isOwner) return;
-    const gstValue = formData.gst.trim();
+    const gstValue = formData.gst.trim().toUpperCase();
     if (!gstValue) {
       toast.error('Enter GST number first');
       return;
     }
-    const presets = {
-      GSTIN123456: {
-        name: 'ReGen Innovations Inc.',
-        address: '123 Enterprise Drive, Suite 400, Innovation City',
-        contact: 'contact@regen.com|+1 (555) 123-4567',
-        gst: 'GSTIN123456',
-        taxDetails: 'TX-1234567',
-        policies: formData.policies,
-      },
-    };
-    const info = presets[gstValue];
-    if (!info) {
-      toast.error('No company record found for this GST number');
+    if (!currentCompany?._id) {
+      toast.error('Company record not loaded yet');
       return;
     }
-    const [email, phone] = (info.contact || '').split('|');
-    setFormData({
-      name: info.name,
-      address: info.address,
-      contactEmail: email || info.contact || '',
-      contactPhone: phone || '',
-      gst: info.gst,
-      taxDetails: info.taxDetails,
-      policies: info.policies,
-    });
-    toast.success('Company details filled from GST');
+    setGstVerifying(true);
+    try {
+      const token = localStorage.getItem('auth_token') || localStorage.getItem('sa_auth_token') || '';
+      const base = (await import('@/lib/backendConfig')).getBackendBaseUrl?.() || '';
+      const res = await fetch(`${base}/api/company/${currentCompany._id}/gst`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ gstNumber: gstValue }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.message || 'GST verification failed');
+      }
+      setFormData((prev) => ({
+        ...prev,
+        gst: data.gst || gstValue,
+        gstVerified: Boolean(data.gstVerified),
+        gstLegalName: data.gstLegalName || '',
+      }));
+      toast.success(data?.gstLegalName ? `GST verified: ${data.gstLegalName}` : 'GST verified and saved');
+    } catch (err) {
+      toast.error(err?.message || 'GST verification failed');
+    } finally {
+      setGstVerifying(false);
+    }
   };
 
   if (!isAdmin && !isOwner) {
@@ -1355,8 +1365,8 @@ export default function CompanyModule({ userProfile }) {
                       <Input
                           id="gst"
                           value={formData.gst}
-                          onChange={(e) => setFormData({ ...formData, gst: e.target.value })}
-                          placeholder="GSTIN..."
+                          onChange={(e) => setFormData({ ...formData, gst: e.target.value.toUpperCase(), gstVerified: false, gstLegalName: '' })}
+                          placeholder="15-digit GSTIN..."
                           className="rounded-xl border border-border bg-background text-foreground"
                           disabled={!isAdmin && !isOwner}
                       />
@@ -1365,13 +1375,19 @@ export default function CompanyModule({ userProfile }) {
                           type="button"
                           variant="outline"
                           size="sm"
+                          disabled={gstVerifying}
                           onClick={handleGstAutofill}
                           className="rounded-xl border border-border bg-secondary hover:bg-secondary/80 text-foreground font-semibold px-4"
                         >
-                          Fetch
+                          {gstVerifying ? 'Verifying...' : 'Verify & Save'}
                         </Button>
                       )}
                     </div>
+                    {formData.gstVerified && formData.gstLegalName && (
+                      <p className="text-xs text-emerald-600 dark:text-emerald-400 font-medium mt-1">
+                        Verified GST Legal Name: {formData.gstLegalName}
+                      </p>
+                    )}
                 </div>
                 <div className="space-y-1.5">
                     <Label htmlFor="tax" className="text-xs font-semibold text-foreground">Tax Identification Number</Label>

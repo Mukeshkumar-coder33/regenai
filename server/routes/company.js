@@ -14,7 +14,9 @@ import {
   restoreCompany, 
   replaceCompany,
   updateOfficeLocation,
-  getOfficeLocation
+  getOfficeLocation,
+  verifyCompanyGst,
+  updateCompanyGst
 } from '../controllers/companyController.js';
 import {
   getCompanySalesSettings,
@@ -38,6 +40,8 @@ router.get('/backups/:filename/download', downloadBackup);
 router.delete('/backups/:filename', deleteBackup);
 router.post('/restore', restoreCompany);
 router.put('/:id', updateCompany);
+router.post('/verify-gst', verifyCompanyGst);
+router.post('/:id/gst', updateCompanyGst);
 router.put('/admin/:id', superAdminUpdateCompany);
 router.post('/admin/:id/replace', replaceCompany);
 router.post('/:id/replace', replaceCompany);

@@ -129,6 +129,23 @@ export const createUser = async (req, res) => {
       delete body.contact;
     }
 
+    if (body.email !== undefined) {
+      const cleanEmail = String(body.email || '').trim().toLowerCase();
+      if (cleanEmail) {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+          return res.status(400).json({ message: 'Please enter a valid employee email address' });
+        }
+        const escaped = cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const existingEmailUser = await User.findOne({ email: new RegExp(`^${escaped}$`, 'i') }).lean();
+        if (existingEmailUser) {
+          return res.status(409).json({ message: 'This email address is already assigned to another user' });
+        }
+        body.email = cleanEmail;
+      } else {
+        body.email = '';
+      }
+    }
+
     // Aadhaar validation (mandatory for new users)
     const aadhaarDigits = (body.aadhaar || '').replace(/\D/g, '');
     if (!aadhaarDigits || aadhaarDigits.length !== 12) {
@@ -384,6 +401,33 @@ export const updateUser = async (req, res) => {
     if (body.contact && !body.phone) {
       body.phone = body.contact;
       delete body.contact;
+    }
+    if (body.email !== undefined) {
+      const isSelfEdit = req.user?.userId && String(req.user.userId) === String(id);
+      const cleanEmail = String(body.email || '').trim().toLowerCase();
+      if (isSelfEdit) {
+        const currentUserDoc = await User.findOne({ userId: id }).select('email').lean();
+        const currentEmail = String(currentUserDoc?.email || '').trim().toLowerCase();
+        if (cleanEmail && cleanEmail !== currentEmail) {
+          return res.status(400).json({ message: 'Please verify your new email via OTP before updating your login email.' });
+        }
+        delete body.email;
+      } else if (cleanEmail) {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+          return res.status(400).json({ message: 'Please enter a valid email address' });
+        }
+        const escaped = cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const dupEmailUser = await User.findOne({
+          email: new RegExp(`^${escaped}$`, 'i'),
+          userId: { $ne: id },
+        }).lean();
+        if (dupEmailUser) {
+          return res.status(409).json({ message: 'This email address is already assigned to another user' });
+        }
+        body.email = cleanEmail;
+      } else {
+        body.email = '';
+      }
     }
     const rawCurrentPassword = body.currentPassword !== undefined ? String(body.currentPassword) : null;
     delete body.currentPassword;

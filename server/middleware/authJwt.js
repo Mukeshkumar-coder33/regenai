@@ -39,6 +39,11 @@ export const verifyToken = async (req, res, next) => {
     '/api/auth/login',
     '/api/auth/reset-password',
     '/api/auth/reset-link',
+    '/api/auth/send-otp',
+    '/api/auth/verify-otp',
+    '/api/auth/register-company',
+    '/api/auth/verify-gst',
+    '/api/auth/forgot-password',
     '/api/health',
     '/api/system/maintenance',
   ];

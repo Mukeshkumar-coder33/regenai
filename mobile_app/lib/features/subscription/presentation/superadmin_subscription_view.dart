@@ -1,16 +1,20 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/celadon_colors.dart';
+import '../../../core/widgets/regen_page_header.dart';
 import '../data/subscription_model.dart';
 import '../data/subscription_service.dart';
 
 class SuperAdminSubscriptionView extends StatefulWidget {
-  const SuperAdminSubscriptionView({super.key});
+  final VoidCallback? onBack;
+
+  const SuperAdminSubscriptionView({super.key, this.onBack});
 
   @override
   State<SuperAdminSubscriptionView> createState() => _SuperAdminSubscriptionViewState();
 }
 
 class _SuperAdminSubscriptionViewState extends State<SuperAdminSubscriptionView> {
-  static const Color _primary = Color(0xFF0D9488);
+  static const Color _primary = CeladonColors.primary;
   final SubscriptionService _service = SubscriptionService();
   final TextEditingController _searchCtrl = TextEditingController();
 
@@ -139,88 +143,161 @@ class _SuperAdminSubscriptionViewState extends State<SuperAdminSubscriptionView>
     final txs = (_dash['transactions'] as Map?) ?? const {};
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Subscriptions & Ledger'),
-        actions: [
-          IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: _load),
-        ],
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator(color: _primary))
-          : _error != null
-              ? Center(child: Text(_error!))
-              : ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _SaKpi(label: 'Companies', value: '${subs['totalCompanies'] ?? 0}'),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _SaKpi(label: 'Active', value: '${subs['activeCount'] ?? 0}'),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _SaKpi(label: 'Expired', value: '${subs['expiredCount'] ?? 0}'),
-                        ),
-                      ],
+      backgroundColor: CeladonColors.background,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+              child: ReGenPageHeader(
+                title: 'Subscriptions & Ledger',
+                subtitle: 'Platform billing, plans & revenue ledger',
+                onBack: widget.onBack ?? () => Navigator.of(context).maybePop(),
+                trailing: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: CeladonColors.cardBackground,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: CeladonColors.borderLight),
+                  ),
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    icon: const Icon(
+                      Icons.refresh_rounded,
+                      color: CeladonColors.primary,
+                      size: 20,
                     ),
-                    const SizedBox(height: 8),
-                    Row(
+                    onPressed: _load,
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: _loading
+                  ? const Center(
+                      child: CircularProgressIndicator(color: _primary),
+                    )
+                  : _error != null
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Text(
+                          _error!,
+                          style: const TextStyle(color: CeladonColors.error),
+                        ),
+                      ),
+                    )
+                  : ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
                       children: [
-                        Expanded(
-                          child: _SaKpi(
-                            label: 'Collected Rev',
-                            value: '₹${txs['collectedRevenue'] ?? 0}',
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _SaKpi(
+                                label: 'Companies',
+                                value: '${subs['totalCompanies'] ?? 0}',
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _SaKpi(
+                                label: 'Active',
+                                value: '${subs['activeCount'] ?? 0}',
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _SaKpi(
+                                label: 'Expired',
+                                value: '${subs['expiredCount'] ?? 0}',
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _SaKpi(
+                                label: 'Collected Rev',
+                                value: '₹${txs['collectedRevenue'] ?? 0}',
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _SaKpi(
+                                label: 'Month Rev',
+                                value: '₹${txs['currentMonthRevenue'] ?? 0}',
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _SaKpi(
+                                label: 'Success Txns',
+                                value: '${txs['totalSuccessful'] ?? 0}',
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: CeladonColors.softMint,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: CeladonColors.borderLight),
+                          ),
+                          child: Row(
+                            children: [
+                              for (final tab in const [
+                                (0, 'Transactions'),
+                                (1, 'Companies'),
+                                (2, 'Revenue'),
+                              ])
+                                Expanded(
+                                  child: InkWell(
+                                    onTap: () =>
+                                        setState(() => _subTab = tab.$1),
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 9,
+                                      ),
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: _subTab == tab.$1
+                                            ? Colors.white
+                                            : Colors.transparent,
+                                        borderRadius: BorderRadius.circular(10),
+                                        boxShadow: _subTab == tab.$1
+                                            ? const [
+                                                BoxShadow(
+                                                  color: Color(0x0A000000),
+                                                  blurRadius: 4,
+                                                ),
+                                              ]
+                                            : null,
+                                      ),
+                                      child: Text(
+                                        tab.$2,
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: _subTab == tab.$1
+                                              ? FontWeight.w800
+                                              : FontWeight.w600,
+                                          color: _subTab == tab.$1
+                                              ? CeladonColors.textPrimary
+                                              : CeladonColors.textSecondary,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _SaKpi(
-                            label: 'Month Rev',
-                            value: '₹${txs['currentMonthRevenue'] ?? 0}',
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _SaKpi(
-                            label: 'Success Txns',
-                            value: '${txs['totalSuccessful'] ?? 0}',
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ChoiceChip(
-                            label: const Center(child: Text('Transactions')),
-                            selected: _subTab == 0,
-                            onSelected: (_) => setState(() => _subTab = 0),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: ChoiceChip(
-                            label: const Center(child: Text('Companies')),
-                            selected: _subTab == 1,
-                            onSelected: (_) => setState(() => _subTab = 1),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: ChoiceChip(
-                            label: const Center(child: Text('Revenue')),
-                            selected: _subTab == 2,
-                            onSelected: (_) => setState(() => _subTab = 2),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
+                        const SizedBox(height: 12),
                     if (_subTab == 0) ...[
                       Row(
                         children: [
@@ -385,6 +462,10 @@ class _SuperAdminSubscriptionViewState extends State<SuperAdminSubscriptionView>
                     ],
                   ],
                 ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -397,21 +478,40 @@ class _SaKpi extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    return Container(
+      decoration: BoxDecoration(
+        color: CeladonColors.cardBackground,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: CeladonColors.borderLight),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 8),
         child: Column(
           children: [
             Text(
               value,
               style: const TextStyle(
-                fontWeight: FontWeight.bold,
+                fontWeight: FontWeight.w800,
                 fontSize: 15,
-                color: Color(0xFF0D9488),
+                color: CeladonColors.primary,
               ),
             ),
-            Text(label, style: const TextStyle(fontSize: 11)),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: CeladonColors.textMuted,
+              ),
+            ),
           ],
         ),
       ),

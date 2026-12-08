@@ -5,18 +5,28 @@ import { query, isPgConnected } from './pgClient.js';
 import { REGEN_APP_ID } from './pgSyncService.js';
 import { signToken } from '../middleware/authJwt.js';
 
+const COMPANY_PORTAL_ROLES = new Set(['owner', 'admin']);
+const EMPLOYEE_PORTAL_ROLES = new Set(['staff', 'intern', 'freelancer', 'employee']);
+
 /**
  * Dual Database Authentication Service
  * Validates credentials across PostgreSQL (auth_service) and MongoDB (reGen),
- * respects blocked/inactive states, ensures Super Admin compatibility, and
- * issues secure MERN JWTs with trusted claims.
+ * respects blocked/inactive states, ensures Super Admin compatibility,
+ * enforces Company vs Employee portal separation, and issues secure MERN JWTs.
  */
 export async function authenticateUser({ identifier, password, ipAddress = null, deviceName = null, portal = 'company' }) {
   const cleanId = String(identifier || '').trim();
   const cleanPwd = String(password || '');
+  const portalMode = String(portal || 'company').trim().toLowerCase();
 
   if (!cleanId || !cleanPwd) {
     const err = new Error('Identifier and password are required');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  if (portalMode === 'employee' && !cleanId.includes('@')) {
+    const err = new Error('Please sign in using your registered employee email address.');
     err.statusCode = 400;
     throw err;
   }
@@ -32,14 +42,20 @@ export async function authenticateUser({ identifier, password, ipAddress = null,
   // ─────────────────────────────────────────────────────────────────────────────
   // 1. SUPER ADMIN / COMPANY OWNER CREDENTIAL CHECK (ENV ENFORCED)
   // ─────────────────────────────────────────────────────────────────────────────
-  const targetSaUsername = (process.env.SUPER_ADMIN_USERNAME || 'Vyshwa').trim();
-  const targetSaPassword = (process.env.SUPER_ADMIN_PASSWORD || 'S@@ttv1k@').trim();
-  const isSaIdentifier = 
-    cleanId.toLowerCase() === targetSaUsername.toLowerCase() ||
-    cleanId.toLowerCase() === 'info@krishub.in' ||
-    cleanId.toLowerCase() === 'admin@krishub.in';
+  const targetSaUsername = (process.env.SUPER_ADMIN_USERNAME || '').trim();
+  const targetSaPassword = (process.env.SUPER_ADMIN_PASSWORD || '').trim();
+  const isSaIdentifier =
+    Boolean(targetSaUsername && targetSaPassword) &&
+    portalMode === 'superadmin' &&
+    cleanId.toLowerCase() === targetSaUsername.toLowerCase();
 
   if (isSaIdentifier) {
+    if (portalMode === 'employee') {
+      const err = new Error('Company accounts must sign in through the Company Portal.');
+      err.statusCode = 403;
+      err.code = 'WRONG_PORTAL_COMPANY';
+      throw err;
+    }
     if (cleanPwd !== targetSaPassword) {
       // Old password or wrong password must NEVER work
       const err = new Error('Invalid credentials');
@@ -214,6 +230,8 @@ export async function authenticateUser({ identifier, password, ipAddress = null,
         userId: companyOwner.userId,
         username: companyOwner.username,
         name: companyOwner.name,
+        email: companyOwner.email || saCompany.email || '',
+        emailVerified: Boolean(companyOwner.emailVerified || saCompany.emailVerified),
         role: 'owner',
         companyId: companyOwner.companyId,
         company: companyOwner.company,
@@ -222,6 +240,8 @@ export async function authenticateUser({ identifier, password, ipAddress = null,
         token
       },
       token,
+      requiresEmailVerification: !(companyOwner.emailVerified || saCompany.emailVerified),
+      requiresEmailSetup: !(companyOwner.email || saCompany.email),
       authSource: 'company_owner:isolated_sector'
     };
   }
@@ -229,36 +249,91 @@ export async function authenticateUser({ identifier, password, ipAddress = null,
   // ─────────────────────────────────────────────────────────────────────────────
   // 2. QUERY BOTH DATABASES FOR USER ACCOUNT
   // ─────────────────────────────────────────────────────────────────────────────
+  if (portalMode === 'superadmin') {
+    const err = new Error('Only Super Admin accounts can sign in through the Super Admin Portal.');
+    err.statusCode = 403;
+    err.code = 'WRONG_PORTAL_SUPERADMIN';
+    throw err;
+  }
+
   const escaped = cleanId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const idRegex = new RegExp(`^${escaped}$`, 'i');
 
-  const mongoUserPromise = User.findOne({
-    $or: [
-      { userId: idRegex },
-      { username: idRegex },
-      { email: idRegex },
-      { phone: idRegex }
-    ]
-  }).select('+password');
+  let mongoUserPromise;
+  if (portalMode === 'employee') {
+    // Employee Portal strictly authenticates by email address
+    mongoUserPromise = User.findOne({ email: idRegex }).select('+password');
+  } else {
+    // Company Portal authenticates by email address:
+    // 1) Look up User by email directly
+    // 2) If not found and identifier is an email, allow unmigrated Company.email lookup ONLY when the owner User has no email set yet
+    // 3) If identifier is not an email, only allow legacy userId/username if neither User nor Company has an email on file
+    mongoUserPromise = (async () => {
+      if (cleanId.includes('@')) {
+        let u = await User.findOne({ email: idRegex }).select('+password');
+        if (!u) {
+          const comp = await Company.findOne({ email: idRegex }).select('ownerId').lean();
+          if (comp?.ownerId) {
+            const candidate = await User.findOne({ userId: comp.ownerId }).select('+password');
+            if (candidate && !String(candidate.email || '').trim()) {
+              u = candidate;
+            }
+          }
+        }
+        return u;
+      }
+      return User.findOne({
+        $or: [
+          { userId: idRegex },
+          { username: idRegex }
+        ]
+      }).select('+password');
+    })();
+  }
 
   let pgUserPromise = Promise.resolve(null);
   if (pgAvailable) {
-    pgUserPromise = query(
-      `SELECT u.id, u.email, u.phone, u."passwordHash", u."firstName", u."lastName", 
-              u."isBlocked", u."extraData", a."appRoleId", r.code as role_code, 
-              a."isActive" as app_access_active
-       FROM "User" u
-       JOIN "UserAppAccess" a ON u.id = a."userId" AND a."appId" = $1
-       JOIN "AppRole" r ON a."appRoleId" = r.id
-       WHERE LOWER(u.email) = LOWER($2) 
-          OR u.phone = $2 
-          OR u."extraData"->>'userId' = $2 
-          OR u."extraData"->>'username' = $2`,
-      [REGEN_APP_ID, cleanId]
-    ).then(res => res.rows[0] || null).catch(err => {
-      console.error('[AUTH-INTEGRATION] PG user lookup error:', err.message);
-      return null;
-    });
+    const pgSql = (portalMode === 'employee' || cleanId.includes('@'))
+      ? `SELECT u.id, u.email, u.phone, u."passwordHash", u."firstName", u."lastName", 
+                u."isBlocked", u."extraData", a."appRoleId", r.code as role_code, 
+                a."isActive" as app_access_active
+         FROM "User" u
+         JOIN "UserAppAccess" a ON u.id = a."userId" AND a."appId" = $1
+         JOIN "AppRole" r ON a."appRoleId" = r.id
+         WHERE LOWER(u.email) = LOWER($2)
+            OR (u.email IS NULL AND LOWER(u."extraData"->>'userId') IN (
+              SELECT LOWER(owner_id) FROM (SELECT $2::text AS owner_id) t WHERE FALSE
+            ))`
+      : `SELECT u.id, u.email, u.phone, u."passwordHash", u."firstName", u."lastName", 
+                u."isBlocked", u."extraData", a."appRoleId", r.code as role_code, 
+                a."isActive" as app_access_active
+         FROM "User" u
+         JOIN "UserAppAccess" a ON u.id = a."userId" AND a."appId" = $1
+         JOIN "AppRole" r ON a."appRoleId" = r.id
+         WHERE u."extraData"->>'userId' = $2 
+            OR u."extraData"->>'username' = $2`;
+    pgUserPromise = (async () => {
+      let row = await query(pgSql, [REGEN_APP_ID, cleanId])
+        .then(res => res.rows[0] || null)
+        .catch(() => null);
+      // If logging in with unmigrated Company.email while PG User.email is still null, resolve PG User via owner's userId
+      if (!row && portalMode === 'company' && cleanId.includes('@')) {
+        const comp = await Company.findOne({ email: idRegex }).select('ownerId').lean();
+        if (comp?.ownerId) {
+          row = await query(
+            `SELECT u.id, u.email, u.phone, u."passwordHash", u."firstName", u."lastName", 
+                    u."isBlocked", u."extraData", a."appRoleId", r.code as role_code, 
+                    a."isActive" as app_access_active
+             FROM "User" u
+             JOIN "UserAppAccess" a ON u.id = a."userId" AND a."appId" = $1
+             JOIN "AppRole" r ON a."appRoleId" = r.id
+             WHERE u.email IS NULL AND LOWER(u."extraData"->>'userId') = LOWER($2)`,
+            [REGEN_APP_ID, comp.ownerId]
+          ).then(res => res.rows[0] || null).catch(() => null);
+        }
+      }
+      return row;
+    })();
   }
 
   const [mongoUser, pgUser] = await Promise.all([mongoUserPromise, pgUserPromise]);
@@ -335,11 +410,53 @@ export async function authenticateUser({ identifier, password, ipAddress = null,
       throw err;
     }
 
+    // Enforce strict Company vs Employee portal separation (never trust frontend alone)
+    const userRole = String(mongoUser.role || '').trim().toLowerCase();
+    if (portalMode === 'company' && !COMPANY_PORTAL_ROLES.has(userRole)) {
+      const err = new Error('Employee accounts must sign in through the Employee Portal.');
+      err.statusCode = 403;
+      err.code = 'WRONG_PORTAL_EMPLOYEE';
+      throw err;
+    }
+    if (portalMode === 'employee' && !EMPLOYEE_PORTAL_ROLES.has(userRole)) {
+      const err = new Error('Company accounts must sign in through the Company Portal.');
+      err.statusCode = 403;
+      err.code = 'WRONG_PORTAL_COMPANY';
+      throw err;
+    }
+    if (portalMode === 'company') {
+      const ownerEmail = String(mongoUser.email || '').trim();
+      const compDoc = mongoUser.companyId
+        ? await Company.findById(mongoUser.companyId).select('email').lean()
+        : null;
+      const compEmail = String(compDoc?.email || '').trim();
+      const knownEmail = ownerEmail || compEmail;
+      if (knownEmail && cleanId.toLowerCase() !== knownEmail.toLowerCase()) {
+        const err = new Error('Please sign in using your company email address.');
+        err.statusCode = 401;
+        throw err;
+      }
+    }
+
+    // Check email verification / setup status for existing accounts
+    let compEmailVerified = Boolean(mongoUser.emailVerified);
+    let effectiveEmail = mongoUser.email || '';
+    if (COMPANY_PORTAL_ROLES.has(userRole) && mongoUser.companyId) {
+      const comp = await Company.findById(mongoUser.companyId).select('email emailVerified').lean();
+      if (comp) {
+        if (!effectiveEmail && comp.email) effectiveEmail = comp.email;
+        if (comp.emailVerified) compEmailVerified = true;
+      }
+    }
+
     // Passwords match and active in both
     const token = signToken(mongoUser);
     return {
       user: mongoUser,
       token,
+      requiresEmailVerification: !compEmailVerified,
+      requiresEmailSetup: !effectiveEmail,
+      accountEmail: effectiveEmail,
       authSource: 'dual:synchronized'
     };
   }

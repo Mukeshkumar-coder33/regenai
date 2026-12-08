@@ -43,6 +43,14 @@ import SystemSetting from './models/SystemSetting.js';
 import { maintenanceCheck } from './middleware/maintenanceCheck.js';
 import { globalInputValidator } from './middleware/inputValidation.js';
 import { isPort3004Reachable } from './utils/portCheck.js';
+import {
+  createAndSendOtp,
+  verifyOtp as verifyEmailOtp,
+  consumeVerificationToken,
+  normalizeEmail,
+  isValidEmail,
+} from './utils/otpService.js';
+import { verifyGstinLive } from './utils/gstService.js';
 import { signToken, verifyToken } from './middleware/authJwt.js';
 import { companyScope } from './middleware/companyScope.js';
 import User from './models/User.js';
@@ -616,11 +624,15 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
       userId: user.userId,
       username: user.username,
       name: user.name,
+      email: user.email || authResult.accountEmail || '',
+      emailVerified: Boolean(user.emailVerified || !authResult.requiresEmailVerification),
       role: user.role,
       companyId: user.companyId,
       company: user.company,
       avatar: user.avatar,
       mustChangePassword: user.mustChangePassword || false,
+      requiresEmailVerification: Boolean(authResult.requiresEmailVerification),
+      requiresEmailSetup: Boolean(authResult.requiresEmailSetup),
       navSlots: user.navSlots || [],
       token,
       authSource: authResult.authSource
@@ -797,7 +809,576 @@ app.post('/api/auth/reset-password', authLimiter, async (req, res) => {
     user.resetTokenExpiresAt = undefined;
     await user.save();
 
+    await syncMongoUserToPg(user, newPassword).catch((err) => {
+      console.error('[AUTH] reset-password PG sync warning:', err?.message || err);
+    });
+
     res.status(200).json({ message: 'Password reset successfully', userId: user.userId });
+  } catch (e) {
+    res.status(500).json({ message: e.message });
+  }
+});
+
+// ─── Public Email OTP, GST Verification, Company Registration & Password Recovery ───
+const COMPANY_PORTAL_ROLES = ['owner', 'admin'];
+const EMPLOYEE_PORTAL_ROLES = ['staff', 'intern', 'freelancer', 'employee'];
+
+app.post('/api/auth/verify-gst', authLimiter, async (req, res) => {
+  try {
+    const gstNumber = String(req.body?.gstNumber || req.body?.gst || '').trim();
+    if (!gstNumber) {
+      return res.status(400).json({ message: 'GST number is required for verification' });
+    }
+    const result = await verifyGstinLive(gstNumber);
+    res.status(200).json(result);
+  } catch (e) {
+    res.status(e.statusCode || 500).json({ message: e.message, code: e.code });
+  }
+});
+
+app.post('/api/auth/send-otp', authLimiter, async (req, res) => {
+  try {
+    const cleanEmail = normalizeEmail(req.body?.email);
+    const purpose = String(req.body?.purpose || 'company_register').trim();
+    const allowedPurposes = ['company_register', 'company_verify', 'employee_verify'];
+    if (!allowedPurposes.includes(purpose)) {
+      return res.status(400).json({ message: 'Invalid OTP purpose' });
+    }
+    if (!isValidEmail(cleanEmail)) {
+      return res.status(400).json({ message: 'Please enter a valid email address' });
+    }
+
+    const escaped = cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const emailRegex = new RegExp(`^${escaped}$`, 'i');
+
+    if (purpose === 'company_register') {
+      const [existingUser, existingCompany] = await Promise.all([
+        User.findOne({ $or: [{ email: emailRegex }, { username: emailRegex }, { userId: emailRegex }] }).lean(),
+        Company.findOne({ email: emailRegex }).lean(),
+      ]);
+      if (existingUser || existingCompany) {
+        return res.status(409).json({ message: 'An account or company with this email already exists. Please sign in instead.' });
+      }
+    }
+
+    const result = await createAndSendOtp({
+      email: cleanEmail,
+      purpose,
+      recipientName: String(req.body?.companyName || req.body?.name || '').trim(),
+    });
+    res.status(200).json({ ...result, email: cleanEmail, purpose });
+  } catch (e) {
+    res.status(e.statusCode || 500).json({ message: e.message, retryAfterSeconds: e.retryAfterSeconds });
+  }
+});
+
+app.post('/api/auth/verify-otp', authLimiter, async (req, res) => {
+  try {
+    const cleanEmail = normalizeEmail(req.body?.email);
+    const purpose = String(req.body?.purpose || 'company_register').trim();
+    const otp = String(req.body?.otp || '').trim();
+    const allowedPurposes = ['company_register', 'company_verify', 'employee_verify'];
+    if (!allowedPurposes.includes(purpose)) {
+      return res.status(400).json({ message: 'Invalid OTP purpose' });
+    }
+    const result = await verifyEmailOtp({ email: cleanEmail, purpose, otp });
+    res.status(200).json(result);
+  } catch (e) {
+    res.status(e.statusCode || 500).json({ message: e.message });
+  }
+});
+
+app.post('/api/auth/register-company', authLimiter, async (req, res) => {
+  try {
+    const companyName = String(req.body?.companyName || req.body?.name || '').trim();
+    const address = String(req.body?.address || '').trim();
+    const mobile = String(req.body?.mobile || req.body?.phoneNumber || '').trim();
+    const cleanEmail = normalizeEmail(req.body?.email);
+    const verificationToken = String(req.body?.verificationToken || '').trim();
+    const gstNumber = String(req.body?.gstNumber || req.body?.gst || '').trim();
+    const password = String(req.body?.password || '');
+    const confirmPassword = String(req.body?.confirmPassword || '');
+
+    if (!companyName || !address || !mobile || !cleanEmail || !verificationToken || !password) {
+      return res.status(400).json({ message: 'Company name, address, mobile number, verified email, and password are required' });
+    }
+    if (!isValidEmail(cleanEmail)) {
+      return res.status(400).json({ message: 'Valid company email address is required' });
+    }
+    if (!/^[0-9+\-\s()]{7,18}$/.test(mobile)) {
+      return res.status(400).json({ message: 'Please enter a valid mobile number' });
+    }
+    if (password.length < 6) {
+      return res.status(400).json({ message: 'Password must be at least 6 characters' });
+    }
+    if (confirmPassword && password !== confirmPassword) {
+      return res.status(400).json({ message: 'Password and confirm password do not match' });
+    }
+
+    const escaped = cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const emailRegex = new RegExp(`^${escaped}$`, 'i');
+    const [existingUser, existingCompany] = await Promise.all([
+      User.findOne({ $or: [{ email: emailRegex }, { username: emailRegex }, { userId: emailRegex }] }).lean(),
+      Company.findOne({ email: emailRegex }).lean(),
+    ]);
+    if (existingUser || existingCompany) {
+      return res.status(409).json({ message: 'A company or user with this email already exists' });
+    }
+
+    // Verify GST live on the backend if GSTIN was supplied (never trust frontend flags)
+    let gstVerified = false;
+    let gstLegalName = '';
+    let normalizedGst = '';
+    let gstVerifiedAt = null;
+    if (gstNumber) {
+      const gstRes = await verifyGstinLive(gstNumber);
+      gstVerified = true;
+      normalizedGst = gstRes.gstNumber;
+      gstLegalName = gstRes.legalName;
+      gstVerifiedAt = new Date();
+    }
+
+    // Consume single-use backend OTP verification token only after input/GST checks pass
+    await consumeVerificationToken({
+      email: cleanEmail,
+      purpose: 'company_register',
+      verificationToken,
+    });
+
+    const baseSlug = companyName.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 14) || 'company';
+    const userId = `${baseSlug}_${crypto.randomBytes(3).toString('hex')}`;
+    const hashedPassword = await bcrypt.hash(password, 10);
+
+    const ownerUser = new User({
+      userId,
+      StaffId: userId,
+      username: cleanEmail,
+      email: cleanEmail,
+      emailVerified: true,
+      password: hashedPassword,
+      mustChangePassword: false,
+      name: String(req.body?.ownerName || companyName).trim(),
+      phone: mobile,
+      address,
+      role: 'owner',
+      company: companyName,
+      designation: 'Owner',
+      status: 'active',
+      joiningDate: new Date().toISOString().slice(0, 10),
+    });
+    await ownerUser.save();
+
+    const inferredCity = String(req.body?.city || '').trim() ||
+      address.split(',').map((s) => s.trim()).filter(Boolean).slice(-1)[0] ||
+      'Headquarters';
+
+    const company = new Company({
+      name: companyName,
+      ownerId: userId,
+      ownerName: ownerUser.name,
+      email: cleanEmail,
+      emailVerified: true,
+      emailVerifiedAt: new Date(),
+      phoneNumber: mobile,
+      address,
+      city: inferredCity,
+      gst: normalizedGst || undefined,
+      gstVerified,
+      gstLegalName,
+      gstVerifiedAt,
+      status: 'active',
+    });
+    await company.save();
+
+    ownerUser.companyId = company._id;
+    await ownerUser.save();
+
+    // Synchronize owner user to PostgreSQL Auth Service (roll back Mongo docs on failure)
+    const syncResult = await syncMongoUserToPg(ownerUser, password);
+    if (!syncResult || !syncResult.success || !syncResult.pgUserId) {
+      await Company.deleteOne({ _id: company._id }).catch(() => {});
+      await User.deleteOne({ _id: ownerUser._id }).catch(() => {});
+      return res.status(502).json({
+        message: 'Failed to synchronize company owner with PostgreSQL Auth Service. Registration was rolled back.',
+        error: syncResult?.error || 'PostgreSQL synchronization failed',
+      });
+    }
+
+    const token = signToken(ownerUser);
+    pushLog('AUTH', `New company registered: ${companyName}`, `email=${cleanEmail}, gstVerified=${gstVerified}`);
+
+    res.status(201).json({
+      message: 'Company registered successfully',
+      token,
+      user: {
+        _id: ownerUser._id,
+        userId: ownerUser.userId,
+        username: ownerUser.username,
+        name: ownerUser.name,
+        email: ownerUser.email,
+        emailVerified: true,
+        role: ownerUser.role,
+        companyId: company._id,
+        company: company.name,
+        mustChangePassword: false,
+      },
+      company,
+    });
+  } catch (e) {
+    res.status(e.statusCode || 500).json({ message: e.message, code: e.code });
+  }
+});
+
+app.post('/api/auth/forgot-password/send-otp', authLimiter, async (req, res) => {
+  try {
+    const cleanEmail = normalizeEmail(req.body?.email);
+    const portal = String(req.body?.portal || '').trim().toLowerCase();
+    if (!['company', 'employee'].includes(portal)) {
+      return res.status(400).json({ message: 'Valid portal ("company" or "employee") is required' });
+    }
+    if (!isValidEmail(cleanEmail)) {
+      return res.status(400).json({ message: 'Please enter a valid registered email address' });
+    }
+
+    const escaped = cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const emailRegex = new RegExp(`^${escaped}$`, 'i');
+
+    let targetUser = await User.findOne({ email: emailRegex });
+    if (!targetUser && portal === 'company') {
+      const comp = await Company.findOne({ email: emailRegex }).select('ownerId').lean();
+      if (comp?.ownerId) {
+        targetUser = await User.findOne({ userId: comp.ownerId });
+      }
+    }
+
+    if (!targetUser) {
+      return res.status(404).json({ message: 'No account found with this email address' });
+    }
+    if (targetUser.status === 'inactive') {
+      return res.status(403).json({ message: 'This account is inactive. Please contact administrator.' });
+    }
+
+    const role = String(targetUser.role || '').trim().toLowerCase();
+    if (portal === 'company' && !COMPANY_PORTAL_ROLES.includes(role)) {
+      return res.status(403).json({ message: 'Employee accounts must recover their password through the Employee Portal.' });
+    }
+    if (portal === 'employee' && !EMPLOYEE_PORTAL_ROLES.includes(role)) {
+      return res.status(403).json({ message: 'Company accounts must recover their password through the Company Portal.' });
+    }
+
+    const purpose = portal === 'company' ? 'company_forgot_password' : 'employee_forgot_password';
+    const result = await createAndSendOtp({
+      email: cleanEmail,
+      purpose,
+      recipientName: targetUser.name || targetUser.username,
+      targetUserId: targetUser.userId,
+    });
+    res.status(200).json({ ...result, email: cleanEmail, portal });
+  } catch (e) {
+    res.status(e.statusCode || 500).json({ message: e.message, retryAfterSeconds: e.retryAfterSeconds });
+  }
+});
+
+app.post('/api/auth/forgot-password/verify-otp', authLimiter, async (req, res) => {
+  try {
+    const cleanEmail = normalizeEmail(req.body?.email);
+    const portal = String(req.body?.portal || '').trim().toLowerCase();
+    const otp = String(req.body?.otp || '').trim();
+    if (!['company', 'employee'].includes(portal)) {
+      return res.status(400).json({ message: 'Valid portal ("company" or "employee") is required' });
+    }
+    const purpose = portal === 'company' ? 'company_forgot_password' : 'employee_forgot_password';
+    const result = await verifyEmailOtp({ email: cleanEmail, purpose, otp });
+    res.status(200).json(result);
+  } catch (e) {
+    res.status(e.statusCode || 500).json({ message: e.message });
+  }
+});
+
+app.post('/api/auth/forgot-password/reset', authLimiter, async (req, res) => {
+  try {
+    const cleanEmail = normalizeEmail(req.body?.email);
+    const portal = String(req.body?.portal || '').trim().toLowerCase();
+    const verificationToken = String(req.body?.verificationToken || '').trim();
+    const newPassword = String(req.body?.newPassword || '');
+    const confirmPassword = String(req.body?.confirmPassword || '');
+
+    if (!['company', 'employee'].includes(portal)) {
+      return res.status(400).json({ message: 'Valid portal ("company" or "employee") is required' });
+    }
+    if (!newPassword || newPassword.length < 6) {
+      return res.status(400).json({ message: 'New password must be at least 6 characters' });
+    }
+    if (confirmPassword && newPassword !== confirmPassword) {
+      return res.status(400).json({ message: 'New password and confirm password do not match' });
+    }
+
+    const purpose = portal === 'company' ? 'company_forgot_password' : 'employee_forgot_password';
+    const record = await consumeVerificationToken({
+      email: cleanEmail,
+      purpose,
+      verificationToken,
+    });
+
+    const escaped = cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const emailRegex = new RegExp(`^${escaped}$`, 'i');
+    let user = record.targetUserId
+      ? await User.findOne({ userId: record.targetUserId }).select('+password')
+      : await User.findOne({ email: emailRegex }).select('+password');
+
+    if (!user) {
+      return res.status(404).json({ message: 'Target account not found' });
+    }
+
+    const role = String(user.role || '').trim().toLowerCase();
+    if (portal === 'company' && !COMPANY_PORTAL_ROLES.includes(role)) {
+      return res.status(403).json({ message: 'Invalid portal for this account role' });
+    }
+    if (portal === 'employee' && !EMPLOYEE_PORTAL_ROLES.includes(role)) {
+      return res.status(403).json({ message: 'Invalid portal for this account role' });
+    }
+
+    user.password = await bcrypt.hash(newPassword, 10);
+    user.mustChangePassword = false;
+    user.tokenVersion = Number(user.tokenVersion || 0) + 1;
+    user.resetTokenHash = undefined;
+    user.resetTokenExpiresAt = undefined;
+    await user.save();
+
+    await syncMongoUserToPg(user, newPassword).catch((err) => {
+      console.error('[AUTH] forgot-password PG sync warning:', err?.message || err);
+    });
+
+    pushLog('AUTH', `Password reset via email OTP for ${user.userId}`, `portal=${portal}`);
+    res.status(200).json({ message: 'Password updated successfully. Please sign in with your new password.' });
+  } catch (e) {
+    res.status(e.statusCode || 500).json({ message: e.message });
+  }
+});
+
+app.post('/api/auth/verify-account-email', authLimiter, async (req, res) => {
+  try {
+    const actorId = req.user?.userId;
+    if (!actorId) return res.status(401).json({ message: 'Unauthorized' });
+
+    const cleanEmail = normalizeEmail(req.body?.email);
+    const verificationToken = String(req.body?.verificationToken || '').trim();
+    const targetUserId = String(req.body?.targetUserId || actorId).trim();
+
+    if (!isValidEmail(cleanEmail) || !verificationToken) {
+      return res.status(400).json({ message: 'Valid email and verificationToken are required' });
+    }
+
+    const actor = await User.findOne({ userId: actorId });
+    if (!actor) return res.status(401).json({ message: 'User not found' });
+
+    const isSelf = targetUserId === actor.userId;
+    const isAdminOrOwner = ['owner', 'admin', 'param'].includes(String(actor.role || '').toLowerCase());
+    if (!isSelf && !isAdminOrOwner) {
+      return res.status(403).json({ message: 'Forbidden' });
+    }
+
+    const targetUser = isSelf ? actor : await User.findOne({ userId: targetUserId });
+    if (!targetUser) return res.status(404).json({ message: 'Target user not found' });
+    if (!isSelf && actor.role !== 'param' && String(targetUser.companyId || '') !== String(actor.companyId || '')) {
+      return res.status(403).json({ message: 'Cannot modify user from another company' });
+    }
+
+    const escaped = cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const emailRegex = new RegExp(`^${escaped}$`, 'i');
+    const dupUser = await User.findOne({ email: emailRegex, _id: { $ne: targetUser._id } }).lean();
+    if (dupUser) {
+      return res.status(409).json({ message: 'This email is already associated with another account' });
+    }
+
+    const purpose = ['owner', 'admin'].includes(String(targetUser.role || '').toLowerCase())
+      ? 'company_verify'
+      : 'employee_verify';
+
+    await consumeVerificationToken({ email: cleanEmail, purpose, verificationToken });
+
+    targetUser.email = cleanEmail;
+    targetUser.emailVerified = true;
+    await targetUser.save();
+
+    if (['owner', 'admin'].includes(String(targetUser.role || '').toLowerCase()) && targetUser.companyId) {
+      await Company.updateOne(
+        { _id: targetUser.companyId },
+        { $set: { email: cleanEmail, emailVerified: true, emailVerifiedAt: new Date() } }
+      );
+    }
+
+    await syncMongoUserToPg(targetUser, null).catch((err) => {
+      console.error('[AUTH] verify-account-email PG sync warning:', err?.message || err);
+    });
+
+    pushLog('AUTH', `Email verified and linked successfully for ${targetUser.userId}`);
+    res.status(200).json({
+      message: 'Email verified and linked successfully',
+      email: cleanEmail,
+      emailVerified: true,
+      userId: targetUser.userId,
+    });
+  } catch (e) {
+    res.status(e.statusCode || 500).json({ message: e.message });
+  }
+});
+
+// ─── Authenticated Profile Email Update (Company Owner & Employee) ───
+app.post('/api/auth/profile/email/send-otp', authLimiter, async (req, res) => {
+  try {
+    const actorId = req.user?.userId;
+    if (!actorId) return res.status(401).json({ message: 'Unauthorized' });
+
+    const newEmail = normalizeEmail(req.body?.newEmail || req.body?.email);
+    if (!isValidEmail(newEmail)) {
+      return res.status(400).json({ message: 'Please enter a valid new email address' });
+    }
+
+    const user = await User.findOne({ userId: actorId });
+    if (!user) return res.status(404).json({ message: 'User account not found' });
+
+    if (user.email && user.email.trim().toLowerCase() === newEmail && user.emailVerified) {
+      return res.status(400).json({ message: 'This email is already your verified login email' });
+    }
+
+    const escaped = newEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const emailRegex = new RegExp(`^${escaped}$`, 'i');
+    const duplicate = await User.findOne({ email: emailRegex, _id: { $ne: user._id } }).lean();
+    if (duplicate) {
+      return res.status(409).json({ message: 'This email address is already associated with another account' });
+    }
+
+    const purpose = ['owner', 'admin'].includes(String(user.role || '').toLowerCase())
+      ? 'company_verify'
+      : 'employee_verify';
+
+    const result = await createAndSendOtp({
+      email: newEmail,
+      purpose,
+      recipientName: user.name || user.username,
+      targetUserId: user.userId,
+    });
+    res.status(200).json({ ...result, newEmail, purpose });
+  } catch (e) {
+    res.status(e.statusCode || 500).json({ message: e.message, retryAfterSeconds: e.retryAfterSeconds });
+  }
+});
+
+app.post('/api/auth/profile/email/verify-otp', authLimiter, async (req, res) => {
+  try {
+    const actorId = req.user?.userId;
+    if (!actorId) return res.status(401).json({ message: 'Unauthorized' });
+
+    const newEmail = normalizeEmail(req.body?.newEmail || req.body?.email);
+    const otp = String(req.body?.otp || '').trim();
+    const user = await User.findOne({ userId: actorId }).select('role').lean();
+    if (!user) return res.status(404).json({ message: 'User account not found' });
+
+    const purpose = ['owner', 'admin'].includes(String(user.role || '').toLowerCase())
+      ? 'company_verify'
+      : 'employee_verify';
+
+    const result = await verifyEmailOtp({ email: newEmail, purpose, otp });
+    res.status(200).json(result);
+  } catch (e) {
+    res.status(e.statusCode || 500).json({ message: e.message });
+  }
+});
+
+app.post('/api/auth/profile/email/update', authLimiter, async (req, res) => {
+  try {
+    const actorId = req.user?.userId;
+    if (!actorId) return res.status(401).json({ message: 'Unauthorized' });
+
+    const newEmail = normalizeEmail(req.body?.newEmail || req.body?.email);
+    const verificationToken = String(req.body?.verificationToken || '').trim();
+    if (!isValidEmail(newEmail) || !verificationToken) {
+      return res.status(400).json({ message: 'Valid newEmail and verificationToken are required' });
+    }
+
+    const user = await User.findOne({ userId: actorId });
+    if (!user) return res.status(404).json({ message: 'User account not found' });
+
+    const escaped = newEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const emailRegex = new RegExp(`^${escaped}$`, 'i');
+    const duplicate = await User.findOne({ email: emailRegex, _id: { $ne: user._id } }).lean();
+    if (duplicate) {
+      return res.status(409).json({ message: 'This email address is already associated with another account' });
+    }
+
+    const purpose = ['owner', 'admin'].includes(String(user.role || '').toLowerCase())
+      ? 'company_verify'
+      : 'employee_verify';
+
+    await consumeVerificationToken({ email: newEmail, purpose, verificationToken });
+
+    const prevEmail = user.email || '';
+    const prevUsername = user.username || '';
+    const prevVerified = Boolean(user.emailVerified);
+
+    user.email = newEmail;
+    user.emailVerified = true;
+    if (prevEmail && prevUsername.toLowerCase() === prevEmail.toLowerCase()) {
+      user.username = newEmail;
+    }
+    await user.save();
+
+    const syncResult = await syncMongoUserToPg(user, null);
+    if (syncResult && syncResult.success === false && !String(syncResult.error || '').includes('not connected')) {
+      user.email = prevEmail;
+      user.username = prevUsername;
+      user.emailVerified = prevVerified;
+      await user.save().catch(() => {});
+      return res.status(502).json({
+        message: 'Failed to synchronize updated email with PostgreSQL Auth Service. Email update was rolled back.',
+        error: syncResult.error,
+      });
+    }
+
+    if (['owner', 'admin'].includes(String(user.role || '').toLowerCase()) && user.companyId) {
+      const comp = await Company.findById(user.companyId).select('email').lean();
+      if (comp && !comp.email) {
+        await Company.updateOne(
+          { _id: user.companyId },
+          { $set: { email: newEmail, emailVerified: true, emailVerifiedAt: new Date() } }
+        );
+      }
+    }
+
+    pushLog('AUTH', `Profile email updated via OTP for ${user.userId}`);
+    res.status(200).json({
+      message: 'Email updated and verified successfully',
+      email: user.email,
+      emailVerified: true,
+      userId: user.userId,
+    });
+  } catch (e) {
+    res.status(e.statusCode || 500).json({ message: e.message });
+  }
+});
+
+// ─── Complete Logout (Server-side JWT revocation via tokenVersion) ───
+app.post('/api/auth/logout', async (req, res) => {
+  try {
+    const actorId = req.user?.userId;
+    const role = String(req.user?.role || '').toLowerCase();
+    if (!actorId) {
+      return res.status(200).json({ message: 'Logged out' });
+    }
+    if (role === 'param') {
+      const { default: SuperAdmin } = await import('./models/SuperAdmin.js');
+      await SuperAdmin.updateOne(
+        { $or: [{ adminId: actorId }, { username: actorId }] },
+        { $inc: { tokenVersion: 1 } }
+      );
+    } else {
+      await User.updateOne(
+        { userId: actorId },
+        { $inc: { tokenVersion: 1 } }
+      );
+    }
+    res.status(200).json({ message: 'Session revoked and logged out successfully' });
   } catch (e) {
     res.status(500).json({ message: e.message });
   }
@@ -894,6 +1475,12 @@ app.post('/api/auth/switch-to-ems', async (req, res) => {
       }
     }
 
+    const { default: SuperAdmin } = await import('./models/SuperAdmin.js');
+    await SuperAdmin.updateOne(
+      { $or: [{ adminId: req.user.userId }, { username: req.user.username }] },
+      { $inc: { tokenVersion: 1 } }
+    ).catch(() => {});
+
     const token = signToken({
       userId: companyOwner.userId,
       username: companyOwner.username,
@@ -950,6 +1537,11 @@ app.post('/api/auth/switch-to-superadmin', async (req, res) => {
         status: 'active'
       });
     }
+
+    await User.updateOne(
+      { userId: req.user.userId },
+      { $inc: { tokenVersion: 1 } }
+    ).catch(() => {});
 
     const token = signToken({
       userId: sa.adminId,

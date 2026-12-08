@@ -27,7 +27,7 @@ class _FakeLiveMessengerService extends MessengerService {
   final List<MessengerContactModel> contacts;
   final List<DirectMessageModel> serverMessages;
   final Map<String, Map<String, String>> storedPubKeys = {};
-  final Map<String, ({String? privateKey, String? publicKey})> storedMyKeys = {};
+  final Map<String, ({bool ok, String? privateKey, String? publicKey})> storedMyKeys = {};
   int markReadCalls = 0;
 
   _FakeLiveMessengerService({
@@ -89,11 +89,11 @@ class _FakeLiveMessengerService extends MessengerService {
   }
 
   @override
-  Future<({String? privateKey, String? publicKey})> getUserConversationKey({
+  Future<({bool ok, String? privateKey, String? publicKey})> getUserConversationKey({
     required UserModel user,
     required String conversationId,
   }) async =>
-      storedMyKeys[conversationId] ?? (privateKey: null, publicKey: null);
+      storedMyKeys[conversationId] ?? (ok: true, privateKey: null, publicKey: null);
 
   @override
   Future<bool> storeUserConversationKey({
@@ -102,7 +102,7 @@ class _FakeLiveMessengerService extends MessengerService {
     required String privateKeyJwkJson,
     required String publicKeyJwkJson,
   }) async {
-    storedMyKeys[conversationId] = (privateKey: privateKeyJwkJson, publicKey: publicKeyJwkJson);
+    storedMyKeys[conversationId] = (ok: true, privateKey: privateKeyJwkJson, publicKey: publicKeyJwkJson);
     storedPubKeys.putIfAbsent(conversationId, () => {})[user.userId] = publicKeyJwkJson;
     return true;
   }

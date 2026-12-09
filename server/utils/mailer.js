@@ -1,4 +1,14 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import nodemailer from 'nodemailer';
+
+const __mailerDir = path.dirname(fileURLToPath(import.meta.url));
+const REGEN_LOGO_CANDIDATES = [
+  path.resolve(__mailerDir, '../../frontend/public/logo.png'),
+  path.resolve(__mailerDir, '../../mobile_app/assets/images/logo.png'),
+];
+const REGEN_LOGO_PATH = REGEN_LOGO_CANDIDATES.find((p) => fs.existsSync(p)) || null;
 
 let transporter = null;
 let transporterKey = '';
@@ -54,63 +64,229 @@ export const verifySmtpConnection = async () => {
   }
 };
 
-export const sendOtpEmail = async ({ to, otp, purpose, expiresMinutes = 10, recipientName = '' }) => {
+export const buildOtpEmailContent = ({
+  otp,
+  purpose,
+  expiresMinutes = 10,
+  recipientName = '',
+  companyName = '',
+  websiteUrl = process.env.FRONTEND_BASE_URL || 'https://regen.krishub.in',
+  supportEmail = process.env.SUPPORT_EMAIL || process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER || 'support@krishub.in',
+}) => {
+  const purposeMeta = {
+    company_register: {
+      subject: 'ReGen – Company Email Verification',
+      title: 'Company Email Verification',
+      subtitle: 'Verify your email to complete your ReGen company registration.',
+      message: 'Use the one-time verification code below to verify your email address and continue with your ReGen company registration.',
+      iconHtml: '&#127970;',
+    },
+    company_forgot_password: {
+      subject: 'ReGen – Company Password Recovery OTP',
+      title: 'Company Password Recovery',
+      subtitle: 'Reset your ReGen Company Portal password.',
+      message: 'Use the one-time verification code below to reset your ReGen Company Portal password.',
+      iconHtml: '&#128274;',
+    },
+    employee_forgot_password: {
+      subject: 'ReGen – Employee Password Recovery OTP',
+      title: 'Employee Password Recovery',
+      subtitle: 'Reset your ReGen Employee Portal password.',
+      message: 'Use the one-time verification code below to verify your identity and reset your employee account password.',
+      iconHtml: '&#128272;',
+    },
+    company_verify: {
+      subject: 'ReGen – Company Email Change Verification',
+      title: 'Company Email Change Verification',
+      subtitle: 'Verify your new company email address.',
+      message: 'Use the one-time verification code below to confirm the email address you want to associate with your ReGen company account.',
+      iconHtml: '&#9993;',
+    },
+    employee_verify: {
+      subject: 'ReGen – Employee Email Verification',
+      title: 'Employee Email Verification',
+      subtitle: 'Verify your updated employee email address.',
+      message: 'Use the one-time verification code below to verify your updated email address.',
+      iconHtml: '&#9993;',
+    },
+  };
+
+  const meta = purposeMeta[purpose] || {
+    subject: 'ReGen – Account Verification Code',
+    title: 'Account Verification',
+    subtitle: 'Verify your ReGen account.',
+    message: 'Use the one-time verification code below to verify your ReGen account.',
+    iconHtml: '&#128737;',
+  };
+
+  const esc = (s) =>
+    String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const cleanWebsite = String(websiteUrl || 'https://regen.krishub.in').replace(/\/+$/, '');
+  const greeting = recipientName ? `Hello ${esc(recipientName)},` : 'Hello,';
+  const companyLine = companyName
+    ? `<p style="margin: 0 0 10px; font-size: 13px; font-weight: 600; color: #087B55;">Organization: ${esc(companyName)}</p>`
+    : '';
+  const logoSrc = REGEN_LOGO_PATH ? 'cid:regen-logo' : `${cleanWebsite}/logo.png`;
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${esc(meta.title)}</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #F3F7F5; font-family: 'Segoe UI', Arial, Helvetica, sans-serif; color: #172B24;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color: #F3F7F5; padding: 24px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width: 580px; background-color: #FFFFFF; border-radius: 20px; overflow: hidden; border: 1px solid #DFEAE4;">
+          <!-- Header with ReGen Logo & Green Gradient -->
+          <tr>
+            <td align="center" style="background: linear-gradient(135deg, #075B43 0%, #087B55 55%, #119B69 100%); background-color: #087B55; padding: 28px 24px 24px;">
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 auto 12px;">
+                <tr>
+                  <td align="center" style="background-color: #FFFFFF; border-radius: 14px; padding: 8px 12px;">
+                    <img src="${logoSrc}" alt="ReGen" width="44" height="44" style="display: block; width: 44px; height: 44px; object-fit: contain;" />
+                  </td>
+                </tr>
+              </table>
+              <div style="font-size: 22px; font-weight: 800; color: #FFFFFF; letter-spacing: -0.3px; margin: 0;">ReGen</div>
+              <div style="font-size: 12px; color: #D2F4E5; margin-top: 4px;">Your Workplace. Connected.</div>
+            </td>
+          </tr>
+          <!-- Main Content -->
+          <tr>
+            <td style="padding: 28px 28px 22px;">
+              <!-- Centered Purpose Icon -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td align="center" style="padding-bottom: 14px;">
+                    <div style="display: inline-block; width: 52px; height: 52px; line-height: 52px; border-radius: 50%; background-color: #E8F5EF; border: 1px solid #C6E6D6; font-size: 24px; text-align: center; color: #075B43;">
+                      ${meta.iconHtml}
+                    </div>
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="padding-bottom: 6px;">
+                    <h1 style="margin: 0; font-size: 22px; font-weight: 800; color: #172B24; line-height: 1.3;">${esc(meta.title)}</h1>
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="padding-bottom: 20px;">
+                    <p style="margin: 0; font-size: 14px; color: #5C7269; line-height: 1.5;">${esc(meta.subtitle)}</p>
+                  </td>
+                </tr>
+              </table>
+
+              ${companyLine}
+              <p style="margin: 0 0 12px; font-size: 15px; font-weight: 600; color: #172B24;">${greeting}</p>
+              <p style="margin: 0 0 20px; font-size: 14px; line-height: 1.6; color: #405B50;">
+                ${esc(meta.message)}
+              </p>
+
+              <!-- Green-Highlighted OTP Code Box -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin: 18px 0 20px;">
+                <tr>
+                  <td align="center" style="background-color: #EEF9F4; border: 1.5px dashed #087B55; border-radius: 14px; padding: 20px 16px;">
+                    <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.4px; color: #087B55; margin-bottom: 8px;">One-Time Verification Code</div>
+                    <div style="font-size: 36px; font-weight: 800; letter-spacing: 8px; color: #075B43; font-family: 'Courier New', Courier, monospace;">${esc(otp)}</div>
+                    <div style="font-size: 12.5px; color: #405B50; margin-top: 10px;">
+                      Expires in <strong>${Number(expiresMinutes)} minutes</strong> &bull; <strong>Single-use only</strong>
+                    </div>
+                  </td>
+                </tr>
+              </table>
+
+              <!-- Security Warning -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td style="background-color: #FEF3F2; border: 1px solid #FECDCA; border-radius: 12px; padding: 14px 16px;">
+                    <p style="margin: 0; font-size: 12.5px; line-height: 1.55; color: #912018;">
+                      <strong>Security Warning:</strong> Never share this verification code with anyone. ReGen staff will never ask for your OTP or password. If you did not request this verification, please ignore this email safely.
+                    </p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <!-- Footer -->
+          <tr>
+            <td align="center" style="background-color: #F7FAF8; border-top: 1px solid #DFEAE4; padding: 18px 24px;">
+              <p style="margin: 0 0 6px; font-size: 12px; color: #5C7269;">
+                Need help? Contact <a href="mailto:${esc(supportEmail)}" style="color: #087B55; font-weight: 600; text-decoration: none;">${esc(supportEmail)}</a>
+                &bull;
+                <a href="${esc(cleanWebsite)}" style="color: #087B55; font-weight: 600; text-decoration: none;">${esc(cleanWebsite)}</a>
+              </p>
+              <p style="margin: 0; font-size: 11px; color: #71827A;">
+                &copy; ${new Date().getFullYear()} ReGen &bull; Powered by Krishub
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+  const text = [
+    `${meta.title} - ReGen`,
+    '',
+    recipientName ? `Hello ${recipientName},` : 'Hello,',
+    meta.message,
+    '',
+    `Your One-Time Verification Code: ${otp}`,
+    `This code expires in ${expiresMinutes} minutes and can only be used once.`,
+    '',
+    'Security Warning: Never share this OTP with anyone. If you did not request this verification, please ignore this email.',
+    `Support: ${supportEmail} | Website: ${cleanWebsite}`,
+  ].join('\n');
+
+  return { subject: meta.subject, html, text, meta };
+};
+
+export const sendOtpEmail = async ({
+  to,
+  otp,
+  purpose,
+  expiresMinutes = 10,
+  recipientName = '',
+  companyName = '',
+  websiteUrl,
+  supportEmail,
+}) => {
   const t = getTransporter();
   if (!t) {
     return { sent: false, reason: 'SMTP is not configured on the server' };
   }
 
-  const purposeLabels = {
-    company_register: { subject: 'ReGen Company Registration Verification Code', title: 'Verify Your Company Email', action: 'completing your company registration on ReGen' },
-    company_verify: { subject: 'ReGen Company Email Verification Code', title: 'Verify Your Company Email', action: 'verifying your existing ReGen company account email' },
-    employee_verify: { subject: 'ReGen Employee Email Verification Code', title: 'Verify Your Employee Email', action: 'verifying your ReGen employee email address' },
-    company_forgot_password: { subject: 'ReGen Company Password Reset OTP', title: 'Company Password Recovery', action: 'resetting your ReGen Company Portal password' },
-    employee_forgot_password: { subject: 'ReGen Employee Password Reset OTP', title: 'Employee Password Recovery', action: 'resetting your ReGen Employee Portal password' },
-  };
+  const { subject, html, text } = buildOtpEmailContent({
+    otp,
+    purpose,
+    expiresMinutes,
+    recipientName,
+    companyName,
+    websiteUrl,
+    supportEmail,
+  });
 
-  const meta = purposeLabels[purpose] || {
-    subject: 'ReGen Verification Code',
-    title: 'Email Verification Code',
-    action: 'verifying your ReGen account',
-  };
-
-  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const greeting = recipientName ? `Hello ${esc(recipientName)},` : 'Hello,';
-
-  const html = `
-    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 560px; margin: 0 auto; background: #04171d; color: #e2f1ec; border-radius: 16px; overflow: hidden; border: 1px solid #163b42;">
-      <div style="background: linear-gradient(135deg, #075438, #0b704c); padding: 28px 24px; text-align: center;">
-        <h1 style="margin: 0; font-size: 24px; font-weight: 800; color: #ffffff; letter-spacing: -0.3px;">ReGen</h1>
-        <p style="margin: 6px 0 0; font-size: 13px; color: #c7f0df;">${esc(meta.title)}</p>
-      </div>
-      <div style="padding: 28px 24px;">
-        <p style="margin: 0 0 14px; font-size: 15px; color: #d1e7df;">${greeting}</p>
-        <p style="margin: 0 0 20px; font-size: 14px; line-height: 1.6; color: #9fc4b8;">
-          Use the one-time verification code below for <strong style="color: #ffffff;">${esc(meta.action)}</strong>:
-        </p>
-        <div style="background: #08232a; border: 1px solid #1b4d55; border-radius: 12px; padding: 20px; text-align: center; margin: 20px 0;">
-          <div style="font-size: 34px; font-weight: 800; letter-spacing: 8px; color: #23edce; font-family: monospace;">${esc(otp)}</div>
-          <p style="margin: 10px 0 0; font-size: 12px; color: #8db3a8;">This code expires in ${Number(expiresMinutes)} minutes and can only be used once.</p>
-        </div>
-        <div style="background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.25); border-radius: 10px; padding: 12px 14px; margin-top: 18px;">
-          <p style="margin: 0; font-size: 12px; line-height: 1.5; color: #fca5a5;">
-            <strong>Security Warning:</strong> Never share this OTP with anyone. ReGen staff will never ask for your verification code or password. If you did not request this code, please ignore this email.
-          </p>
-        </div>
-        <p style="margin: 24px 0 0; font-size: 12px; color: #6c9288; text-align: center;">
-          &copy; ${new Date().getFullYear()} ReGen &bull; Powered by Krishub
-        </p>
-      </div>
-    </div>
-  `;
+  const attachments = REGEN_LOGO_PATH
+    ? [{ filename: 'logo.png', path: REGEN_LOGO_PATH, cid: 'regen-logo' }]
+    : [];
 
   try {
     await t.sendMail({
       from: getFromAddress(),
       to,
-      subject: meta.subject,
-      text: `Your ReGen verification code is ${otp}. It expires in ${expiresMinutes} minutes and is single-use. Never share this code with anyone.`,
+      subject,
+      text,
       html,
+      attachments,
     });
     return { sent: true };
   } catch (err) {

@@ -9,6 +9,7 @@ import '../../../core/navigation/role_menu_registry.dart';
 import '../../../core/storage/session_storage.dart';
 import '../../../core/theme/celadon_colors.dart';
 import '../../attendance/presentation/attendance_view.dart';
+import '../../auth/data/auth_service.dart';
 import '../../auth/data/user_model.dart';
 import '../../calendar/presentation/calendar_view.dart';
 import '../../company/presentation/company_dashboard_view.dart';
@@ -20,6 +21,10 @@ import '../../profile/presentation/leave_request_view.dart';
 import '../../profile/presentation/profile_view.dart';
 import '../../profile/presentation/settings_view.dart';
 import '../../superadmin/presentation/superadmin_dashboard_view.dart';
+import '../../superadmin/presentation/superadmin_companies_view.dart';
+import '../../superadmin/presentation/superadmin_payments_view.dart';
+import '../../superadmin/presentation/superadmin_reports_view.dart';
+import '../../superadmin/presentation/superadmin_analytics_view.dart';
 import '../../tasks/presentation/tasks_view.dart';
 import '../../sales/data/sales_service.dart';
 import '../../sales/presentation/employee_sales_view.dart';
@@ -184,9 +189,12 @@ class _DashboardScreenState extends State<DashboardScreen>
       validIds: validIds,
       serverSlots: _currentUser.navSlots,
     );
+    final resolved = (_currentUser.isSuperAdmin && !loaded.contains('companies'))
+        ? List<String>.from(_defaultSlotIds)
+        : loaded;
     if (mounted) {
       setState(() {
-        _bottomNavSlots = loaded;
+        _bottomNavSlots = resolved;
       });
     }
   }
@@ -221,6 +229,10 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   void _navigateToPage(String pageId) {
+    if (_currentUser.isSuperAdmin && pageId == 'switch_company') {
+      _handleSwitchToCompany();
+      return;
+    }
     if (_currentUser.isSuperAdmin &&
         const {'tasks', 'calendar', 'attendance', 'team', 'help'}.contains(pageId)) {
       pageId = 'home';
@@ -243,6 +255,37 @@ class _DashboardScreenState extends State<DashboardScreen>
     setState(() {
       _overridePageId = pageId;
     });
+  }
+
+  Future<void> _handleSwitchToCompany() async {
+    try {
+      final updatedUser = await AuthService().switchToEms();
+      if (!mounted) return;
+      setState(() {
+        _currentUser = updatedUser;
+        _currentTabIndex = 0;
+        _overridePageId = null;
+        _bottomNavSlots = List<String>.from(_defaultSlotIds);
+      });
+      _loadRoleBottomNavSlots();
+      _initRealtimeCommunication(updatedUser);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: CeladonColors.primary,
+          content: Text(
+            'Switched to ${updatedUser.companyName ?? 'Company'} Workspace',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: CeladonColors.error,
+          content: Text('Failed to switch to Company: $e'),
+        ),
+      );
+    }
   }
 
   void _openAttendance() {
@@ -349,6 +392,38 @@ class _DashboardScreenState extends State<DashboardScreen>
           key: ValueKey('page_sales_${_effectiveUserId}_${_currentUser.role}'),
           onOpenDrawer: _openDrawer,
         );
+      case 'companies':
+        if (_currentUser.isSuperAdmin) {
+          return SuperAdminCompaniesView(
+            key: ValueKey('page_sa_companies_${_effectiveUserId}_${_currentUser.role}'),
+            onOpenDrawer: _openDrawer,
+          );
+        }
+        return _buildHomeView();
+      case 'payments':
+        if (_currentUser.isSuperAdmin) {
+          return SuperAdminPaymentsView(
+            key: ValueKey('page_sa_payments_${_effectiveUserId}_${_currentUser.role}'),
+            onOpenDrawer: _openDrawer,
+          );
+        }
+        return _buildHomeView();
+      case 'reports':
+        if (_currentUser.isSuperAdmin) {
+          return SuperAdminReportsView(
+            key: ValueKey('page_sa_reports_${_effectiveUserId}_${_currentUser.role}'),
+            onOpenDrawer: _openDrawer,
+          );
+        }
+        return _buildHomeView();
+      case 'analytics':
+        if (_currentUser.isSuperAdmin) {
+          return SuperAdminAnalyticsView(
+            key: ValueKey('page_sa_analytics_${_effectiveUserId}_${_currentUser.role}'),
+            onOpenDrawer: _openDrawer,
+          );
+        }
+        return _buildHomeView();
       case 'subscriptions':
         return SuperAdminSubscriptionView(
           key: ValueKey(
@@ -554,18 +629,19 @@ class _DashboardScreenState extends State<DashboardScreen>
   }) {
     final isSelected = _overridePageId == null && _currentTabIndex == index;
 
-    return InkWell(
-      key: _bottomNavSlotKeys[index],
-      onTap: () => setState(() {
-        _currentTabIndex = index;
-        _overridePageId = null;
-      }),
-      borderRadius: BorderRadius.circular(16),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        width: 64,
-        height: 54,
-        alignment: Alignment.center,
+    return Expanded(
+      child: InkWell(
+        key: _bottomNavSlotKeys[index],
+        onTap: () => setState(() {
+          _currentTabIndex = index;
+          _overridePageId = null;
+        }),
+        borderRadius: BorderRadius.circular(16),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          height: 54,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          alignment: Alignment.center,
         decoration: isSelected
             ? BoxDecoration(
                 gradient: const LinearGradient(
@@ -598,7 +674,7 @@ class _DashboardScreenState extends State<DashboardScreen>
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 11,
+                fontSize: 10.5,
                 fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
                 color: isSelected ? Colors.white : const Color(0xFF475569),
                 letterSpacing: 0.1,
@@ -607,6 +683,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           ],
         ),
       ),
+    ),
     );
   }
 

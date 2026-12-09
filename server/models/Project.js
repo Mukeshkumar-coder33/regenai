@@ -25,6 +25,14 @@ const projectSchema = new mongoose.Schema({
   },
   startDate: { type: String },
   dueDate: { type: String },
+  attachments: [{
+    path: { type: String },
+    name: { type: String },
+    type: { type: String },
+    size: { type: Number },
+    uploadedBy: { type: String },
+    uploadedAt: { type: String },
+  }],
   createdBy: { type: String }, // User ID or name who created the project
 }, { timestamps: true });
 

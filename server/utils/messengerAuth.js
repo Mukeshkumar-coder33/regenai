@@ -5,6 +5,7 @@ import Company from '../models/Company.js';
 
 const OWNER_ADMIN_ROLES = new Set(['owner', 'admin']);
 const EMPLOYEE_ROLES = new Set(['staff', 'intern', 'freelancer', 'employee']);
+export const REGEN_SUPPORT_NAME = 'REGEN-SUPPORT';
 
 export function normalizeRole(role) {
   return String(role || '').trim().toLowerCase();
@@ -89,6 +90,10 @@ export async function resolveMessengerActor(identifier, hintRole = null) {
       }
     }
 
+    const hasSaMatch = await SuperAdmin.exists({
+      $or: [{ adminId: u.userId }, { username: u.username }],
+    });
+
     return {
       _id: u._id?.toString() || '',
       userId: u.userId,
@@ -103,6 +108,7 @@ export async function resolveMessengerActor(identifier, hintRole = null) {
       status: u.status || 'active',
       lastActive: u.lastActive || null,
       isSuperAdmin: role === 'param',
+      hasSuperAdminAccount: Boolean(hasSaMatch),
       isOwnerOrAdmin: OWNER_ADMIN_ROLES.has(role),
       isEmployee: EMPLOYEE_ROLES.has(role),
     };
@@ -155,7 +161,7 @@ export async function resolveMessengerActor(identifier, hintRole = null) {
  *      (other employees + their own company owner/admin).
  *    - Must NOT communicate with other companies or Super Admin.
  */
-export function canCommunicate(actor, target) {
+export function canCommunicate(actor, target, options = {}) {
   if (!actor || !target) {
     return { allowed: false, reason: 'User not found' };
   }
@@ -166,14 +172,19 @@ export function canCommunicate(actor, target) {
     return { allowed: false, reason: 'Account is inactive' };
   }
 
-  // Super Admin communicating with Company Owner / Admin
+  const allowEmployeeSupportCall = options?.allowEmployeeSupportCall === true;
+
+  // Super Admin communicating with Company Owner / Admin (or authorized employee for support calls)
   if (actor.isSuperAdmin) {
     if (target.isOwnerOrAdmin) {
       return { allowed: true, scope: 'superadmin_owners' };
     }
+    if (allowEmployeeSupportCall && target.isEmployee) {
+      return { allowed: true, scope: 'company_support' };
+    }
     return {
       allowed: false,
-      reason: 'Super Admin communication is restricted to company owners and admins only'
+      reason: 'Super Admin direct messaging is restricted to company owners and admins (use ReGen Support for company-wide messaging)'
     };
   }
 
@@ -182,9 +193,12 @@ export function canCommunicate(actor, target) {
     if (actor.isOwnerOrAdmin) {
       return { allowed: true, scope: 'superadmin_owners' };
     }
+    if (allowEmployeeSupportCall && actor.isEmployee) {
+      return { allowed: true, scope: 'company_support' };
+    }
     return {
       allowed: false,
-      reason: 'Employees can only communicate within their own company'
+      reason: 'Employees can only message within their own company or reply in ReGen Support'
     };
   }
 
@@ -206,15 +220,28 @@ export function canAccessConversation(actor, convo) {
   if (!actor || !convo) {
     return { allowed: false, reason: 'Conversation not found' };
   }
+  const scope = convo.scope || 'company';
   const participants = Array.isArray(convo.participants)
     ? convo.participants.map(normalizeId)
     : [];
 
+  // Company-wide ReGen Support channel: accessible to Super Admin AND active users of that companyId only
+  if (scope === 'company_support') {
+    if (actor.isSuperAdmin) {
+      return { allowed: true };
+    }
+    if (!actor.companyId || !convo.companyId || String(convo.companyId) !== String(actor.companyId)) {
+      return { allowed: false, reason: 'Access denied: cross-company support conversation' };
+    }
+    if (actor.status === 'inactive') {
+      return { allowed: false, reason: 'Account is inactive' };
+    }
+    return { allowed: true };
+  }
+
   if (!participants.includes(actor.userId)) {
     return { allowed: false, reason: 'Access denied: not a conversation participant' };
   }
-
-  const scope = convo.scope || 'company';
 
   // Super Admin can only access superadmin_owners conversations they participate in
   if (actor.isSuperAdmin) {
@@ -223,6 +250,13 @@ export function canAccessConversation(actor, convo) {
     }
     // Backwards-compatibility: allow legacy 1:1 conversations where SA explicitly participated with an owner
     return { allowed: true };
+  }
+
+  if (scope === 'superadmin_owners' && actor.hasSuperAdminAccount) {
+    // Dual-role Company Owner can only access an owner-direct thread explicitly scoped to their own company
+    if (!actor.companyId || !convo.companyId || String(convo.companyId) !== String(actor.companyId)) {
+      return { allowed: false, reason: 'Access denied: Super Admin support channel is isolated from Company Owner identity' };
+    }
   }
 
   // Company-scoped conversation: enforce strict companyId isolation
@@ -235,48 +269,78 @@ export function canAccessConversation(actor, convo) {
   return { allowed: true };
 }
 
+function escapeRegex(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 /**
  * Return server-authorized contact list for the authenticated actor.
+ * Supports optional server-side search (`q`) and pagination (`limit`, `offset`).
  */
-export async function getAuthorizedContacts(actor, onlineUserIds = new Set()) {
+export async function getAuthorizedContacts(actor, onlineUserIds = new Set(), options = {}) {
   if (!actor) return [];
+
+  const qRaw = String(options?.q || '').trim();
+  const limitNum = Number(options?.limit) > 0 ? Math.min(Number(options.limit), 500) : 0;
+  const offsetNum = Number(options?.offset) > 0 ? Number(options.offset) : 0;
+
+  const searchFilter = qRaw
+    ? {
+        $or: [
+          { name: { $regex: escapeRegex(qRaw), $options: 'i' } },
+          { username: { $regex: escapeRegex(qRaw), $options: 'i' } },
+          { phone: { $regex: escapeRegex(qRaw), $options: 'i' } },
+          { email: { $regex: escapeRegex(qRaw), $options: 'i' } },
+          { designation: { $regex: escapeRegex(qRaw), $options: 'i' } },
+          { department: { $regex: escapeRegex(qRaw), $options: 'i' } },
+        ],
+      }
+    : null;
 
   const toContactDto = (doc, isSa = false) => {
     const uid = isSa ? doc.adminId : doc.userId;
     const compObj = !isSa && doc.companyId && typeof doc.companyId === 'object' ? doc.companyId : null;
     const cid = compObj ? compObj._id?.toString() : (doc.companyId ? doc.companyId.toString() : null);
-    const cname = isSa ? 'ReGen Central' : (compObj?.name || doc.company || '');
+    const cname = isSa ? REGEN_SUPPORT_NAME : (compObj?.name || doc.company || '');
     return {
       id: doc._id?.toString() || uid,
       userId: uid,
       username: doc.username || uid,
-      name: doc.name || doc.username || uid,
+      name: isSa ? REGEN_SUPPORT_NAME : (doc.name || doc.username || uid),
       role: isSa ? 'param' : normalizeRole(doc.role),
       companyId: cid,
       company: cname,
-      designation: doc.designation || (isSa ? 'Platform Administrator' : ''),
-      department: doc.department || (isSa ? 'Central Administration' : ''),
+      phone: doc.phone || '',
+      email: doc.email || '',
+      designation: doc.designation || (isSa ? 'Official Support' : ''),
+      department: doc.department || (isSa ? REGEN_SUPPORT_NAME : ''),
       avatar: doc.avatar || '',
       status: doc.status || 'active',
       online: onlineUserIds.has(uid),
       lastActive: doc.lastActive ? new Date(doc.lastActive).toISOString() : null,
+      isSupport: isSa,
     };
   };
 
   // 1. Super Admin -> all active company owners & admins across the platform
   if (actor.isSuperAdmin) {
-    const ownersAndAdmins = await User.find({
+    const query = {
       role: { $in: ['owner', 'admin'] },
       status: { $ne: 'inactive' },
-    })
-      .select('_id userId username name role companyId company designation department avatar status lastActive')
-      .populate('companyId', 'name status')
-      .lean();
+      ...(searchFilter || {}),
+    };
+    let cursor = User.find(query)
+      .select('_id userId username name role companyId company phone email designation department avatar status lastActive')
+      .populate('companyId', 'name logo status')
+      .sort({ name: 1 });
+    if (offsetNum > 0) cursor = cursor.skip(offsetNum);
+    if (limitNum > 0) cursor = cursor.limit(limitNum);
+
+    const ownersAndAdmins = await cursor.lean();
 
     return ownersAndAdmins
       .filter((u) => u.userId !== actor.userId)
-      .map((u) => toContactDto(u, false))
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .map((u) => toContactDto(u, false));
   }
 
   // 2. Company Owner / Admin & Employee -> strictly own company active users
@@ -286,21 +350,31 @@ export async function getAuthorizedContacts(actor, onlineUserIds = new Set()) {
     ? new mongoose.Types.ObjectId(actor.companyId)
     : actor.companyId;
 
-  const peers = await User.find({
+  const peerQuery = {
     companyId: { $in: [actor.companyId, companyOid] },
     userId: { $ne: actor.userId },
     status: { $ne: 'inactive' },
-  })
-    .select('_id userId username name role companyId company designation department avatar status lastActive')
+    ...(searchFilter || {}),
+  };
+  let peerCursor = User.find(peerQuery)
+    .select('_id userId username name role companyId company phone email designation department avatar status lastActive')
     .populate('companyId', 'name')
-    .lean();
+    .sort({ name: 1 });
+  if (offsetNum > 0) peerCursor = peerCursor.skip(offsetNum);
+  if (limitNum > 0) peerCursor = peerCursor.limit(limitNum);
+
+  const peers = await peerCursor.lean();
 
   const contacts = peers.map((u) => toContactDto(u, false));
 
-  // Company owners/admins can also message Super Admin
+  // Company owners/admins can also message Super Admin (ReGen Support)
   if (actor.isOwnerOrAdmin) {
-    const superAdmins = await SuperAdmin.find({ status: { $ne: 'inactive' } })
-      .select('_id adminId username name role designation department avatar status lastActive')
+    const saQuery = {
+      status: { $ne: 'inactive' },
+      ...(qRaw && !REGEN_SUPPORT_NAME.toLowerCase().includes(qRaw.toLowerCase()) ? searchFilter : {}),
+    };
+    const superAdmins = await SuperAdmin.find(saQuery)
+      .select('_id adminId username name role phone email designation department avatar status lastActive')
       .lean();
     for (const sa of superAdmins) {
       // Avoid duplicate self entry when the SuperAdmin owner account shares the same adminId

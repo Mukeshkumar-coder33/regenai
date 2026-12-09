@@ -6,10 +6,10 @@ import 'package:regen_mobile/features/company/data/company_model.dart';
 
 void main() {
   test('LocationService.getMaxAcceptableAccuracy aligns with backend geofence tiers', () {
-    expect(LocationService.getMaxAcceptableAccuracy(5), 15.0);
-    expect(LocationService.getMaxAcceptableAccuracy(10), 30.0);
-    expect(LocationService.getMaxAcceptableAccuracy(25), 75.0);
-    expect(LocationService.getMaxAcceptableAccuracy(50), 80.0);
+    expect(LocationService.getMaxAcceptableAccuracy(5), 65.0);
+    expect(LocationService.getMaxAcceptableAccuracy(10), 65.0);
+    expect(LocationService.getMaxAcceptableAccuracy(25), 100.0);
+    expect(LocationService.getMaxAcceptableAccuracy(50), 200.0);
   });
 
   test('CompanyModel parses attendanceLocation and geolocationEnabled', () {

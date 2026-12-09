@@ -4,6 +4,11 @@ import { Toaster } from '@/components/ui/sonner';
 import { authFetch, cn, hasUserRole, getUserRoleKey } from '@/lib/utils';
 import { apiFetch } from '@/lib/backendConfig';
 import SuperAdminSubscriptionModule from '../components/modules/SuperAdminSubscriptionModule';
+import SuperAdminHomeModule from '../components/superadmin/SuperAdminHomeModule';
+import SuperAdminCompaniesModule from '../components/superadmin/SuperAdminCompaniesModule';
+import SuperAdminPaymentsModule from '../components/superadmin/SuperAdminPaymentsModule';
+import SuperAdminReportsModule from '../components/superadmin/SuperAdminReportsModule';
+import SuperAdminAnalyticsModule from '../components/superadmin/SuperAdminAnalyticsModule';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -18,7 +23,7 @@ import {
   CheckCircle, XCircle, Search, Filter, ShieldCheck, Activity, Database, Plus,
   UserCog, Lock, Mail, User, Shield, Camera, MapPin, Pencil, Trash2, RefreshCw, Phone, Ban, Unlock, Copy, Download, Home, Eye, EyeOff, Sun, Moon,
   ArrowLeft, ChevronRight, MoreVertical, ArrowLeftRight, AlertTriangle, Calendar,
-  Menu, PanelLeftClose, PanelLeftOpen, X
+  Menu, PanelLeftClose, PanelLeftOpen, X, MessageSquare, FileSpreadsheet
 } from 'lucide-react';
 import { Tooltip as UITooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
@@ -53,6 +58,8 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import Footer from '../components/Footer';
 import CalendarModule from '../components/modules/CalendarModule';
+import SuperAdminSupportModule from '../components/modules/SuperAdminSupportModule';
+import CallManager from '../components/CallManager';
 import { SafeAvatar, SafeCompanyLogo } from '../components/SafeAvatar';
 import CompanyProfileDialog from '../components/modules/CompanyProfileDialog';
 import EmployeeProfileDialog from '../components/modules/EmployeeProfileDialog';
@@ -76,7 +83,7 @@ export const COMPANY_CATEGORIES = {
   healthcare: 'Healthcare',
 };
 
-export const VALID_SA_TABS = ['dashboard', 'companies', 'users', 'calendar', 'payments', 'subscriptions', 'analytics', 'system', 'profile'];
+export const VALID_SA_TABS = ['dashboard', 'companies', 'payments', 'reports', 'analytics', 'support', 'profile', 'users', 'calendar', 'subscriptions', 'system'];
 
 export const getInitialSaTab = () => {
   if (typeof window === 'undefined') return 'dashboard';
@@ -91,6 +98,7 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
   const [loginForm, setLoginForm] = useState({ id: '', password: '' });
   const [showSaPassword, setShowSaPassword] = useState(false);
   const [activeTab, setActiveTab] = useState(getInitialSaTab);
+  const [selectedCompanyIdForDetail, setSelectedCompanyIdForDetail] = useState(null);
   const [sidebarHovered, setSidebarHovered] = useState(false);
   const [sidebarPinned, setSidebarPinned] = useState(false);
   const isSidebarExpanded = sidebarHovered || sidebarPinned;
@@ -540,37 +548,38 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
           )}
         </div>
 
-        {/* Sidebar Nav Items */}
+        {/* Sidebar Nav Items — Exactly 5 Main Navigation Items */}
         <nav className="flex-1 px-2.5 py-4 space-y-1.5 overflow-y-auto overflow-x-hidden">
-          <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'dashboard'} icon={Activity} label="Dashboard" onClick={() => navigateToTab('dashboard')} />
+          <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'dashboard'} icon={Home} label="Home" onClick={() => navigateToTab('dashboard')} />
           <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'companies'} icon={Building2} label="Companies" onClick={() => navigateToTab('companies')} />
-          <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'users'} icon={Users} label="Global Users" onClick={() => navigateToTab('users')} />
-          <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'calendar'} icon={Calendar} label="Calendar" onClick={() => navigateToTab('calendar')} />
           <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'payments'} icon={CreditCard} label="Payments" onClick={() => navigateToTab('payments')} />
-          <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'subscriptions'} icon={CreditCard} label="Subscriptions & Ledger" onClick={() => navigateToTab('subscriptions')} />
+          <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'reports'} icon={FileSpreadsheet} label="Reports" onClick={() => navigateToTab('reports')} />
           <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'analytics'} icon={TrendingUp} label="Analytics" onClick={() => navigateToTab('analytics')} />
-          <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'system'} icon={Settings} label="System Control" onClick={() => navigateToTab('system')} />
-          
           <div className="pt-3 mt-3 border-t border-[#D5E5D7] dark:border-[#203A42] space-y-1.5">
-            <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'profile'} icon={UserCog} label="Account Profile" onClick={() => navigateToTab('profile')} />
-            <SidebarItem isSidebarExpanded={isSidebarExpanded} active={false} icon={Home} label="Switch to EMS App" onClick={async () => {
-              try {
-                const resp = await authFetch('/api/auth/switch-to-ems', { method: 'POST' });
-                if (resp.ok) {
-                  const data = await resp.json();
-                  if (data.token) {
-                    localStorage.setItem('auth_token', data.token);
-                    localStorage.setItem('current_user', data.userId);
+            <SidebarItem
+              isSidebarExpanded={isSidebarExpanded}
+              active={false}
+              icon={ArrowLeftRight}
+              label="Switch to Company"
+              onClick={async () => {
+                try {
+                  const resp = await authFetch('/api/auth/switch-to-ems', { method: 'POST' });
+                  if (resp.ok) {
+                    const data = await resp.json();
+                    if (data.token) {
+                      localStorage.setItem('auth_token', data.token);
+                      localStorage.setItem('current_user', data.userId);
+                    }
                   }
+                } catch (e) {
+                  console.error('Failed to switch to company', e);
                 }
-              } catch (e) {
-                console.error('Failed to switch token', e);
-              }
-              if (typeof window !== 'undefined') {
-                sessionStorage.setItem('portal_view', 'ems');
-                window.location.replace('/?view=ems');
-              }
-            }} />
+                if (typeof window !== 'undefined') {
+                  sessionStorage.setItem('portal_view', 'ems');
+                  window.location.replace('/?view=ems');
+                }
+              }}
+            />
           </div>
         </nav>
 
@@ -613,52 +622,45 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
                   </div>
                   <nav className="flex-1 px-3 space-y-1.5 pt-3 overflow-y-auto">
                     <SheetClose asChild>
-                      <SidebarItem active={activeTab === 'dashboard'} icon={Activity} label="Dashboard" onClick={() => navigateToTab('dashboard')} />
+                      <SidebarItem active={activeTab === 'dashboard'} icon={Home} label="Home" onClick={() => navigateToTab('dashboard')} />
                     </SheetClose>
                     <SheetClose asChild>
                       <SidebarItem active={activeTab === 'companies'} icon={Building2} label="Companies" onClick={() => navigateToTab('companies')} />
                     </SheetClose>
                     <SheetClose asChild>
-                      <SidebarItem active={activeTab === 'users'} icon={Users} label="Global Users" onClick={() => navigateToTab('users')} />
-                    </SheetClose>
-                    <SheetClose asChild>
-                      <SidebarItem active={activeTab === 'calendar'} icon={Calendar} label="Calendar" onClick={() => navigateToTab('calendar')} />
-                    </SheetClose>
-                    <SheetClose asChild>
                       <SidebarItem active={activeTab === 'payments'} icon={CreditCard} label="Payments" onClick={() => navigateToTab('payments')} />
                     </SheetClose>
                     <SheetClose asChild>
-                      <SidebarItem active={activeTab === 'subscriptions'} icon={CreditCard} label="Subscriptions & Ledger" onClick={() => navigateToTab('subscriptions')} />
+                      <SidebarItem active={activeTab === 'reports'} icon={FileSpreadsheet} label="Reports" onClick={() => navigateToTab('reports')} />
                     </SheetClose>
                     <SheetClose asChild>
                       <SidebarItem active={activeTab === 'analytics'} icon={TrendingUp} label="Analytics" onClick={() => navigateToTab('analytics')} />
                     </SheetClose>
-                    <SheetClose asChild>
-                      <SidebarItem active={activeTab === 'system'} icon={Settings} label="System Control" onClick={() => navigateToTab('system')} />
-                    </SheetClose>
                     <div className="pt-3 mt-3 border-t border-[#D5E5D7] dark:border-[#203A42] space-y-1.5">
                       <SheetClose asChild>
-                        <SidebarItem active={activeTab === 'profile'} icon={UserCog} label="Account Profile" onClick={() => navigateToTab('profile')} />
-                      </SheetClose>
-                      <SheetClose asChild>
-                        <SidebarItem active={false} icon={Home} label="Switch to EMS App" onClick={async () => {
-                          try {
-                            const resp = await authFetch('/api/auth/switch-to-ems', { method: 'POST' });
-                            if (resp.ok) {
-                              const data = await resp.json();
-                              if (data.token) {
-                                localStorage.setItem('auth_token', data.token);
-                                localStorage.setItem('current_user', data.userId);
+                        <SidebarItem
+                          active={false}
+                          icon={ArrowLeftRight}
+                          label="Switch to Company"
+                          onClick={async () => {
+                            try {
+                              const resp = await authFetch('/api/auth/switch-to-ems', { method: 'POST' });
+                              if (resp.ok) {
+                                const data = await resp.json();
+                                if (data.token) {
+                                  localStorage.setItem('auth_token', data.token);
+                                  localStorage.setItem('current_user', data.userId);
+                                }
                               }
+                            } catch (e) {
+                              console.error('Failed to switch to company', e);
                             }
-                          } catch (e) {
-                            console.error('Failed to switch token', e);
-                          }
-                          if (typeof window !== 'undefined') {
-                            sessionStorage.setItem('portal_view', 'ems');
-                            window.location.replace('/?view=ems');
-                          }
-                        }} />
+                            if (typeof window !== 'undefined') {
+                              sessionStorage.setItem('portal_view', 'ems');
+                              window.location.replace('/?view=ems');
+                            }
+                          }}
+                        />
                       </SheetClose>
                     </div>
                   </nav>
@@ -667,8 +669,8 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
               {(() => {
                 const tabConfig = {
                   dashboard: {
-                    title: 'Super Admin Dashboard',
-                    subtitle: 'Real-time platform oversight, metrics, and global tenant activity.',
+                    title: 'ReGen',
+                    subtitle: 'Super Admin',
                     icon: Activity,
                   },
                   companies: {
@@ -687,14 +689,19 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
                     icon: Calendar,
                   },
                   payments: {
-                    title: 'Payments & Financials',
-                    subtitle: 'Organization-wide payroll records, financial logs, and billing audits.',
+                    title: 'Payments & Subscription Plans',
+                    subtitle: 'Subscription revenue, company payment records, and plan pricing management.',
                     icon: CreditCard,
                   },
-                  subscriptions: {
-                    title: 'Subscriptions & Ledger',
-                    subtitle: 'Company plans, Razorpay transactions, invoices, and revenue reports.',
-                    icon: CreditCard,
+                  reports: {
+                    title: 'Financial & Subscription Reports',
+                    subtitle: 'Date-based revenue reporting and multi-sheet Excel exports.',
+                    icon: FileSpreadsheet,
+                  },
+                  support: {
+                    title: 'REGEN-SUPPORT Messenger',
+                    subtitle: 'Centralized support messaging across registered companies.',
+                    icon: MessageSquare,
                   },
                   analytics: {
                     title: 'System Analytics',
@@ -750,6 +757,18 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
                   ))}
                 </select>
               </div>
+              <button
+                type="button"
+                onClick={() => navigateToTab('support')}
+                className={cn(
+                  "h-9 px-2.5 rounded-lg border border-border/80 bg-card hover:bg-muted/80 flex items-center gap-1.5 text-xs font-medium text-foreground transition-colors shadow-xs cursor-pointer",
+                  activeTab === 'support' && "border-[#15966A] text-[#087A57] dark:text-[#45CFC0]"
+                )}
+                title="REGEN-SUPPORT Messenger"
+              >
+                <MessageSquare className="w-3.5 h-3.5 text-[#15966A]" />
+                <span className="hidden md:inline">Support</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setTheme(isDark ? 'light' : 'dark')}
@@ -825,40 +844,35 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
           </header>
 
           {activeTab === 'dashboard' && (
-            <TabDashboard 
-              dbUsers={dbUsers} 
-              dbCompanies={dbCompanies} 
-              dbAttendance={dbAttendance} 
-              dbTasks={dbTasks} 
-              dbMessages={dbMessages}
-              dbProjects={dbProjects}
-              profileData={profileData}
-              onNavigate={setActiveTab}
-              setGlobalSearchTerm={setSearchTerm}
-              selectedYear={selectedYear}
+            <SuperAdminHomeModule
+              onNavigate={(tab) => navigateToTab(tab)}
+              onOpenCompany={(cid) => {
+                setSelectedCompanyIdForDetail(cid);
+                navigateToTab('companies');
+              }}
             />
           )}
-          {activeTab === 'companies' && <TabCompanies dbCompanies={dbCompanies} searchTerm={searchTerm} onRefresh={fetchRealData} selectedYear={selectedYear} />}
+          {activeTab === 'companies' && (
+            <SuperAdminCompaniesModule
+              initialCompanyId={selectedCompanyIdForDetail}
+              onClearInitialCompany={() => setSelectedCompanyIdForDetail(null)}
+            />
+          )}
           {activeTab === 'users' && <TabUsers dbUsers={dbUsers} dbCompanies={dbCompanies} searchTerm={searchTerm} onRefresh={fetchRealData} selectedYear={selectedYear} onYearChange={setSelectedYear} profileData={profileData} />}
           {activeTab === 'calendar' && (
             <div className="pb-10">
               <CalendarModule userProfile={profileData} portalType="superadmin" initialUsers={dbUsers} selectedYear={selectedYear} />
             </div>
           )}
-          {activeTab === 'payments' && <TabPayments dbCompanies={dbCompanies} dbUsers={dbUsers} selectedYear={selectedYear} />}
+          {activeTab === 'payments' && <SuperAdminPaymentsModule />}
+          {activeTab === 'reports' && <SuperAdminReportsModule />}
           {activeTab === 'subscriptions' && <SuperAdminSubscriptionModule />}
-          {activeTab === 'analytics' && (
-            <TabAnalytics 
-              dbCompanies={dbCompanies} 
-              dbUsers={dbUsers} 
-              dbAttendance={dbAttendance} 
-              dbTasks={dbTasks} 
-              dbMessages={dbMessages}
-            />
-          )}
+          {activeTab === 'analytics' && <SuperAdminAnalyticsModule />}
+          {activeTab === 'support' && <SuperAdminSupportModule userProfile={profileData} />}
           {activeTab === 'system' && <TabSystem />}
           {activeTab === 'profile' && <TabProfile data={profileData} setData={setProfileData} />}
         </main>
+        <CallManager userProfile={profileData} />
         <Footer />
       </div>
     </div>

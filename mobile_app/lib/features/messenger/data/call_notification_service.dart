@@ -699,7 +699,7 @@ class CallNotificationService {
           importance: Importance.high,
           priority: Priority.high,
           category: AndroidNotificationCategory.message,
-          visibility: NotificationVisibility.private,
+          visibility: NotificationVisibility.public,
           onlyAlertOnce: true,
           autoCancel: true,
           playSound: playSound,

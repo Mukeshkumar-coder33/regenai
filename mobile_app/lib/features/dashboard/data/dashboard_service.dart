@@ -255,14 +255,14 @@ class DashboardService {
   }
 
   /// Delete user / employee from company roster and revoke access (/api/users/:id)
-  Future<void> deleteUser(String id) async {
+  Future<void> deleteUser(String id, {String reason = ''}) async {
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/users/$id');
 
     try {
       final res = await _client
-          .delete(url, headers: headers)
-          .timeout(const Duration(seconds: 12));
+          .delete(url, headers: headers, body: jsonEncode({'reason': reason}))
+          .timeout(const Duration(seconds: 20));
       if (res.statusCode == 200 || res.statusCode == 204) {
         return;
       }

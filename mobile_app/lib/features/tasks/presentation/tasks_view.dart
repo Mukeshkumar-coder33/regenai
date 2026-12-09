@@ -1438,11 +1438,11 @@ class _TasksViewState extends State<TasksView> {
     }
   }
 
-  // Non-admin team members for task assignment
+  // Non-admin team members for task/project assignment
   List<UserModel> get _assignableEmployees {
     return _teamMembers.where((u) {
       final r = u.role.toLowerCase();
-      return r != 'param' && r != 'owner' && r != 'admin';
+      return r != 'param' && r != 'owner';
     }).toList();
   }
 
@@ -1722,7 +1722,7 @@ class _TasksViewState extends State<TasksView> {
         backgroundColor: CeladonColors.background,
         floatingActionButton:
             (_canManage &&
-                _activeMainSegment != 1 &&
+                _activeMainSegment != 0 &&
                 _overviewSelectedProject == null)
             ? Container(
                 decoration: BoxDecoration(
@@ -1738,7 +1738,7 @@ class _TasksViewState extends State<TasksView> {
                 child: FloatingActionButton.extended(
                   heroTag: 'tasks_fab',
                   onPressed: () {
-                    if (_activeMainSegment == 0) {
+                    if (_activeMainSegment == 1) {
                       _showCreateTaskSheet();
                     } else if (_selectedProjectForDetail != null) {
                       _showCreateTaskSheet(
@@ -1756,7 +1756,7 @@ class _TasksViewState extends State<TasksView> {
                     size: 22,
                   ),
                   label: Text(
-                    _activeMainSegment == 0
+                    _activeMainSegment == 1
                         ? 'Add Task'
                         : (_selectedProjectForDetail != null
                               ? 'Add Project Task'
@@ -1806,9 +1806,9 @@ class _TasksViewState extends State<TasksView> {
                             onRefresh: _loadInitialData,
                             color: CeladonColors.primary,
                             child: _activeMainSegment == 0
-                                ? _buildGeneralTasksTab()
+                                ? _buildOverviewTab()
                                 : (_activeMainSegment == 1
-                                      ? _buildOverviewTab()
+                                      ? _buildGeneralTasksTab()
                                       : _buildProjectsTab()),
                           ),
                   ),
@@ -1856,7 +1856,7 @@ class _TasksViewState extends State<TasksView> {
     );
   }
 
-  // 2. Primary Segment Switcher: [General Task] and [Projects]
+  // 2. Primary Segment Switcher: [Overview], [General Tasks], [Projects]
   Widget _buildMainSegmentSwitcher() {
     return Container(
       height: 44,
@@ -1870,20 +1870,20 @@ class _TasksViewState extends State<TasksView> {
         children: [
           Expanded(
             child: _buildSegmentPill(
-              title: 'General Task',
-              icon: Icons.assignment_rounded,
+              title: 'Overview',
+              icon: Icons.dashboard_outlined,
               isSelected: _activeMainSegment == 0,
-              badgeCount: _totalTaskCount,
+              badgeCount: _totalTaskCount + _projects.length,
               onTap: () => setState(() => _activeMainSegment = 0),
             ),
           ),
           const SizedBox(width: 4),
           Expanded(
             child: _buildSegmentPill(
-              title: 'Overview',
-              icon: Icons.dashboard_outlined,
+              title: 'General Tasks',
+              icon: Icons.assignment_rounded,
               isSelected: _activeMainSegment == 1,
-              badgeCount: _totalTaskCount + _projects.length,
+              badgeCount: _totalTaskCount,
               onTap: () => setState(() => _activeMainSegment = 1),
             ),
           ),
@@ -5436,37 +5436,67 @@ class _TasksViewState extends State<TasksView> {
                                 color: CeladonColors.inputBorder,
                               ),
                             ),
-                            child: DropdownButtonHideUnderline(
-                              child: DropdownButton<String>(
-                                value: selectedAssignee,
-                                dropdownColor: CeladonColors.cardBackground,
-                                icon: const Icon(
-                                  Icons.keyboard_arrow_down_rounded,
-                                  color: CeladonColors.textMuted,
-                                ),
-                                isExpanded: true,
-                                items: _assignableEmployees.map((emp) {
-                                  final uId = emp.userId.isNotEmpty
-                                      ? emp.userId
-                                      : emp.id;
-                                  final name = emp.name.isNotEmpty
-                                      ? emp.name
-                                      : emp.username;
-                                  return DropdownMenuItem<String>(
-                                    value: uId,
-                                    child: Text(
-                                      '$name ($uId)',
-                                      style: const TextStyle(
-                                        color: CeladonColors.textPrimary,
-                                        fontSize: 13,
-                                      ),
+                            child: _assignableEmployees.isEmpty
+                                ? Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 10),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        const Expanded(
+                                          child: Text(
+                                            'No eligible employees loaded yet.',
+                                            style: TextStyle(fontSize: 12.5, color: CeladonColors.textMuted),
+                                          ),
+                                        ),
+                                        TextButton(
+                                          onPressed: () async {
+                                            await _loadInitialData();
+                                            setModalState(() {
+                                              if (selectedAssignee == null && _assignableEmployees.isNotEmpty) {
+                                                selectedAssignee = _assignableEmployees.first.userId.isNotEmpty
+                                                    ? _assignableEmployees.first.userId
+                                                    : _assignableEmployees.first.id;
+                                              }
+                                            });
+                                          },
+                                          child: const Text('Reload'),
+                                        ),
+                                      ],
                                     ),
-                                  );
-                                }).toList(),
-                                onChanged: (val) =>
-                                    setModalState(() => selectedAssignee = val),
-                              ),
-                            ),
+                                  )
+                                : DropdownButtonHideUnderline(
+                                    child: DropdownButton<String>(
+                                      value: selectedAssignee,
+                                      hint: const Text('Select Employee', style: TextStyle(fontSize: 13, color: CeladonColors.textMuted)),
+                                      dropdownColor: CeladonColors.cardBackground,
+                                      icon: const Icon(
+                                        Icons.keyboard_arrow_down_rounded,
+                                        color: CeladonColors.textMuted,
+                                      ),
+                                      isExpanded: true,
+                                      items: _assignableEmployees.map((emp) {
+                                        final uId = emp.userId.isNotEmpty
+                                            ? emp.userId
+                                            : emp.id;
+                                        final name = emp.name.isNotEmpty
+                                            ? emp.name
+                                            : emp.username;
+                                        return DropdownMenuItem<String>(
+                                          value: uId,
+                                          child: Text(
+                                            '$name ($uId)',
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: CeladonColors.textPrimary,
+                                              fontSize: 13,
+                                            ),
+                                          ),
+                                        );
+                                      }).toList(),
+                                      onChanged: (val) =>
+                                          setModalState(() => selectedAssignee = val),
+                                    ),
+                                  ),
                           ),
                           const SizedBox(height: 14),
 
@@ -6303,6 +6333,79 @@ class _TasksViewState extends State<TasksView> {
         ),
 
         const SizedBox(height: 14),
+        if (proj.attachments.isNotEmpty) ...[
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: CeladonColors.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Project Documents',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: CeladonColors.textPrimary),
+                ),
+                const SizedBox(height: 6),
+                ...List.generate(proj.attachments.length, (idx) {
+                  final att = proj.attachments[idx];
+                  final name = (att['name'] ?? 'Document').toString();
+                  final sizeKb = ((att['size'] as num? ?? 0) / 1024).toStringAsFixed(1);
+                  return ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.description_outlined, color: CeladonColors.primary),
+                    title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    subtitle: Text('$sizeKb KB', style: const TextStyle(fontSize: 11, color: CeladonColors.textMuted)),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.download_rounded, color: CeladonColors.primary),
+                      tooltip: 'Download',
+                      onPressed: () async {
+                        try {
+                          await AppConfig.ensureReadyForRequest();
+                          final user = await SessionStorage.getUserSession();
+                          final tok = user?.token ?? '';
+                          final uri = Uri.parse('${AppConfig.activeBaseUrl}/api/projects/${proj.id}/attachments/$idx');
+                          final resp = await SharedHttpClient.instance.get(
+                            uri,
+                            headers: {if (tok.isNotEmpty) 'Authorization': 'Bearer $tok'},
+                          );
+                          if (resp.statusCode == 200) {
+                            Directory? dir;
+                            try { dir = await getDownloadsDirectory(); } catch (_) {}
+                            dir ??= await getApplicationDocumentsDirectory();
+                            final outFile = File('${dir.path}/$name');
+                            await outFile.writeAsBytes(resp.bodyBytes, flush: true);
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Saved to ${outFile.path}')),
+                              );
+                            }
+                          } else {
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Download failed (${resp.statusCode})')),
+                              );
+                            }
+                          }
+                        } catch (e) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Error downloading: $e')),
+                            );
+                          }
+                        }
+                      },
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
 
         // 2. Project Details Card (Description, Dates)
         Container(
@@ -6934,7 +7037,7 @@ class _TasksViewState extends State<TasksView> {
   // Create Project Sheet
   void _showCreateProjectSheet() {
     final nameCtrl = TextEditingController();
-    final descCtrl = TextEditingController();
+    final memberSearchCtrl = TextEditingController();
     String priority = 'medium';
     String status = 'active';
     String startDate = DateTime.now().toIso8601String().split('T')[0];
@@ -6943,6 +7046,8 @@ class _TasksViewState extends State<TasksView> {
         .toIso8601String()
         .split('T')[0];
     final Set<String> selectedEmployeeIds = {};
+    final List<Map<String, dynamic>> attachedDocs = [];
+    String memberQuery = '';
 
     showModalBottomSheet(
       context: context,
@@ -7005,154 +7110,251 @@ class _TasksViewState extends State<TasksView> {
                           ),
                           const SizedBox(height: 14),
 
-                          _buildInputLabel('Description'),
-                          _buildDarkTextField(
-                            controller: descCtrl,
-                            hintText: 'Project goals and deliverables...',
-                            maxLines: 2,
+                          // Optional Document Attachment
+                          _buildInputLabel('Project Document (Optional)'),
+                          const SizedBox(height: 4),
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              final files = await FilePicker.pickFiles();
+                              if (files.isNotEmpty) {
+                                final f = files.first;
+                                final bytes = f.path != null ? await File(f.path!).readAsBytes() : null;
+                                if (bytes != null) {
+                                  final ext = (f.extension ?? 'bin').toLowerCase();
+                                  final mime = ext == 'pdf'
+                                      ? 'application/pdf'
+                                      : (ext == 'png' || ext == 'jpg' || ext == 'jpeg')
+                                          ? 'image/$ext'
+                                          : 'application/octet-stream';
+                                  setProjState(() {
+                                    attachedDocs.clear();
+                                    attachedDocs.add({
+                                      'name': f.name,
+                                      'size': bytes.length,
+                                      'type': mime,
+                                      'data': 'data:$mime;base64,${base64Encode(bytes)}',
+                                    });
+                                  });
+                                }
+                              }
+                            },
+                            icon: const Icon(Icons.attach_file_rounded, size: 18, color: CeladonColors.primary),
+                            label: Text(
+                              attachedDocs.isEmpty ? 'Attach Document (PDF, Doc, Image)' : 'Replace Document',
+                              style: const TextStyle(fontSize: 12.5, color: CeladonColors.primaryDark, fontWeight: FontWeight.w600),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              side: const BorderSide(color: CeladonColors.borderSubtleGreen),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
                           ),
-                          const SizedBox(height: 14),
-
-                          _buildInputLabel('Priority'),
-                          Row(
-                            children: ['low', 'medium', 'high', 'urgent'].map((
-                              p,
-                            ) {
-                              final isSel = priority == p;
-                              return Expanded(
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 2,
-                                  ),
-                                  child: InkWell(
-                                    onTap: () =>
-                                        setProjState(() => priority = p),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 8,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: isSel
-                                            ? CeladonColors.primary
-                                            : CeladonColors.inputBackground,
-                                        borderRadius: BorderRadius.circular(10),
-                                        border: Border.all(
-                                          color: isSel
-                                              ? CeladonColors.primary
-                                              : CeladonColors.border,
-                                        ),
-                                      ),
-                                      alignment: Alignment.center,
-                                      child: Text(
-                                        p[0].toUpperCase() + p.substring(1),
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: isSel
-                                              ? FontWeight.w800
-                                              : FontWeight.w600,
-                                          color: isSel
-                                              ? Colors.white
-                                              : CeladonColors.textSecondary,
-                                        ),
-                                      ),
+                          if (attachedDocs.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: CeladonColors.softMint,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: CeladonColors.borderSubtleGreen),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.description_outlined, size: 18, color: CeladonColors.primary),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      '${attachedDocs.first['name']} (${((attachedDocs.first['size'] as int? ?? 0) / 1024).toStringAsFixed(1)} KB)',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: CeladonColors.textPrimary),
                                     ),
                                   ),
-                                ),
-                              );
-                            }).toList(),
-                          ),
+                                  IconButton(
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                    icon: const Icon(Icons.close_rounded, size: 16, color: CeladonColors.error),
+                                    onPressed: () => setProjState(() => attachedDocs.clear()),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 14),
 
-                          // Assign Team Members
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              _buildInputLabel(
-                                'Team Members (${selectedEmployeeIds.length} selected)',
-                              ),
-                              GestureDetector(
-                                onTap: () {
-                                  setProjState(() {
-                                    if (selectedEmployeeIds.length ==
-                                        _assignableEmployees.length) {
-                                      selectedEmployeeIds.clear();
-                                    } else {
-                                      selectedEmployeeIds.addAll(
-                                        _assignableEmployees.map(
-                                          (e) => e.userId.isNotEmpty
-                                              ? e.userId
-                                              : e.id,
+                          // Priority (Left / Smaller) + Team Members (Right / Larger)
+                          LayoutBuilder(
+                            builder: (ctx, box) {
+                              final priorityWidget = Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  _buildInputLabel('Priority'),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: ['low', 'medium', 'high', 'urgent'].map((p) {
+                                      final isSel = priority == p;
+                                      return InkWell(
+                                        onTap: () => setProjState(() => priority = p),
+                                        borderRadius: BorderRadius.circular(10),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                          decoration: BoxDecoration(
+                                            color: isSel ? CeladonColors.primary : CeladonColors.inputBackground,
+                                            borderRadius: BorderRadius.circular(10),
+                                            border: Border.all(
+                                              color: isSel ? CeladonColors.primary : CeladonColors.border,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            p[0].toUpperCase() + p.substring(1),
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: isSel ? FontWeight.w800 : FontWeight.w600,
+                                              color: isSel ? Colors.white : CeladonColors.textSecondary,
+                                            ),
+                                          ),
                                         ),
                                       );
-                                    }
-                                  });
-                                },
-                                child: Text(
-                                  selectedEmployeeIds.length ==
-                                          _assignableEmployees.length
-                                      ? 'Deselect All'
-                                      : 'Select All',
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    color: CeladonColors.primary,
-                                    fontWeight: FontWeight.w700,
+                                    }).toList(),
                                   ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          Container(
-                            height: 140,
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: CeladonColors.inputBackground,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: CeladonColors.inputBorder,
-                              ),
-                            ),
-                            child: ListView(
-                              children: _assignableEmployees.map((emp) {
-                                final uid = emp.userId.isNotEmpty
-                                    ? emp.userId
-                                    : emp.id;
-                                final isSelected = selectedEmployeeIds.contains(
-                                  uid,
-                                );
-                                return CheckboxListTile(
-                                  dense: true,
-                                  value: isSelected,
-                                  activeColor: CeladonColors.primary,
-                                  checkColor: Colors.white,
-                                  title: Text(
-                                    emp.name.isNotEmpty
-                                        ? emp.name
-                                        : emp.username,
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      color: CeladonColors.textPrimary,
+                                ],
+                              );
+
+                              final filteredTeam = _assignableEmployees.where((emp) {
+                                if (memberQuery.isEmpty) return true;
+                                final q = memberQuery.toLowerCase();
+                                return emp.name.toLowerCase().contains(q) ||
+                                    emp.username.toLowerCase().contains(q) ||
+                                    emp.userId.toLowerCase().contains(q);
+                              }).toList();
+
+                              final teamWidget = Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(
+                                        child: _buildInputLabel(
+                                          'Team Members (${selectedEmployeeIds.length})',
+                                        ),
+                                      ),
+                                      GestureDetector(
+                                        onTap: () {
+                                          setProjState(() {
+                                            if (selectedEmployeeIds.length == _assignableEmployees.length) {
+                                              selectedEmployeeIds.clear();
+                                            } else {
+                                              selectedEmployeeIds.addAll(
+                                                _assignableEmployees.map(
+                                                  (e) => e.userId.isNotEmpty ? e.userId : e.id,
+                                                ),
+                                              );
+                                            }
+                                          });
+                                        },
+                                        child: Text(
+                                          selectedEmployeeIds.length == _assignableEmployees.length && _assignableEmployees.isNotEmpty
+                                              ? 'Deselect All'
+                                              : 'Select All',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: CeladonColors.primary,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  TextField(
+                                    controller: memberSearchCtrl,
+                                    onChanged: (v) => setProjState(() => memberQuery = v.trim()),
+                                    style: const TextStyle(fontSize: 12.5, color: CeladonColors.textPrimary),
+                                    decoration: InputDecoration(
+                                      hintText: 'Search employees...',
+                                      isDense: true,
+                                      prefixIcon: const Icon(Icons.search_rounded, size: 16, color: CeladonColors.textMuted),
+                                      filled: true,
+                                      fillColor: CeladonColors.inputBackground,
+                                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(10),
+                                        borderSide: const BorderSide(color: CeladonColors.inputBorder),
+                                      ),
                                     ),
                                   ),
-                                  subtitle: Text(
-                                    emp.role,
-                                    style: const TextStyle(
-                                      fontSize: 10.5,
-                                      color: CeladonColors.textMuted,
+                                  const SizedBox(height: 6),
+                                  Container(
+                                    height: 155,
+                                    padding: const EdgeInsets.all(6),
+                                    decoration: BoxDecoration(
+                                      color: CeladonColors.inputBackground,
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(color: CeladonColors.inputBorder),
                                     ),
+                                    child: filteredTeam.isEmpty
+                                        ? const Center(
+                                            child: Text(
+                                              'No eligible employees found.',
+                                              style: TextStyle(fontSize: 12, color: CeladonColors.textMuted),
+                                            ),
+                                          )
+                                        : ListView(
+                                            children: filteredTeam.map((emp) {
+                                              final uid = emp.userId.isNotEmpty ? emp.userId : emp.id;
+                                              final isSelected = selectedEmployeeIds.contains(uid);
+                                              return CheckboxListTile(
+                                                dense: true,
+                                                contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                                                value: isSelected,
+                                                activeColor: CeladonColors.primary,
+                                                checkColor: Colors.white,
+                                                title: Text(
+                                                  emp.name.isNotEmpty ? emp.name : emp.username,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(fontSize: 12.5, color: CeladonColors.textPrimary),
+                                                ),
+                                                subtitle: Text(
+                                                  emp.role,
+                                                  style: const TextStyle(fontSize: 10.5, color: CeladonColors.textMuted),
+                                                ),
+                                                onChanged: (val) {
+                                                  setProjState(() {
+                                                    if (val == true) {
+                                                      selectedEmployeeIds.add(uid);
+                                                    } else {
+                                                      selectedEmployeeIds.remove(uid);
+                                                    }
+                                                  });
+                                                },
+                                              );
+                                            }).toList(),
+                                          ),
                                   ),
-                                  onChanged: (val) {
-                                    setProjState(() {
-                                      if (val == true) {
-                                        selectedEmployeeIds.add(uid);
-                                      } else {
-                                        selectedEmployeeIds.remove(uid);
-                                      }
-                                    });
-                                  },
+                                ],
+                              );
+
+                              if (box.maxWidth >= 430) {
+                                return Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(flex: 2, child: priorityWidget),
+                                    const SizedBox(width: 12),
+                                    Expanded(flex: 4, child: teamWidget),
+                                  ],
                                 );
-                              }).toList(),
-                            ),
+                              }
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  priorityWidget,
+                                  const SizedBox(height: 12),
+                                  teamWidget,
+                                ],
+                              );
+                            },
                           ),
                           const SizedBox(height: 20),
 
@@ -7198,12 +7400,12 @@ class _TasksViewState extends State<TasksView> {
                                 final newProj = ProjectModel(
                                   id: 'p-${DateTime.now().millisecondsSinceEpoch}',
                                   name: name,
-                                  description: descCtrl.text.trim(),
                                   priority: priority,
                                   status: status,
                                   startDate: startDate,
                                   dueDate: dueDate,
                                   assignedEmployees: assigned,
+                                  attachments: attachedDocs,
                                 );
 
                                 final messenger = ScaffoldMessenger.of(context);

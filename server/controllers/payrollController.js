@@ -33,6 +33,11 @@ import {
   buildExcelWorkbookBuffer,
   getTodayDateStr,
 } from '../utils/reportHelpers.js';
+import {
+  getClearedRangesForCompany,
+  isDateInClearedRanges,
+  isMonthInClearedRanges,
+} from '../utils/reportClearHelper.js';
 
 const DEFAULT_PAYROLL_SETTINGS = {
   checkInTime: '09:30',
@@ -2362,11 +2367,12 @@ export const buildPayrollReportData = async (companyId, queryParams = {}) => {
 
   const targetEmployeeFilter = queryUserId || queryEmployeeId || 'all';
 
-  const [company, earliestPayroll, earliestTx, userLookup] = await Promise.all([
+  const [company, earliestPayroll, earliestTx, userLookup, clearedPayrollRanges] = await Promise.all([
     Company.findById(companyId).select('name code email createdAt').lean(),
     Payroll.findOne({ companyId }).sort({ month: 1 }).select('month').lean(),
     PaymentTransaction.findOne({ companyId }).sort({ paidAt: 1 }).select('paidAt month').lean(),
     buildCompanyUserLookup(companyId),
+    getClearedRangesForCompany(companyId, 'payroll'),
   ]);
 
   const companyName = company?.name || 'Company';
@@ -2799,6 +2805,23 @@ export const buildPayrollReportData = async (companyId, queryParams = {}) => {
     });
   }
 
+  // Exclude non-destructively cleared payroll report ranges
+  if (clearedPayrollRanges.length > 0) {
+    reportItems = reportItems.filter((r) => {
+      const m = String(r.month || r.salaryPeriod || '').slice(0, 7);
+      if (m && isMonthInClearedRanges(m, clearedPayrollRanges)) return false;
+      if (r.lastPaidAt && isDateInClearedRanges(r.lastPaidAt, clearedPayrollRanges)) return false;
+      return true;
+    });
+    transactionRows = transactionRows.filter((t) => {
+      const txDate = normalizeDateOnly(t.paidAt);
+      if (txDate && isDateInClearedRanges(txDate, clearedPayrollRanges)) return false;
+      const m = String(t.month || '').slice(0, 7);
+      if (!txDate && m && isMonthInClearedRanges(m, clearedPayrollRanges)) return false;
+      return true;
+    });
+  }
+
   // Filter by employee, department, payment status, or search
   if (targetEmployeeFilter && targetEmployeeFilter !== 'all') {
     const targetLower = String(targetEmployeeFilter).trim().toLowerCase();
@@ -3077,7 +3100,7 @@ export const sendPayrollReport = async (req, res) => {
       filterParams.month = filterParams.payrollMonth;
     }
     const dateErr = validateReportDates(filterParams);
-    if (dateErr) return res.status(400).json({ message: dateErr });
+    if (!dateErr.valid) return res.status(400).json({ message: dateErr.message });
 
     const report = await buildPayrollReportData(companyId, { ...filterParams, limit: 'all' });
 

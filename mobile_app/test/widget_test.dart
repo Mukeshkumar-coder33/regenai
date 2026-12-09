@@ -95,7 +95,7 @@ class MockDashboardService extends DashboardService {
   }
 
   @override
-  Future<void> deleteUser(String id) async {
+  Future<void> deleteUser(String id, {String reason = ''}) async {
     return;
   }
 
@@ -2953,7 +2953,10 @@ class _FakeMessengerService extends MessengerService {
   });
 
   @override
-  Future<List<MessengerContactModel>> getAuthorizedContacts({required UserModel user}) async =>
+  Future<List<MessengerContactModel>> getAuthorizedContacts({
+    required UserModel user,
+    String query = '',
+  }) async =>
       contacts;
 
   @override

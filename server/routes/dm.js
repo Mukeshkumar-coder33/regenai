@@ -18,7 +18,11 @@ import {
   getUserConversationKey,
   storeUserConversationKey,
   editDirectMessage,
-  deleteDirectMessage
+  deleteDirectMessage,
+  forwardMessages,
+  getSupportDirectory,
+  getOrCreateCompanySupportConversation,
+  broadcastSupportToAllCompanies,
 } from '../controllers/dmController.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -47,8 +51,16 @@ const dmUpload = multer({
 
 const router = express.Router();
 
-// Authorized Contacts (server-enforced role & company scope)
+// Authorized Contacts (server-enforced role & company scope, supports ?q=&limit=&offset=)
 router.get('/contacts', getMessengerContacts);
+
+// Message Forwarding (DM & Team Channel -> 1 or multiple targets)
+router.post('/forward', forwardMessages);
+
+// ReGen Support (Super Admin directory, company-wide support, and batched all-companies broadcast)
+router.get('/support/directory', getSupportDirectory);
+router.post('/support/company-wide', getOrCreateCompanySupportConversation);
+router.post('/support/broadcast', broadcastSupportToAllCompanies);
 
 // Multipart media/video/voice upload & authenticated media download
 router.post('/upload', dmUpload.single('file'), uploadMediaAttachment);

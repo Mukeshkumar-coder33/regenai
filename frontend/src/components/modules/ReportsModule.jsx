@@ -34,6 +34,8 @@ import {
   Users,
   Briefcase,
   ArrowLeft,
+  Trash2,
+  AlertTriangle,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -63,6 +65,8 @@ import {
   useGetAllTasks,
   useGetAllUsers,
   useGetSalesSettings,
+  usePreviewClearCompanyReports,
+  useClearCompanyReports,
 } from '../../hooks/useQueries';
 import SalesReportTab from './SalesReportTab';
 
@@ -200,6 +204,8 @@ export default function ReportsModule({ userProfile }) {
   const {
     data: attendanceReport,
     isLoading: attendanceLoading,
+    isError: attendanceIsError,
+    error: attendanceError,
     refetch: refetchAttendance,
     isFetching: attendanceFetching,
   } = useGetAttendanceReport(attendanceFilter, isAttendanceActive);
@@ -207,6 +213,8 @@ export default function ReportsModule({ userProfile }) {
   const {
     data: payrollReport,
     isLoading: payrollLoading,
+    isError: payrollIsError,
+    error: payrollError,
     refetch: refetchPayroll,
     isFetching: payrollFetching,
   } = useGetPayrollReport(payrollFilter, isPaymentsActive);
@@ -214,12 +222,16 @@ export default function ReportsModule({ userProfile }) {
   const {
     data: schedulesReport,
     isLoading: schedulesLoading,
+    isError: schedulesIsError,
+    error: schedulesError,
     refetch: refetchSchedules,
     isFetching: schedulesFetching,
   } = useGetSchedulesReport(schedulesFilter, isSchedulesActive);
 
   const {
     data: projectReport,
+    isError: projectIsError,
+    error: projectError,
     isFetching: projectReportFetching,
     refetch: refetchProjectReport,
   } = useGetProjectReport(projectsFilter, isProjectsActive);
@@ -233,6 +245,83 @@ export default function ReportsModule({ userProfile }) {
   const sendPayrollMutation = useSendPayrollReport();
   const sendSchedulesMutation = useSendSchedulesReport();
   const sendProjectMutation = useSendProjectReport();
+  const previewClearMutation = usePreviewClearCompanyReports();
+  const clearReportsMutation = useClearCompanyReports();
+
+  const [showClearModal, setShowClearModal] = useState(false);
+  const [showClearConfirmModal, setShowClearConfirmModal] = useState(false);
+  const [clearMode, setClearMode] = useState('range');
+  const [clearFromDate, setClearFromDate] = useState(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`);
+  const [clearToDate, setClearToDate] = useState(todayStr);
+  const [clearYear, setClearYear] = useState(String(now.getFullYear()));
+  const [clearMonth, setClearMonth] = useState(String(now.getMonth() + 1));
+  const [clearPreview, setClearPreview] = useState(null);
+
+  const activeClearCategory = isAttendanceActive
+    ? 'attendance'
+    : isPaymentsActive
+      ? 'payroll'
+      : isSchedulesActive
+        ? 'tasks'
+        : isProjectsActive
+          ? 'projects'
+          : 'sales';
+
+  const activeReportError = isAttendanceActive && attendanceIsError
+    ? attendanceError
+    : isPaymentsActive && payrollIsError
+      ? payrollError
+      : isSchedulesActive && schedulesIsError
+        ? schedulesError
+        : isProjectsActive && projectIsError
+          ? projectError
+          : null;
+
+  const buildClearPayload = () => {
+    if (clearMode === 'range') {
+      return {
+        category: activeClearCategory,
+        startDate: clearFromDate,
+        endDate: clearToDate,
+      };
+    }
+    if (clearMode === 'month') {
+      return {
+        category: activeClearCategory,
+        year: Number(clearYear),
+        month: Number(clearMonth),
+      };
+    }
+    return {
+      category: activeClearCategory,
+      year: Number(clearYear),
+    };
+  };
+
+  const handlePreviewClear = async () => {
+    try {
+      const res = await previewClearMutation.mutateAsync(buildClearPayload());
+      setClearPreview(res);
+    } catch (err) {
+      toast.error(err.message || 'Failed to preview affected records');
+    }
+  };
+
+  const handleConfirmClear = async () => {
+    try {
+      const res = await clearReportsMutation.mutateAsync({
+        ...buildClearPayload(),
+        confirmed: true,
+      });
+      toast.success(res.message || 'Cleared selected report records');
+      setShowClearConfirmModal(false);
+      setShowClearModal(false);
+      setClearPreview(null);
+      handleRefresh();
+    } catch (err) {
+      toast.error(err.message || 'Failed to clear report records');
+    }
+  };
 
   const isRefreshing = attendanceFetching || payrollFetching || schedulesFetching || projectReportFetching;
 
@@ -679,8 +768,38 @@ export default function ReportsModule({ userProfile }) {
             )}
             <span>{exportingExcel ? 'Exporting...' : 'Download Excel (.xlsx)'}</span>
           </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setClearPreview(null);
+              setShowClearModal(true);
+            }}
+            className="rounded-xl text-xs h-9 border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 shadow-2xs gap-1.5"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Clear</span>
+          </Button>
         </div>
       </div>
+
+      {activeReportError && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/50 text-rose-700 dark:text-rose-300 text-xs">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{activeReportError.message || 'Failed to load report data. Please check your connection and try again.'}</span>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={handleRefresh}
+            className="rounded-lg h-7 text-xs border-rose-300 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:text-rose-300 shrink-0"
+          >
+            Retry
+          </Button>
+        </div>
+      )}
 
       {/* 2. Primary Report Selector Tabs */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-1.5 rounded-2xl bg-[#F4F8FA] dark:bg-[#15232D] border border-[#DFE8EC] dark:border-[#2A3D48]">
@@ -2356,6 +2475,198 @@ export default function ReportsModule({ userProfile }) {
               </Button>
             </div>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Clear Reports Range Modal */}
+      <Dialog open={showClearModal} onOpenChange={setShowClearModal}>
+        <DialogContent className="sm:max-w-[460px] max-h-[90dvh] overflow-y-auto rounded-2xl border-[#DFE8EC] dark:border-[#2A3D48] bg-card">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-bold text-[#172B3A] dark:text-[#E8F0F4]">
+              <Trash2 className="w-4 h-4 text-rose-600" />
+              <span>Clear Report Records ({activeClearCategory})</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-[#64748B] dark:text-[#A6B5C0]">
+              Choose a custom date range, month, or year to clear from report views. Original operational data stays preserved.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 pt-2">
+            <div className="flex flex-wrap gap-2">
+              {[
+                { id: 'range', label: 'Date Range' },
+                { id: 'month', label: 'Month' },
+                { id: 'year', label: 'Year' },
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    setClearMode(m.id);
+                    setClearPreview(null);
+                  }}
+                  className={cn(
+                    'px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all',
+                    clearMode === m.id
+                      ? 'bg-[#0D9488] text-white border-[#0D9488]'
+                      : 'border-[#DFE8EC] dark:border-[#2A3D48] text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            {clearMode === 'range' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs font-semibold">From Date</Label>
+                  <Input
+                    type="date"
+                    value={clearFromDate}
+                    onChange={(e) => {
+                      setClearFromDate(e.target.value);
+                      setClearPreview(null);
+                    }}
+                    className="h-9 rounded-xl text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs font-semibold">To Date</Label>
+                  <Input
+                    type="date"
+                    value={clearToDate}
+                    onChange={(e) => {
+                      setClearToDate(e.target.value);
+                      setClearPreview(null);
+                    }}
+                    className="h-9 rounded-xl text-xs"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs font-semibold">Year</Label>
+                  <Select
+                    value={clearYear}
+                    onValueChange={(v) => {
+                      setClearYear(v);
+                      setClearPreview(null);
+                    }}
+                  >
+                    <SelectTrigger className="h-9 rounded-xl text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {yearOptions.map((y) => (
+                        <SelectItem key={y} value={y}>{y}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                {clearMode === 'month' && (
+                  <div className="space-y-1">
+                    <Label className="text-xs font-semibold">Month</Label>
+                    <Select
+                      value={clearMonth}
+                      onValueChange={(v) => {
+                        setClearMonth(v);
+                        setClearPreview(null);
+                      }}
+                    >
+                      <SelectTrigger className="h-9 rounded-xl text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Array.from({ length: 12 }, (_, idx) => String(idx + 1)).map((m) => (
+                          <SelectItem key={m} value={m}>Month {m.padStart(2, '0')}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handlePreviewClear}
+              disabled={previewClearMutation.isPending}
+              className="w-full rounded-xl text-xs h-9"
+            >
+              {previewClearMutation.isPending ? 'Checking affected records...' : 'Preview Affected Records'}
+            </Button>
+
+            {clearPreview && (
+              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 text-xs text-amber-800 dark:text-amber-200 font-medium">
+                {clearPreview.message}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#DFE8EC] dark:border-[#2A3D48]">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowClearModal(false)}
+                className="rounded-xl text-xs h-9"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setShowClearConfirmModal(true)}
+                className="rounded-xl text-xs h-9 bg-rose-600 hover:bg-rose-700 text-white"
+              >
+                Clear Records
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Clear Confirmation Warning Dialog */}
+      <Dialog open={showClearConfirmModal} onOpenChange={setShowClearConfirmModal}>
+        <DialogContent className="sm:max-w-[420px] max-h-[90dvh] overflow-y-auto rounded-2xl border-rose-200 dark:border-rose-800 bg-card">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-bold text-rose-600">
+              <AlertTriangle className="w-5 h-5" />
+              <span>Confirm Report Clear</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-[#172B3A] dark:text-[#E8F0F4] pt-2 leading-relaxed">
+              Are you sure you want to permanently clear the selected report records for this date range? This action cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          {clearPreview && (
+            <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-300">
+              Affected records: {clearPreview.affectedCount ?? 0} ({clearPreview.startDate} to {clearPreview.endDate})
+            </div>
+          )}
+          <div className="flex items-center justify-end gap-2 pt-3">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setShowClearConfirmModal(false)}
+              disabled={clearReportsMutation.isPending}
+              className="rounded-xl text-xs h-9"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleConfirmClear}
+              disabled={clearReportsMutation.isPending}
+              className="rounded-xl text-xs h-9 bg-rose-600 hover:bg-rose-700 text-white"
+            >
+              {clearReportsMutation.isPending ? 'Clearing...' : 'Yes, Clear Records'}
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

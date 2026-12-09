@@ -484,26 +484,27 @@ class PolicyService {
   }
 
   /// 7. Company Owner: Update All Company Profile Details
-  Future<CompanyModel?> updateCompanyDetails({
+  Future<CompanyModel> updateCompanyDetails({
     required String companyId,
     required Map<String, dynamic> updates,
   }) async {
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/company/$companyId');
 
-    try {
-      final res = await _client
-          .put(url, headers: headers, body: jsonEncode(updates))
-          .timeout(const Duration(seconds: 12));
+    final res = await _client
+        .put(url, headers: headers, body: jsonEncode(updates))
+        .timeout(const Duration(seconds: 15));
 
-      if (res.statusCode == 200) {
-        final data = jsonDecode(res.body) as Map<String, dynamic>;
-        return CompanyModel.fromJson(data);
-      }
-      return null;
-    } catch (_) {
-      return null;
+    if (res.statusCode == 200) {
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      return CompanyModel.fromJson(data);
     }
+    String msg = 'Failed to update company (${res.statusCode})';
+    try {
+      final err = jsonDecode(res.body);
+      if (err is Map && err['message'] != null) msg = err['message'].toString();
+    } catch (_) {}
+    throw Exception(msg);
   }
 
   Future<Map<String, dynamic>> verifyAndSaveCompanyGst({

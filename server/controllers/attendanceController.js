@@ -40,6 +40,10 @@ import {
   buildExcelWorkbookBuffer,
   getTodayDateStr,
 } from '../utils/reportHelpers.js';
+import {
+  getClearedRangesForCompany,
+  isDateInClearedRanges,
+} from '../utils/reportClearHelper.js';
 
 export const verifyGeofenceOrThrow = async (companyId, coords, previousActions = []) => {
   if (!companyId) {
@@ -70,7 +74,7 @@ export const verifyGeofenceOrThrow = async (companyId, coords, previousActions =
   const lat = parseStrictCoordinate(coords?.latitude ?? coords?.lat, -90, 90);
   const lon = parseStrictCoordinate(coords?.longitude ?? coords?.lon ?? coords?.lng, -180, 180);
 
-  if (lat === null || lon === null) {
+  if (lat === null || lon === null || (lat === 0 && lon === 0)) {
     const err = new Error('Valid location coordinates (latitude and longitude) are required for attendance actions.');
     err.statusCode = 400;
     err.code = 'INVALID_COORDINATES';
@@ -206,13 +210,28 @@ export const recordAttendance = async (req, res) => {
       const graceMins = Number(settings?.graceMinutes) >= 0 ? Number(settings.graceMinutes) : 0;
       const targetMins = parseTimeToMinutes(checkInTargetStr);
       const targetTotal = (targetMins !== null ? targetMins : (9 * 60 + 30)) + graceMins;
-      if (body.checkIn) {
+      if (body.checkIn && body.status !== 'absent') {
         const actualTotal = parseTimeToMinutes(body.checkIn);
-        if (actualTotal !== null && actualTotal > targetTotal) {
-          body.status = 'late';
+        if (actualTotal !== null) {
+          body.status = actualTotal > targetTotal ? 'late' : 'present';
         }
       }
     } catch (_) {}
+
+    // Prevent duplicate daily Attendance records for the same employee/date before geofence/notifications
+    let existingRecord = null;
+    if (body.companyId && body.userId && body.date) {
+      const cleanDate = String(body.date).trim().split('T')[0];
+      body.date = cleanDate;
+      existingRecord = await Attendance.findOne({
+        companyId: body.companyId,
+        userId: body.userId,
+        date: cleanDate,
+      });
+      if (existingRecord && existingRecord.status !== 'absent' && body.status !== 'absent') {
+        return res.status(200).json(existingRecord);
+      }
+    }
 
     // Geofence verification for check-in action (skip only for explicit absent marking)
     if (body.status !== 'absent') {
@@ -234,25 +253,13 @@ export const recordAttendance = async (req, res) => {
       }];
     }
 
-    // Prevent duplicate daily Attendance records for the same employee/date
     let attendance = null;
-    if (body.companyId && body.userId && body.date) {
-      const cleanDate = String(body.date).trim().split('T')[0];
-      body.date = cleanDate;
-      const existing = await Attendance.findOne({
-        companyId: body.companyId,
-        userId: body.userId,
-        date: cleanDate,
-      });
-      if (existing) {
-        if (existing.status === 'absent' && body.status !== 'absent') {
-          // Employee arrived later after a premature/prior absent record: replace cleanly
-          Object.assign(existing, body, { id: existing.id });
-          attendance = await existing.save();
-        } else {
-          attendance = existing;
-        }
-      }
+    if (existingRecord && existingRecord.status === 'absent' && body.status !== 'absent') {
+      // Employee arrived later after a premature/prior absent record: replace cleanly
+      Object.assign(existingRecord, body, { id: existingRecord.id });
+      attendance = await existingRecord.save();
+    } else if (existingRecord) {
+      attendance = existingRecord;
     }
     if (!attendance) {
       attendance = new Attendance(body);
@@ -502,7 +509,16 @@ export const updateAttendance = async (req, res) => {
       } catch (_) {}
     }
 
-    const { $push: pushOps, ...setFields } = updateData;
+    const {
+      $push: pushOps,
+      actionLocations: _ignoredActionLocs,
+      _id: _ignoredMongoId,
+      createdAt: _ignoredCreatedAt,
+      updatedAt: _ignoredUpdatedAt,
+      companyId: _ignoredCompanyId,
+      userId: _ignoredUserId,
+      ...setFields
+    } = updateData;
     const mongoUpdate = pushOps ? { $set: setFields, $push: pushOps } : setFields;
     const attendance = await Attendance.findOneAndUpdate(filter, mongoUpdate, { new: true });
     if (!attendance) return res.status(404).json({ message: 'Attendance not found' });
@@ -588,7 +604,7 @@ export const buildAttendanceReportData = async (companyId, queryParams = {}) => 
 
   // Fetch company, payroll shift policy, earliest attendance date, and full employee lookup
   const [company, payrollSetting, earliestAtt, userLookup] = await Promise.all([
-    Company.findById(companyId).select('name code email createdAt officeLocation').lean(),
+    Company.findById(companyId).select('name code email createdAt officeLocation attendanceLocation').lean(),
     PayrollSetting.findOne({ companyId }).lean(),
     Attendance.findOne({ companyId }).sort({ date: 1 }).select('date').lean(),
     buildCompanyUserLookup(companyId),
@@ -609,7 +625,11 @@ export const buildAttendanceReportData = async (companyId, queryParams = {}) => 
   const shiftEndMins = parseTimeToMinutes(payrollSetting?.checkOutTime || '18:30');
   const graceMinutes = Number(payrollSetting?.graceMinutes) || 0;
   const requiredHours = Number(payrollSetting?.workingHoursPerDay) || 8;
-  const officeRadius = Number(company?.officeLocation?.radius) || 5;
+  const activeLoc =
+    company?.attendanceLocation && typeof company.attendanceLocation.latitude === 'number'
+      ? company.attendanceLocation
+      : company?.officeLocation;
+  const officeRadius = Number(activeLoc?.radius) || 5;
 
   const attQuery = { companyId };
   if (window.startDate && window.endDate) {
@@ -631,11 +651,15 @@ export const buildAttendanceReportData = async (companyId, queryParams = {}) => 
     holidayQuery.date = { $gte: window.startDate, $lte: window.endDate };
   }
 
-  const [records, leaves, holidays] = await Promise.all([
+  const [rawRecords, leaves, holidays, clearedAttendanceRanges] = await Promise.all([
     Attendance.find(attQuery).sort({ date: -1, checkIn: 1 }).lean(),
     Leave.find(leaveQuery).sort({ startDate: -1 }).lean(),
     Holiday.find(holidayQuery).sort({ date: -1 }).lean(),
+    getClearedRangesForCompany(companyId, 'attendance'),
   ]);
+  const records = clearedAttendanceRanges.length > 0
+    ? rawRecords.filter((r) => !isDateInClearedRanges(r.date, clearedAttendanceRanges))
+    : rawRecords;
 
   const formatTimeDisplay = (timeStr) => {
     if (!timeStr) return '--';
@@ -681,8 +705,11 @@ export const buildAttendanceReportData = async (companyId, queryParams = {}) => 
     const overtimeHours = workedHours > requiredHours ? round2(workedHours - requiredHours) : 0;
     const coords = r.locationCoords || null;
     const hasCoords = coords && typeof coords.latitude === 'number' && typeof coords.longitude === 'number';
+    const jitterTolerance = typeof coords?.accuracy === 'number' && coords.accuracy > 0
+      ? Math.min(coords.accuracy, 25)
+      : 0;
     const locationVerified = hasCoords
-      ? (typeof coords.distance === 'number' ? coords.distance <= officeRadius : true)
+      ? (typeof coords.distance === 'number' ? coords.distance <= (officeRadius + jitterTolerance) : true)
       : false;
 
     const createdMs = r.createdAt ? new Date(r.createdAt).getTime() : 0;
@@ -1208,7 +1235,7 @@ export const sendAttendanceReport = async (req, res) => {
     }
 
     const dateErr = validateReportDates(filterParams);
-    if (dateErr) return res.status(400).json({ message: dateErr });
+    if (!dateErr.valid) return res.status(400).json({ message: dateErr.message });
 
     const report = await buildAttendanceReportData(req.companyId, { ...filterParams, limit: 'all' });
 

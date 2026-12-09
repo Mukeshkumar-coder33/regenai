@@ -7,6 +7,7 @@ import {
   createProjectTask,
   getProjectReport,
   sendProjectReport,
+  downloadProjectAttachment,
 } from '../controllers/projectController.js';
 
 const router = express.Router();
@@ -17,6 +18,7 @@ router.post('/send-report', sendProjectReport);
 
 router.get('/', getProjects);
 router.post('/', createProject);
+router.get('/:id/attachments/:index', downloadProjectAttachment);
 router.put('/:id', updateProject);
 router.delete('/:id', deleteProject);
 router.post('/:id/tasks', createProjectTask);

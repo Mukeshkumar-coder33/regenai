@@ -155,7 +155,16 @@ if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
 
-app.use('/assets', express.static(assetsDir));
+app.use(
+  '/assets',
+  (req, res, next) => {
+    if (/^\/proj-/i.test(req.path)) {
+      return res.status(401).json({ message: 'Authentication required' });
+    }
+    return next();
+  },
+  express.static(assetsDir)
+);
 app.use('/profiles', express.static(profilesDir));
 app.use('/uploads/assets/profiles', express.static(profilesDir));
 app.use('/uploads/profiles', express.static(profilesDir));
@@ -1156,7 +1165,7 @@ app.post('/api/auth/forgot-password/reset', authLimiter, async (req, res) => {
   }
 });
 
-app.post('/api/auth/verify-account-email', authLimiter, async (req, res) => {
+app.post('/api/auth/verify-account-email', verifyToken, authLimiter, async (req, res) => {
   try {
     const actorId = req.user?.userId;
     if (!actorId) return res.status(401).json({ message: 'Unauthorized' });
@@ -1225,7 +1234,7 @@ app.post('/api/auth/verify-account-email', authLimiter, async (req, res) => {
 });
 
 // ─── Authenticated Profile Email Update (Company Owner & Employee) ───
-app.post('/api/auth/profile/email/send-otp', authLimiter, async (req, res) => {
+app.post('/api/auth/profile/email/send-otp', verifyToken, authLimiter, async (req, res) => {
   try {
     const actorId = req.user?.userId;
     if (!actorId) return res.status(401).json({ message: 'Unauthorized' });
@@ -1265,7 +1274,7 @@ app.post('/api/auth/profile/email/send-otp', authLimiter, async (req, res) => {
   }
 });
 
-app.post('/api/auth/profile/email/verify-otp', authLimiter, async (req, res) => {
+app.post('/api/auth/profile/email/verify-otp', verifyToken, authLimiter, async (req, res) => {
   try {
     const actorId = req.user?.userId;
     if (!actorId) return res.status(401).json({ message: 'Unauthorized' });
@@ -1286,7 +1295,7 @@ app.post('/api/auth/profile/email/verify-otp', authLimiter, async (req, res) => 
   }
 });
 
-app.post('/api/auth/profile/email/update', authLimiter, async (req, res) => {
+app.post('/api/auth/profile/email/update', verifyToken, authLimiter, async (req, res) => {
   try {
     const actorId = req.user?.userId;
     if (!actorId) return res.status(401).json({ message: 'Unauthorized' });
@@ -1359,7 +1368,7 @@ app.post('/api/auth/profile/email/update', authLimiter, async (req, res) => {
 });
 
 // ─── Complete Logout (Server-side JWT revocation via tokenVersion) ───
-app.post('/api/auth/logout', async (req, res) => {
+app.post('/api/auth/logout', verifyToken, async (req, res) => {
   try {
     const actorId = req.user?.userId;
     const role = String(req.user?.role || '').toLowerCase();

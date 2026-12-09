@@ -297,29 +297,37 @@ async function removeStalePushToken(token) {
   }
 }
 
-async function resolvePushTargets(userIdentifiers = []) {
+async function resolvePushTargets(userIdentifiers = [], options = {}) {
   const ids = Array.from(new Set(userIdentifiers.map((v) => String(v || '').trim()).filter(Boolean)));
   if (ids.length === 0) return [];
 
+  const targetRole = String(options?.targetRole || '').trim().toLowerCase();
+  const queryUsers = targetRole !== 'param';
+  const querySuperAdmins = targetRole !== 'user';
+
   const objectIds = ids.filter((id) => mongoose.isValidObjectId(id)).map((id) => new mongoose.Types.ObjectId(id));
   const [users, superAdmins] = await Promise.all([
-    User.find({
-      $or: [
-        { userId: { $in: ids } },
-        { StaffId: { $in: ids } },
-        { username: { $in: ids } },
-        ...(objectIds.length ? [{ _id: { $in: objectIds } }] : []),
-      ],
-      status: { $ne: 'inactive' },
-    }).select('userId pushTokens').lean(),
-    SuperAdmin.find({
-      $or: [
-        { adminId: { $in: ids } },
-        { username: { $in: ids } },
-        ...(objectIds.length ? [{ _id: { $in: objectIds } }] : []),
-      ],
-      status: { $ne: 'inactive' },
-    }).select('adminId pushTokens').lean(),
+    queryUsers
+      ? User.find({
+          $or: [
+            { userId: { $in: ids } },
+            { StaffId: { $in: ids } },
+            { username: { $in: ids } },
+            ...(objectIds.length ? [{ _id: { $in: objectIds } }] : []),
+          ],
+          status: { $ne: 'inactive' },
+        }).select('userId pushTokens').lean()
+      : Promise.resolve([]),
+    querySuperAdmins
+      ? SuperAdmin.find({
+          $or: [
+            { adminId: { $in: ids } },
+            { username: { $in: ids } },
+            ...(objectIds.length ? [{ _id: { $in: objectIds } }] : []),
+          ],
+          status: { $ne: 'inactive' },
+        }).select('adminId pushTokens').lean()
+      : Promise.resolve([]),
   ]);
 
   const tokenMap = new Map();
@@ -348,6 +356,8 @@ async function resolvePushTargets(userIdentifiers = []) {
  */
 export async function sendFcmPushToUsers({
   userIds = [],
+  excludeUserIds = [],
+  targetRole = null,
   title = '',
   body = '',
   data = {},
@@ -358,7 +368,24 @@ export async function sendFcmPushToUsers({
   collapseKey = null,
   correlationId = '',
 }) {
-  const targets = await resolvePushTargets(userIds);
+  const excludedIdSet = new Set(
+    (excludeUserIds || [])
+      .map((id) => String(id || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const filteredUserIds = (userIds || []).filter((id) => {
+    const norm = String(id || '').trim().toLowerCase();
+    return norm && !excludedIdSet.has(norm);
+  });
+  let targets = await resolvePushTargets(filteredUserIds, { targetRole });
+  if (excludedIdSet.size > 0 && targets.length > 0) {
+    const excludedTargets = await resolvePushTargets([...excludedIdSet]);
+    const excludedTokenSet = new Set(excludedTargets.map((t) => t.token));
+    targets = targets.filter((t) => {
+      const normUid = String(t.userId || '').trim().toLowerCase();
+      return !excludedIdSet.has(normUid) && !excludedTokenSet.has(t.token);
+    });
+  }
   const sa = loadServiceAccount();
 
   if (!sa) {

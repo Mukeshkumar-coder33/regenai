@@ -16,6 +16,7 @@ import {
   useCreateProjectTask
 } from '../../hooks/useQueries';
 import { useCustomAuth } from '../../hooks/useCustomAuth';
+import { getActiveBackendUrl } from '../../lib/backendConfig';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -52,7 +53,9 @@ import {
   ChevronDown,
   ChevronUp,
   Sparkles,
-  ArrowLeft
+  ArrowLeft,
+  FileText,
+  Download
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
@@ -791,7 +794,7 @@ export default function SchedulesModule({ userProfile }) {
   const deleteProjectMutation = useDeleteProject();
   const createProjectTaskMutation = useCreateProjectTask();
 
-  const [activeSegment, setActiveSegment] = useState('projects'); // 'projects' | 'general'
+  const [activeSegment, setActiveSegment] = useState('overview'); // 'overview' | 'general' | 'projects'
   const [projectSearch, setProjectSearch] = useState('');
   const [projectStatusFilter, setProjectStatusFilter] = useState('all');
   const [isCreateProjectOpen, setIsCreateProjectOpen] = useState(false);
@@ -805,6 +808,7 @@ export default function SchedulesModule({ userProfile }) {
     startDate: new Date().toISOString().split('T')[0],
     dueDate: '',
     assignedEmployees: [],
+    attachments: [],
   });
 
   // Project Task Modal state
@@ -1165,7 +1169,7 @@ export default function SchedulesModule({ userProfile }) {
                     <span>Add Task</span>
                   </Button>
                 </DialogTrigger>
-                <DialogContent className="w-[95vw] max-w-2xl bg-white dark:bg-[#15232D] border-[#DFE8EC] dark:border-[#2A3D48]">
+                <DialogContent className="w-[95vw] max-w-2xl max-h-[90dvh] overflow-y-auto bg-white dark:bg-[#15232D] border-[#DFE8EC] dark:border-[#2A3D48]">
                   <DialogHeader>
                     <DialogTitle className="text-base md:text-lg text-[#172B3A] dark:text-[#E8F0F4]">
                       {editingTask ? 'Edit Task' : 'Add New Task'}
@@ -1317,25 +1321,20 @@ export default function SchedulesModule({ userProfile }) {
         )}
       </div>
 
-      {/* Segment Switcher Tabs: Projects first, then General Tasks */}
+      {/* Segment Switcher Tabs: Overview, General Tasks, Projects */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DFE8EC] dark:border-[#2A3D48] pb-3">
         <div className="flex items-center gap-1.5 p-1 bg-[#F4F8FA] dark:bg-[#15232D] rounded-xl border border-[#DFE8EC] dark:border-[#2A3D48]">
           <button
             type="button"
-            onClick={() => setActiveSegment('projects')}
+            onClick={() => setActiveSegment('overview')}
             className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs md:text-sm font-semibold transition-all ${
-              activeSegment === 'projects'
+              activeSegment === 'overview'
                 ? 'bg-white dark:bg-[#1D303B] text-[#0D9488] dark:text-[#14B8A6] shadow-xs'
                 : 'text-[#64748B] dark:text-[#A6B5C0] hover:text-[#172B3A] dark:hover:text-white'
             }`}
           >
-            <FolderKanban className="w-4 h-4" />
-            <span>Projects</span>
-            <Badge variant="outline" className={`ml-1 text-[10px] h-4.5 px-1.5 ${
-              activeSegment === 'projects' ? 'border-[#0D9488]/30 bg-[#0D9488]/10 text-[#0D9488]' : 'text-muted-foreground'
-            }`}>
-              {projects.length}
-            </Badge>
+            <Layers className="w-4 h-4" />
+            <span>Overview</span>
           </button>
 
           <button
@@ -1355,10 +1354,30 @@ export default function SchedulesModule({ userProfile }) {
               {taskMetrics.total}
             </Badge>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSegment('projects')}
+            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs md:text-sm font-semibold transition-all ${
+              activeSegment === 'projects'
+                ? 'bg-white dark:bg-[#1D303B] text-[#0D9488] dark:text-[#14B8A6] shadow-xs'
+                : 'text-[#64748B] dark:text-[#A6B5C0] hover:text-[#172B3A] dark:hover:text-white'
+            }`}
+          >
+            <FolderKanban className="w-4 h-4" />
+            <span>Projects</span>
+            <Badge variant="outline" className={`ml-1 text-[10px] h-4.5 px-1.5 ${
+              activeSegment === 'projects' ? 'border-[#0D9488]/30 bg-[#0D9488]/10 text-[#0D9488]' : 'text-muted-foreground'
+            }`}>
+              {projects.length}
+            </Badge>
+          </button>
         </div>
 
         <div className="text-xs text-[#64748B] dark:text-[#A6B5C0] hidden sm:block">
-          {activeSegment === 'projects' ? (
+          {activeSegment === 'overview' ? (
+            <span>Task and project progress overview</span>
+          ) : activeSegment === 'projects' ? (
             <span>Collaborative projects with multi-employee task assignment</span>
           ) : (
             <span>Standalone general tasks not bound to a project</span>
@@ -1366,7 +1385,26 @@ export default function SchedulesModule({ userProfile }) {
         </div>
       </div>
 
-      {activeSegment === 'general' ? (
+      {activeSegment === 'overview' ? (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div className="bg-white dark:bg-[#15232D] border border-[#DFE8EC] dark:border-[#2A3D48] rounded-xl p-4 shadow-sm">
+            <p className="text-xs text-[#64748B]">Total General Tasks</p>
+            <p className="text-2xl font-bold text-[#172B3A] dark:text-white mt-1">{taskMetrics.total}</p>
+          </div>
+          <div className="bg-white dark:bg-[#15232D] border border-[#DFE8EC] dark:border-[#2A3D48] rounded-xl p-4 shadow-sm">
+            <p className="text-xs text-[#64748B]">Completed Tasks</p>
+            <p className="text-2xl font-bold text-emerald-600 mt-1">{taskMetrics.completed}</p>
+          </div>
+          <div className="bg-white dark:bg-[#15232D] border border-[#DFE8EC] dark:border-[#2A3D48] rounded-xl p-4 shadow-sm">
+            <p className="text-xs text-[#64748B]">Pending Tasks</p>
+            <p className="text-2xl font-bold text-amber-600 mt-1">{taskMetrics.pending}</p>
+          </div>
+          <div className="bg-white dark:bg-[#15232D] border border-[#DFE8EC] dark:border-[#2A3D48] rounded-xl p-4 shadow-sm">
+            <p className="text-xs text-[#64748B]">Total Projects</p>
+            <p className="text-2xl font-bold text-[#0D9488] mt-1">{projects.length}</p>
+          </div>
+        </div>
+      ) : activeSegment === 'general' ? (
         <div className="space-y-6">
 
       {/* 2. Real-Data KPI Summary Metric Cards */}
@@ -2073,6 +2111,48 @@ export default function SchedulesModule({ userProfile }) {
                             )}
                           </div>
                         )}
+                        {Array.isArray(activeSelectedProject.attachments) && activeSelectedProject.attachments.length > 0 && (
+                          <div className="mt-3 pt-3 border-t border-[#DFE8EC]/80 dark:border-[#2A3D48]/80 space-y-2">
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#A6B5C0]">
+                              Project Documents
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              {activeSelectedProject.attachments.map((att, idx) => (
+                                <button
+                                  key={`${att.name || 'doc'}-${idx}`}
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      const baseUrl = getActiveBackendUrl();
+                                      const token = localStorage.getItem('auth_token');
+                                      const pid = activeSelectedProject.id || activeSelectedProject._id;
+                                      const res = await fetch(`${baseUrl}/api/projects/${pid}/attachments/${idx}`, {
+                                        headers: token ? { Authorization: `Bearer ${token}` } : {},
+                                      });
+                                      if (!res.ok) throw new Error('Download failed');
+                                      const blob = await res.blob();
+                                      const url = URL.createObjectURL(blob);
+                                      const a = document.createElement('a');
+                                      a.href = url;
+                                      a.download = att.name || `document-${idx + 1}`;
+                                      document.body.appendChild(a);
+                                      a.click();
+                                      a.remove();
+                                      URL.revokeObjectURL(url);
+                                    } catch (err) {
+                                      toast.error(err.message || 'Unable to download attachment');
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#0D9488]/10 text-[#0D9488] hover:bg-[#0D9488]/20 border border-[#0D9488]/20 transition-colors"
+                                >
+                                  <FileText className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="max-w-[200px] truncate">{att.name || `Attachment ${idx + 1}`}</span>
+                                  <Download className="w-3.5 h-3.5 shrink-0" />
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </CardHeader>
                     </Card>
 
@@ -2095,6 +2175,48 @@ export default function SchedulesModule({ userProfile }) {
                         <Badge className="bg-[#0D9488]/10 text-[#0D9488] border-[#0D9488]/20 font-bold px-3 py-1">
                           {activeSelectedProjectEmployees.length} Working
                         </Badge>
+                        {Array.isArray(activeSelectedProject.attachments) && activeSelectedProject.attachments.length > 0 && (
+                          <div className="mt-3 pt-3 border-t border-[#DFE8EC]/80 dark:border-[#2A3D48]/80 space-y-2">
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#A6B5C0]">
+                              Project Documents
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              {activeSelectedProject.attachments.map((att, idx) => (
+                                <button
+                                  key={`${att.name || 'doc'}-${idx}`}
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      const baseUrl = getActiveBackendUrl();
+                                      const token = localStorage.getItem('auth_token');
+                                      const pid = activeSelectedProject.id || activeSelectedProject._id;
+                                      const res = await fetch(`${baseUrl}/api/projects/${pid}/attachments/${idx}`, {
+                                        headers: token ? { Authorization: `Bearer ${token}` } : {},
+                                      });
+                                      if (!res.ok) throw new Error('Download failed');
+                                      const blob = await res.blob();
+                                      const url = URL.createObjectURL(blob);
+                                      const a = document.createElement('a');
+                                      a.href = url;
+                                      a.download = att.name || `document-${idx + 1}`;
+                                      document.body.appendChild(a);
+                                      a.click();
+                                      a.remove();
+                                      URL.revokeObjectURL(url);
+                                    } catch (err) {
+                                      toast.error(err.message || 'Unable to download attachment');
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#0D9488]/10 text-[#0D9488] hover:bg-[#0D9488]/20 border border-[#0D9488]/20 transition-colors"
+                                >
+                                  <FileText className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="max-w-[200px] truncate">{att.name || `Attachment ${idx + 1}`}</span>
+                                  <Download className="w-3.5 h-3.5 shrink-0" />
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </CardHeader>
 
                       <CardContent className="p-4 sm:p-5">
@@ -2206,6 +2328,48 @@ export default function SchedulesModule({ userProfile }) {
                             </button>
                           ))}
                         </div>
+                        {Array.isArray(activeSelectedProject.attachments) && activeSelectedProject.attachments.length > 0 && (
+                          <div className="mt-3 pt-3 border-t border-[#DFE8EC]/80 dark:border-[#2A3D48]/80 space-y-2">
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#A6B5C0]">
+                              Project Documents
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              {activeSelectedProject.attachments.map((att, idx) => (
+                                <button
+                                  key={`${att.name || 'doc'}-${idx}`}
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      const baseUrl = getActiveBackendUrl();
+                                      const token = localStorage.getItem('auth_token');
+                                      const pid = activeSelectedProject.id || activeSelectedProject._id;
+                                      const res = await fetch(`${baseUrl}/api/projects/${pid}/attachments/${idx}`, {
+                                        headers: token ? { Authorization: `Bearer ${token}` } : {},
+                                      });
+                                      if (!res.ok) throw new Error('Download failed');
+                                      const blob = await res.blob();
+                                      const url = URL.createObjectURL(blob);
+                                      const a = document.createElement('a');
+                                      a.href = url;
+                                      a.download = att.name || `document-${idx + 1}`;
+                                      document.body.appendChild(a);
+                                      a.click();
+                                      a.remove();
+                                      URL.revokeObjectURL(url);
+                                    } catch (err) {
+                                      toast.error(err.message || 'Unable to download attachment');
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#0D9488]/10 text-[#0D9488] hover:bg-[#0D9488]/20 border border-[#0D9488]/20 transition-colors"
+                                >
+                                  <FileText className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="max-w-[200px] truncate">{att.name || `Attachment ${idx + 1}`}</span>
+                                  <Download className="w-3.5 h-3.5 shrink-0" />
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </CardHeader>
 
                       <CardContent className="p-4 sm:p-5 space-y-3">
@@ -2412,33 +2576,40 @@ export default function SchedulesModule({ userProfile }) {
               />
             </div>
 
-            <VoiceDescriptionInput
-              id="proj-desc"
-              label="Project Description"
-              value={projectFormData.description}
-              onChange={(val) => setProjectFormData({ ...projectFormData, description: val })}
-              placeholder="Outline objectives, deliverables, and scope for this project (type, voice-to-text, or record voice note)..."
-              rows={3}
-            />
+            {/* Optional Document Attachment */}
+            <div className="space-y-1.5">
+              <Label>Project Document (Optional)</Label>
+              <Input
+                type="file"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    setProjectFormData((prev) => ({
+                      ...prev,
+                      attachments: [{ name: file.name, size: file.size, type: file.type, data: reader.result }],
+                    }));
+                  };
+                  reader.readAsDataURL(file);
+                }}
+                className="text-xs"
+              />
+              {(projectFormData.attachments || []).length > 0 && (
+                <div className="flex items-center justify-between text-xs bg-[#F4F8FA] dark:bg-[#1D303B] px-3 py-1.5 rounded-lg border">
+                  <span className="truncate">{projectFormData.attachments[0].name} ({(projectFormData.attachments[0].size / 1024).toFixed(1)} KB)</span>
+                  <button
+                    type="button"
+                    onClick={() => setProjectFormData((prev) => ({ ...prev, attachments: [] }))}
+                    className="text-rose-600 font-semibold ml-2"
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label>Priority</Label>
-                <Select
-                  value={projectFormData.priority}
-                  onValueChange={(val) => setProjectFormData({ ...projectFormData, priority: val })}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="high">High Priority</SelectItem>
-                    <SelectItem value="medium">Medium Priority</SelectItem>
-                    <SelectItem value="low">Low Priority</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
               <div className="space-y-1.5">
                 <Label>Status</Label>
                 <Select
@@ -2455,33 +2626,50 @@ export default function SchedulesModule({ userProfile }) {
                   </SelectContent>
                 </Select>
               </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="proj-start">Start Date *</Label>
-                <Input
-                  id="proj-start"
-                  type="date"
-                  value={projectFormData.startDate}
-                  onChange={(e) => setProjectFormData({ ...projectFormData, startDate: e.target.value })}
-                  required
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="proj-due">Target Due Date</Label>
-                <Input
-                  id="proj-due"
-                  type="date"
-                  value={projectFormData.dueDate}
-                  onChange={(e) => setProjectFormData({ ...projectFormData, dueDate: e.target.value })}
-                />
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="proj-start">Start Date *</Label>
+                  <Input
+                    id="proj-start"
+                    type="date"
+                    value={projectFormData.startDate}
+                    onChange={(e) => setProjectFormData({ ...projectFormData, startDate: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="proj-due">Due Date</Label>
+                  <Input
+                    id="proj-due"
+                    type="date"
+                    value={projectFormData.dueDate}
+                    onChange={(e) => setProjectFormData({ ...projectFormData, dueDate: e.target.value })}
+                  />
+                </div>
               </div>
             </div>
 
-            {/* Team Members Multi-Select Checklist */}
-            <div className="space-y-2 pt-2">
+            {/* 2-Column Layout: Priority (Smaller) + Team Members (Larger) */}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 pt-1">
+              <div className="md:col-span-4 space-y-1.5">
+                <Label>Priority</Label>
+                <Select
+                  value={projectFormData.priority}
+                  onValueChange={(val) => setProjectFormData({ ...projectFormData, priority: val })}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="high">High Priority</SelectItem>
+                    <SelectItem value="medium">Medium Priority</SelectItem>
+                    <SelectItem value="low">Low Priority</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Team Members Multi-Select Checklist */}
+              <div className="md:col-span-8 space-y-2">
               <div className="flex items-center justify-between">
                 <div>
                   <Label className="text-sm font-semibold">Assign Team Members *</Label>
@@ -2554,6 +2742,7 @@ export default function SchedulesModule({ userProfile }) {
               <p className="text-xs text-muted-foreground">
                 Selected: <strong>{projectFormData.assignedEmployees.length}</strong> employee(s)
               </p>
+            </div>
             </div>
 
             <Button

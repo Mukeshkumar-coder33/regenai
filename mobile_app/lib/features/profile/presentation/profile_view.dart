@@ -229,6 +229,9 @@ class _ProfileViewState extends State<ProfileView> {
         return StatefulBuilder(
           builder: (ctx, setSheetState) {
             return Container(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height * 0.90,
+              ),
               padding: EdgeInsets.only(
                 top: 20,
                 left: 24,

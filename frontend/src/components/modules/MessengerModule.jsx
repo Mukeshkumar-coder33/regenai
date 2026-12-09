@@ -7,10 +7,11 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Principal } from '@dfinity/principal';
-import { Send, Paperclip, X, Pencil, Trash2, Search, ChevronUp, ChevronDown, Check, Users, Lock, Video, Mic, Square, AlertCircle, RotateCw, Volume2, MessageSquare } from 'lucide-react';
+import { Send, Paperclip, X, Pencil, Trash2, Search, ChevronUp, ChevronDown, Check, Users, Lock, Video, Mic, Square, AlertCircle, RotateCw, Volume2, MessageSquare, Forward } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import PrivateChatModule from './PrivateChatModule';
+import ForwardMessageModal from './ForwardMessageModal';
 import { getSocket } from '../../hooks/useSocket';
 import EmojiPicker from '../EmojiPicker';
 import VoiceConfirmDialog from '../VoiceConfirmDialog';
@@ -40,6 +41,7 @@ export default function MessengerModule({ userProfile }) {
   // Edit state
   const [editingId, setEditingId] = useState(null);
   const [editContent, setEditContent] = useState('');
+  const [forwardMsg, setForwardMsg] = useState(null);
 
   // Search state
   const [searchOpen, setSearchOpen] = useState(false);
@@ -787,23 +789,44 @@ export default function MessengerModule({ userProfile }) {
                           : 'bg-card border border-border text-foreground rounded-bl-xs'
                       } ${selectionMode && selectedIds.includes(mid) ? 'ring-2 ring-destructive' : ''}`}
                     >
-                      {/* Edit/Delete action buttons – shown on hover */}
-                      {modifiable && !selectionMode && !isEditing && (
-                        <div className="absolute top-1 right-1 hidden group-hover:flex gap-1 bg-card/90 border border-border/60 rounded-lg p-0.5 shadow-xs">
+                      {/* Action buttons – shown on hover */}
+                      {!selectionMode && !isEditing && (
+                        <div className="absolute top-1 right-1 hidden group-hover:flex gap-1 bg-card/90 border border-border/60 rounded-lg p-0.5 shadow-xs z-10">
                           <button
-                            onClick={(e) => { e.stopPropagation(); startEdit(message); }}
+                            onClick={(e) => { e.stopPropagation(); setForwardMsg(message); }}
                             className="rounded p-1 hover:bg-secondary text-muted-foreground hover:text-foreground"
-                            title="Edit"
+                            title="Forward"
                           >
-                            <Pencil className="h-3 w-3" />
+                            <Forward className="h-3 w-3" />
                           </button>
-                          <button
-                            onClick={(e) => { e.stopPropagation(); handleDeleteSingle(mid); }}
-                            className="rounded p-1 hover:bg-destructive/10 text-muted-foreground hover:text-destructive"
-                            title="Delete"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
+                          {modifiable && (
+                            <>
+                              <button
+                                onClick={(e) => { e.stopPropagation(); startEdit(message); }}
+                                className="rounded p-1 hover:bg-secondary text-muted-foreground hover:text-foreground"
+                                title="Edit"
+                              >
+                                <Pencil className="h-3 w-3" />
+                              </button>
+                              <button
+                                onClick={(e) => { e.stopPropagation(); handleDeleteSingle(mid); }}
+                                className="rounded p-1 hover:bg-destructive/10 text-muted-foreground hover:text-destructive"
+                                title="Delete"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+
+                      {message.isForwarded && (
+                        <div className={cn(
+                          "flex items-center gap-1 text-[10px] italic mb-1",
+                          own ? "text-white/80" : "text-muted-foreground"
+                        )}>
+                          <Forward className="h-2.5 w-2.5" />
+                          <span>Forwarded</span>
                         </div>
                       )}
 
@@ -1101,6 +1124,14 @@ export default function MessengerModule({ userProfile }) {
       />
       </>
       )}
+
+      <ForwardMessageModal
+        open={Boolean(forwardMsg)}
+        onClose={() => setForwardMsg(null)}
+        sourceMessage={forwardMsg}
+        sourceType="team"
+        isSuperAdmin={userProfile?.role === 'param'}
+      />
     </div>
   );
 }

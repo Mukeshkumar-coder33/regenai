@@ -121,9 +121,11 @@ export function useDeleteUser() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (id) => {
+    mutationFn: async (payload) => {
       if (!actor) throw new Error('Actor not available');
-      return actor.deleteUser(id);
+      const id = typeof payload === 'object' ? payload.id : payload;
+      const reason = typeof payload === 'object' ? payload.reason : '';
+      return actor.deleteUser(id, reason);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['users'] });
@@ -691,6 +693,79 @@ export function useDeleteDirectMessage() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['dm-messages'] });
       queryClient.invalidateQueries({ queryKey: ['dm-conversations'] });
+    },
+  });
+}
+
+export function useGetMessengerContacts(q = '', options = {}) {
+  const { actor, isFetching } = useActor();
+  return useQuery({
+    queryKey: ['dm-contacts', q],
+    queryFn: async () => {
+      if (!actor) return [];
+      return actor.getMessengerContacts(q);
+    },
+    enabled: !!actor && !isFetching && (options.enabled !== false),
+    staleTime: 15000,
+  });
+}
+
+export function useForwardMessages() {
+  const { actor } = useActor();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload) => {
+      if (!actor) throw new Error('Actor not available');
+      return actor.forwardMessages(payload);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['dm-messages'] });
+      queryClient.invalidateQueries({ queryKey: ['dm-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['messages'] });
+    },
+  });
+}
+
+export function useGetSupportDirectory(q = '', options = {}) {
+  const { actor, isFetching } = useActor();
+  return useQuery({
+    queryKey: ['support-directory', q],
+    queryFn: async () => {
+      if (!actor) return { supportIdentity: 'ReGen Support', companies: [] };
+      return actor.getSupportDirectory(q);
+    },
+    enabled: !!actor && !isFetching && (options.enabled !== false),
+    refetchInterval: 20000,
+  });
+}
+
+export function useGetOrCreateCompanySupport() {
+  const { actor } = useActor();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (companyId) => {
+      if (!actor) throw new Error('Actor not available');
+      return actor.getOrCreateCompanySupport(companyId);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['dm-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['support-directory'] });
+    },
+  });
+}
+
+export function useBroadcastSupport() {
+  const { actor } = useActor();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload) => {
+      if (!actor) throw new Error('Actor not available');
+      return actor.broadcastSupportToAllCompanies(payload);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['dm-conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['support-directory'] });
+      queryClient.invalidateQueries({ queryKey: ['dm-messages'] });
     },
   });
 }
@@ -1355,6 +1430,48 @@ export function useSendAttendanceReport() {
         throw new Error(err.message || 'Failed to send attendance report');
       }
       return res.json();
+    },
+  });
+}
+
+export function usePreviewClearCompanyReports() {
+  return useMutation({
+    mutationFn: async (payload) => {
+      const res = await authFetch('/api/company/reports/clear/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to preview report records');
+      }
+      return res.json();
+    },
+  });
+}
+
+export function useClearCompanyReports() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload) => {
+      const res = await authFetch('/api/company/reports/clear', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to clear report records');
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['attendance', 'report'] });
+      queryClient.invalidateQueries({ queryKey: ['payroll', 'report'] });
+      queryClient.invalidateQueries({ queryKey: ['schedules', 'report'] });
+      queryClient.invalidateQueries({ queryKey: ['projects', 'report'] });
+      queryClient.invalidateQueries({ queryKey: ['sales', 'company'] });
     },
   });
 }

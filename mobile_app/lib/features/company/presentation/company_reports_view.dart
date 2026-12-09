@@ -178,6 +178,359 @@ class _CompanyReportsViewState extends State<CompanyReportsView> {
     }
   }
 
+  String get _activeClearCategory {
+    if (_salesTabSelected) return 'sales';
+    switch (_activeType) {
+      case CompanyReportType.attendance:
+        return 'attendance';
+      case CompanyReportType.payment:
+        return 'payroll';
+      case CompanyReportType.generalTask:
+        return 'tasks';
+      case CompanyReportType.project:
+        return 'projects';
+    }
+  }
+
+  String get _activeClearLabel {
+    if (_salesTabSelected) return 'Sales Reports';
+    switch (_activeType) {
+      case CompanyReportType.attendance:
+        return 'Attendance Reports';
+      case CompanyReportType.payment:
+        return 'Payment Reports';
+      case CompanyReportType.generalTask:
+        return 'General Task Reports';
+      case CompanyReportType.project:
+        return 'Project Reports';
+    }
+  }
+
+  Future<void> _openClearReportsDialog() async {
+    final now = DateTime.now();
+    String mode = 'range'; // 'range' | 'month' | 'year'
+    String fromDate = _rangeStart.isNotEmpty
+        ? _rangeStart
+        : '${now.year}-${now.month.toString().padLeft(2, '0')}-01';
+    String toDate = _rangeEnd.isNotEmpty ? _rangeEnd : _fmtDate(now);
+    int selectedYear = int.tryParse(_selectedYear) ?? now.year;
+    int selectedMonth = now.month;
+    int? previewCount;
+    bool isPreviewing = false;
+    bool isClearing = false;
+    String? dialogError;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          Future<void> runPreview() async {
+            setDialogState(() {
+              isPreviewing = true;
+              dialogError = null;
+            });
+            try {
+              final res = await _service.previewClearReport(
+                category: _activeClearCategory,
+                startDate: mode == 'range' ? fromDate : null,
+                endDate: mode == 'range' ? toDate : null,
+                year: mode == 'range' ? null : selectedYear,
+                month: mode == 'month' ? selectedMonth : null,
+              );
+              setDialogState(() {
+                previewCount = (res['affectedCount'] as num?)?.toInt() ?? 0;
+                isPreviewing = false;
+              });
+            } catch (e) {
+              setDialogState(() {
+                dialogError = e.toString().replaceFirst('AuthException: ', '');
+                isPreviewing = false;
+              });
+            }
+          }
+
+          Future<void> confirmAndClear() async {
+            final confirmed = await showDialog<bool>(
+              context: ctx,
+              builder: (confirmCtx) => AlertDialog(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                title: const Row(
+                  children: [
+                    Icon(Icons.warning_amber_rounded, color: Color(0xFFD94B4B)),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Confirm Report Clear',
+                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Are you sure you want to permanently clear the selected report records for this date range? This action cannot be undone.',
+                      style: TextStyle(fontSize: 13.5, height: 1.45),
+                    ),
+                    if (previewCount != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFDF2F2),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFF5C2C2)),
+                        ),
+                        child: Text(
+                          'Category: $_activeClearLabel • Affected records: $previewCount',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFFB42318),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(confirmCtx).pop(false),
+                    child: const Text('Cancel'),
+                  ),
+                  ElevatedButton(
+                    onPressed: () => Navigator.of(confirmCtx).pop(true),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFD94B4B),
+                      foregroundColor: Colors.white,
+                    ),
+                    child: const Text('Yes, Clear Records'),
+                  ),
+                ],
+              ),
+            );
+            if (confirmed != true) return;
+
+            setDialogState(() {
+              isClearing = true;
+              dialogError = null;
+            });
+            try {
+              final res = await _service.clearReport(
+                category: _activeClearCategory,
+                startDate: mode == 'range' ? fromDate : null,
+                endDate: mode == 'range' ? toDate : null,
+                year: mode == 'range' ? null : selectedYear,
+                month: mode == 'month' ? selectedMonth : null,
+              );
+              if (ctx.mounted) Navigator.of(ctx).pop();
+              if (mounted) {
+                final msg = res['message']?.toString().trim() ?? '';
+                _showSnack(
+                  msg.isNotEmpty ? msg : 'Cleared report records successfully.',
+                );
+                await _loadReport(targetPage: 1);
+              }
+            } catch (e) {
+              setDialogState(() {
+                dialogError = e.toString().replaceFirst('AuthException: ', '');
+                isClearing = false;
+              });
+            }
+          }
+
+          return AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+            title: Row(
+              children: [
+                const Icon(Icons.cleaning_services_rounded, color: Color(0xFFD94B4B), size: 22),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Clear $_activeClearLabel',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Select a custom date range, month, or year to clear from report views.',
+                    style: TextStyle(fontSize: 12.5, color: CeladonColors.textSecondary),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('Date Range'),
+                        selected: mode == 'range',
+                        onSelected: (_) => setDialogState(() {
+                          mode = 'range';
+                          previewCount = null;
+                        }),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Month'),
+                        selected: mode == 'month',
+                        onSelected: (_) => setDialogState(() {
+                          mode = 'month';
+                          previewCount = null;
+                        }),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Year'),
+                        selected: mode == 'year',
+                        onSelected: (_) => setDialogState(() {
+                          mode = 'year';
+                          previewCount = null;
+                        }),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (mode == 'range') ...[
+                    ListTile(
+                      dense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        side: const BorderSide(color: CeladonColors.border),
+                      ),
+                      title: const Text('From Date', style: TextStyle(fontSize: 11)),
+                      subtitle: Text(fromDate, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      trailing: const Icon(Icons.calendar_today_rounded, size: 18),
+                      onTap: () async {
+                        final init = DateTime.tryParse(fromDate) ?? now;
+                        final picked = await showDatePicker(
+                          context: ctx,
+                          initialDate: init,
+                          firstDate: DateTime(2020),
+                          lastDate: DateTime(2035),
+                        );
+                        if (picked != null) {
+                          setDialogState(() {
+                            fromDate = _fmtDate(picked);
+                            previewCount = null;
+                          });
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    ListTile(
+                      dense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        side: const BorderSide(color: CeladonColors.border),
+                      ),
+                      title: const Text('To Date', style: TextStyle(fontSize: 11)),
+                      subtitle: Text(toDate, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      trailing: const Icon(Icons.calendar_today_rounded, size: 18),
+                      onTap: () async {
+                        final init = DateTime.tryParse(toDate) ?? now;
+                        final picked = await showDatePicker(
+                          context: ctx,
+                          initialDate: init,
+                          firstDate: DateTime(2020),
+                          lastDate: DateTime(2035),
+                        );
+                        if (picked != null) {
+                          setDialogState(() {
+                            toDate = _fmtDate(picked);
+                            previewCount = null;
+                          });
+                        }
+                      },
+                    ),
+                  ] else ...[
+                    DropdownButtonFormField<int>(
+                      value: selectedYear,
+                      decoration: const InputDecoration(labelText: 'Year', isDense: true),
+                      items: [now.year + 1, now.year, now.year - 1, now.year - 2, now.year - 3]
+                          .map((y) => DropdownMenuItem(value: y, child: Text('$y')))
+                          .toList(),
+                      onChanged: (v) => setDialogState(() {
+                        if (v != null) selectedYear = v;
+                        previewCount = null;
+                      }),
+                    ),
+                    if (mode == 'month') ...[
+                      const SizedBox(height: 8),
+                      DropdownButtonFormField<int>(
+                        value: selectedMonth,
+                        decoration: const InputDecoration(labelText: 'Month', isDense: true),
+                        items: List.generate(12, (i) => i + 1)
+                            .map((m) => DropdownMenuItem(
+                                  value: m,
+                                  child: Text(m.toString().padLeft(2, '0')),
+                                ))
+                            .toList(),
+                        onChanged: (v) => setDialogState(() {
+                          if (v != null) selectedMonth = v;
+                          previewCount = null;
+                        }),
+                      ),
+                    ],
+                  ],
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: isPreviewing ? null : runPreview,
+                    icon: isPreviewing
+                        ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.visibility_outlined, size: 16),
+                    label: Text(isPreviewing ? 'Checking records...' : 'Preview Affected Records'),
+                  ),
+                  if (previewCount != null) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFF8E1),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFFFE082)),
+                      ),
+                      child: Text(
+                        '$previewCount report record(s) will be cleared for this range.',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                  if (dialogError != null) ...[
+                    const SizedBox(height: 8),
+                    Text(dialogError!, style: const TextStyle(color: Color(0xFFD94B4B), fontSize: 12)),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: isClearing ? null : () => Navigator.of(ctx).pop(),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: isClearing ? null : confirmAndClear,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFD94B4B),
+                  foregroundColor: Colors.white,
+                ),
+                child: Text(isClearing ? 'Clearing...' : 'Clear'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   void _switchReportType(CompanyReportType type) {
     if (!_salesTabSelected && _activeType == type) return;
     setState(() {
@@ -368,6 +721,20 @@ class _CompanyReportsViewState extends State<CompanyReportsView> {
                 const SizedBox(height: 12),
                 _buildReportTypeTabs(),
                 const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: OutlinedButton.icon(
+                    onPressed: _openClearReportsDialog,
+                    icon: const Icon(Icons.cleaning_services_rounded, size: 15, color: Color(0xFFD94B4B)),
+                    label: const Text('Clear Sales Reports', style: TextStyle(fontSize: 12, color: Color(0xFFD94B4B), fontWeight: FontWeight.w700)),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: Color(0xFFF5C2C2)),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
               ],
             ),
           ),
@@ -940,33 +1307,53 @@ class _CompanyReportsViewState extends State<CompanyReportsView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(
-          width: double.infinity,
-          child: ElevatedButton.icon(
-            onPressed: _isExporting ? null : _exportExcel,
-            icon: _isExporting
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : const Icon(Icons.download_rounded, size: 18),
-            label: Text(
-              _isExporting ? 'Generating Excel...' : 'Download Excel (.xlsx)',
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-            ),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: CeladonColors.primary,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
+        Row(
+          children: [
+            Expanded(
+              child: ElevatedButton.icon(
+                onPressed: _isExporting ? null : _exportExcel,
+                icon: _isExporting
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.download_rounded, size: 18),
+                label: Text(
+                  _isExporting ? 'Generating Excel...' : 'Download Excel (.xlsx)',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: CeladonColors.primary,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
               ),
             ),
-          ),
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              onPressed: _openClearReportsDialog,
+              icon: const Icon(Icons.cleaning_services_rounded, size: 17, color: Color(0xFFD94B4B)),
+              label: const Text(
+                'Clear',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFFD94B4B)),
+              ),
+              style: OutlinedButton.styleFrom(
+                side: const BorderSide(color: Color(0xFFF5C2C2)),
+                backgroundColor: const Color(0xFFFDF2F2),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ],
         ),
         if (_lastDownloadedExcel != null) ...[
           const SizedBox(height: 8),

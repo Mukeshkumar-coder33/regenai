@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
@@ -131,6 +132,7 @@ class AttendanceService {
     String? workMode,
     String? status,
     String? checkInTargetTime,
+    int graceMinutes = 0,
     DateTime? locationTimestamp,
     bool isMock = false,
   }) async {
@@ -146,7 +148,9 @@ class AttendanceService {
     final parts = targetTimeStr.trim().split(':');
     final targetH = int.tryParse(parts[0]) ?? 9;
     final targetM = (parts.length > 1) ? (int.tryParse(parts[1]) ?? 30) : 30;
-    if (now.hour > targetH || (now.hour == targetH && now.minute > targetM)) {
+    final nowMins = now.hour * 60 + now.minute;
+    final cutoffMins = targetH * 60 + targetM + (graceMinutes > 0 ? graceMinutes : 0);
+    if (nowMins > cutoffMins) {
       determinedStatus = 'late';
     }
 
@@ -167,8 +171,15 @@ class AttendanceService {
     });
 
     try {
-      final res = await _client.post(url, headers: headers, body: body).timeout(const Duration(seconds: 12));
-      final dynamic data = jsonDecode(res.body);
+      final res = await _client.post(url, headers: headers, body: body).timeout(const Duration(seconds: 15));
+      dynamic data;
+      try {
+        data = jsonDecode(res.body);
+      } on FormatException {
+        throw GeofenceException(
+          message: 'Server returned an invalid response (${res.statusCode}). Please check server connectivity.',
+        );
+      }
 
       if (res.statusCode == 200 || res.statusCode == 201) {
         return AttendanceModel.fromJson(data as Map<String, dynamic>);
@@ -185,6 +196,8 @@ class AttendanceService {
         distance: dist,
         maxAllowedDistance: maxDist,
       );
+    } on TimeoutException {
+      throw const GeofenceException(message: 'Request timed out while verifying attendance. Please retry.');
     } on SocketException {
       throw const GeofenceException(message: 'Server unreachable. Please check connection.');
     }
@@ -213,8 +226,15 @@ class AttendanceService {
     });
 
     try {
-      final res = await _client.put(url, headers: headers, body: body).timeout(const Duration(seconds: 12));
-      final dynamic data = jsonDecode(res.body);
+      final res = await _client.put(url, headers: headers, body: body).timeout(const Duration(seconds: 15));
+      dynamic data;
+      try {
+        data = jsonDecode(res.body);
+      } on FormatException {
+        throw GeofenceException(
+          message: 'Server returned an invalid response (${res.statusCode}). Please check server connectivity.',
+        );
+      }
 
       if (res.statusCode == 200) {
         return AttendanceModel.fromJson(data as Map<String, dynamic>);
@@ -231,6 +251,8 @@ class AttendanceService {
         distance: dist,
         maxAllowedDistance: maxDist,
       );
+    } on TimeoutException {
+      throw const GeofenceException(message: 'Request timed out while verifying attendance. Please retry.');
     } on SocketException {
       throw const GeofenceException(message: 'Server unreachable. Please check connection.');
     }
@@ -283,6 +305,8 @@ class AttendanceService {
         distance: dist,
         maxAllowedDistance: maxDist,
       );
+    } on TimeoutException {
+      throw const GeofenceException(message: 'Request timed out while verifying attendance. Please retry.');
     } on SocketException {
       throw const GeofenceException(message: 'Server unreachable. Please check connection.');
     }
@@ -335,6 +359,8 @@ class AttendanceService {
         distance: dist,
         maxAllowedDistance: maxDist,
       );
+    } on TimeoutException {
+      throw const GeofenceException(message: 'Request timed out while verifying attendance. Please retry.');
     } on SocketException {
       throw const GeofenceException(message: 'Server unreachable. Please check connection.');
     }

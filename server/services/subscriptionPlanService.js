@@ -1,5 +1,7 @@
 import Company from '../models/Company.js';
 import User from '../models/User.js';
+import SubscriptionPlanConfig from '../models/SubscriptionPlanConfig.js';
+import SubscriptionAuditLog from '../models/SubscriptionAuditLog.js';
 
 export const SUBSCRIPTION_PLANS = {
   trial: {
@@ -101,12 +103,187 @@ export function addMonthsCalendar(date, months = 1) {
   );
 }
 
-export function computePeriodEnd(planCode, startDate = new Date()) {
-  if (planCode === 'trial') return addDays(startDate, 30);
-  if (planCode === 'yearly') return addDays(startDate, 365);
-  if (planCode === 'three_year') return addYearsCalendar(startDate, 3);
+export function computePeriodEnd(planCode, startDate = new Date(), planConfig = null) {
+  if (planCode === 'trial') {
+    const days = Number(planConfig?.durationDays || SUBSCRIPTION_PLANS.trial.durationDays || 30);
+    return addDays(startDate, days);
+  }
+  if (planCode === 'yearly') {
+    const days = Number(planConfig?.durationDays || SUBSCRIPTION_PLANS.yearly.durationDays || 365);
+    return addDays(startDate, days);
+  }
+  if (planCode === 'three_year') {
+    const years = Number(planConfig?.durationYears || SUBSCRIPTION_PLANS.three_year.durationYears || 3);
+    return addYearsCalendar(startDate, years);
+  }
   if (planCode === 'monthly') return addMonthsCalendar(startDate, 1);
   throw new Error(`Unknown plan code: ${planCode}`);
+}
+
+export async function ensureDefaultPlanConfigs() {
+  const codes = Object.keys(SUBSCRIPTION_PLANS);
+  for (const code of codes) {
+    const existing = await SubscriptionPlanConfig.findOne({ planCode: code, isActive: true }).lean();
+    if (!existing) {
+      const def = SUBSCRIPTION_PLANS[code];
+      await SubscriptionPlanConfig.create({
+        planCode: def.code,
+        version: 1,
+        name: def.name,
+        planType: def.planType,
+        baseFee: def.baseFee,
+        perEmployeeFee: def.perEmployeeFee,
+        durationDays: def.durationDays || null,
+        durationYears: def.durationYears || null,
+        durationLabel: def.durationLabel,
+        minEmployees: def.minEmployees || 0,
+        maxEmployees: null,
+        unlimitedEmployees: def.unlimitedEmployees !== false,
+        isFree: Boolean(def.isFree),
+        description: def.description,
+        isActive: true,
+        effectiveFrom: new Date(),
+        updatedBy: 'system',
+        updatedByName: 'System Default',
+        changeReason: 'Initial default plan configuration',
+      });
+    }
+  }
+}
+
+export async function getActivePlanConfig(planCode) {
+  const def = SUBSCRIPTION_PLANS[planCode];
+  if (!def) return null;
+  await ensureDefaultPlanConfigs();
+  const cfg = await SubscriptionPlanConfig.findOne({ planCode, isActive: true })
+    .sort({ version: -1 })
+    .lean();
+  if (!cfg) return { ...def, code: def.code, version: 1 };
+  return {
+    ...def,
+    ...cfg,
+    code: cfg.planCode,
+  };
+}
+
+export async function getAllActivePlanConfigs() {
+  await ensureDefaultPlanConfigs();
+  const configs = await SubscriptionPlanConfig.find({ isActive: true })
+    .sort({ version: -1 })
+    .lean();
+  const byCode = new Map();
+  for (const c of configs) {
+    if (!byCode.has(c.planCode)) byCode.set(c.planCode, c);
+  }
+  return ['trial', 'monthly', 'yearly', 'three_year'].map((code) => {
+    const def = SUBSCRIPTION_PLANS[code];
+    const cfg = byCode.get(code);
+    return cfg ? { ...def, ...cfg, code } : { ...def, version: 1 };
+  });
+}
+
+export async function updatePlanConfigVersion({
+  planCode,
+  baseFee,
+  perEmployeeFee,
+  durationDays,
+  durationYears,
+  maxEmployees,
+  description,
+  actorId,
+  actorName,
+  changeReason,
+}) {
+  const def = SUBSCRIPTION_PLANS[planCode];
+  if (!def) throw new Error(`Invalid subscription plan: ${planCode}`);
+  await ensureDefaultPlanConfigs();
+
+  const current = await SubscriptionPlanConfig.findOne({ planCode, isActive: true }).sort({ version: -1 });
+  const prevBase = Number(current?.baseFee ?? def.baseFee ?? 0);
+  const prevPerEmp = Number(current?.perEmployeeFee ?? def.perEmployeeFee ?? 0);
+
+  const nextBase = baseFee !== undefined && baseFee !== null ? Number(baseFee) : prevBase;
+  const nextPerEmp = perEmployeeFee !== undefined && perEmployeeFee !== null ? Number(perEmployeeFee) : prevPerEmp;
+  if (!Number.isFinite(nextBase) || nextBase < 0) {
+    throw new Error('Base fee must be a valid non-negative number');
+  }
+  if (!Number.isFinite(nextPerEmp) || nextPerEmp < 0) {
+    throw new Error('Per-employee fee must be a valid non-negative number');
+  }
+  if (planCode === 'trial' && (nextBase !== 0 || nextPerEmp !== 0)) {
+    throw new Error('Free Trial plan pricing must remain ₹0');
+  }
+
+  const nextDays =
+    durationDays !== undefined && durationDays !== null && durationDays !== ''
+      ? Math.max(1, Math.round(Number(durationDays)))
+      : (current?.durationDays ?? def.durationDays ?? null);
+  const nextYears =
+    durationYears !== undefined && durationYears !== null && durationYears !== ''
+      ? Math.max(1, Math.round(Number(durationYears)))
+      : (current?.durationYears ?? def.durationYears ?? null);
+  const nextMaxEmp =
+    maxEmployees === null || maxEmployees === ''
+      ? null
+      : maxEmployees !== undefined
+      ? Math.max(1, Math.round(Number(maxEmployees)))
+      : (current?.maxEmployees ?? null);
+
+  let nextDurationLabel = current?.durationLabel || def.durationLabel;
+  if (planCode === 'trial' && nextDays) nextDurationLabel = `${nextDays} Days`;
+  if (planCode === 'yearly' && nextDays) nextDurationLabel = `${nextDays} Days`;
+  if (planCode === 'three_year' && nextYears) nextDurationLabel = `${nextYears} Years`;
+
+  const nextVersion = Number(current?.version || 0) + 1;
+  if (current) {
+    await SubscriptionPlanConfig.updateMany({ planCode, isActive: true }, { $set: { isActive: false } });
+  }
+
+  const created = await SubscriptionPlanConfig.create({
+    planCode,
+    version: nextVersion,
+    name: current?.name || def.name,
+    planType: def.planType,
+    baseFee: nextBase,
+    perEmployeeFee: nextPerEmp,
+    durationDays: nextDays,
+    durationYears: nextYears,
+    durationLabel: nextDurationLabel,
+    minEmployees: def.minEmployees || 0,
+    maxEmployees: nextMaxEmp,
+    unlimitedEmployees: nextMaxEmp == null ? (def.unlimitedEmployees !== false) : false,
+    isFree: Boolean(def.isFree),
+    description: description !== undefined ? String(description) : (current?.description || def.description),
+    isActive: true,
+    effectiveFrom: new Date(),
+    updatedBy: String(actorId || 'param'),
+    updatedByName: String(actorName || actorId || 'Super Admin'),
+    changeReason: String(changeReason || 'Super Admin pricing update'),
+    previousVersionId: current?._id || null,
+  });
+
+  await SubscriptionAuditLog.create({
+    actorId: String(actorId || 'param'),
+    actorRole: 'param',
+    action: 'PLAN_PRICING_UPDATED',
+    targetType: 'SubscriptionPlanConfig',
+    targetId: created._id.toString(),
+    details: {
+      planCode,
+      previousVersion: current?.version || 0,
+      newVersion: nextVersion,
+      previousBaseFee: prevBase,
+      newBaseFee: nextBase,
+      previousPerEmployeeFee: prevPerEmp,
+      newPerEmployeeFee: nextPerEmp,
+      durationDays: nextDays,
+      durationYears: nextYears,
+      maxEmployees: nextMaxEmp,
+      changeReason: created.changeReason,
+    },
+  });
+
+  return created.toObject();
 }
 
 /**
@@ -133,15 +310,15 @@ export async function getEnrolledEmployeeCount(companyOrId) {
 }
 
 export async function calculatePlanPricing(planCode, companyOrId) {
-  const plan = SUBSCRIPTION_PLANS[planCode];
+  const plan = await getActivePlanConfig(planCode);
   if (!plan) {
     throw new Error(`Invalid subscription plan: ${planCode}`);
   }
 
   const employeeCount = await getEnrolledEmployeeCount(companyOrId);
 
-  if (plan.code === 'monthly') {
-    if (employeeCount < 1) {
+  if (plan.code === 'monthly' || Number(plan.perEmployeeFee || 0) > 0) {
+    if (plan.code === 'monthly' && employeeCount < 1) {
       return {
         plan,
         employeeCount,
@@ -153,8 +330,8 @@ export async function calculatePlanPricing(planCode, companyOrId) {
         ineligibleReason: 'At least 1 enrolled active employee (excluding company owner) is required for the Monthly Plan.',
       };
     }
-    const employeeCharge = employeeCount * plan.perEmployeeFee;
-    const totalAmount = plan.baseFee + employeeCharge;
+    const employeeCharge = employeeCount * Number(plan.perEmployeeFee || 0);
+    const totalAmount = Number(plan.baseFee || 0) + employeeCharge;
     return {
       plan,
       employeeCount,

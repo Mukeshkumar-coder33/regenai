@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   useGetAllUsers,
+  useGetMessengerContacts,
   useGetMyConversations,
   useGetConversationMessages,
   useGetOrCreateConversation,
@@ -23,7 +24,7 @@ import { resolveMediaUrl } from '@/lib/backendConfig';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
   Send, Paperclip, X, ArrowLeft, Search, ShieldCheck, Lock, Pencil, Trash2, Check,
-  MessageSquare, ChevronUp, ChevronDown, Users, Phone, Video, Mic, Square, AlertCircle, RotateCw, Volume2
+  MessageSquare, ChevronUp, ChevronDown, Users, Phone, Video, Mic, Square, AlertCircle, RotateCw, Volume2, Forward
 } from 'lucide-react';
 
 import { toast } from 'sonner';
@@ -36,6 +37,7 @@ import { stopMediaStream, parseMediaError } from '../../lib/mediaUtils';
 import EmojiPicker from '../EmojiPicker';
 import VoiceConfirmDialog from '../VoiceConfirmDialog';
 import VideoRecordDialog from '../VideoRecordDialog';
+import ForwardMessageModal from './ForwardMessageModal';
 
 const EMPTY_ARRAY = [];
 
@@ -43,6 +45,7 @@ export default function PrivateChatModule({ userProfile }) {
   const { identity } = useCustomAuth();
   const { actor } = useActor();
   const { data: users = EMPTY_ARRAY, isLoading: usersLoading } = useGetAllUsers();
+  const { data: messengerContacts = EMPTY_ARRAY } = useGetMessengerContacts();
   const { data: conversations = EMPTY_ARRAY, isLoading: convosLoading, refetch: refetchConvos } = useGetMyConversations();
   const getOrCreate = useGetOrCreateConversation();
   const sendDM = useSendDirectMessage();
@@ -57,6 +60,7 @@ export default function PrivateChatModule({ userProfile }) {
   const [files, setFiles] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [contactSearch, setContactSearch] = useState('');
+  const [forwardMsg, setForwardMsg] = useState(null);
   const [sharedKey, setSharedKey] = useState(null);
   const [e2eReady, setE2eReady] = useState(false);
   const bottomRef = useRef(null);
@@ -540,10 +544,18 @@ export default function PrivateChatModule({ userProfile }) {
   // Resolve peer user from a conversation
   const getPeer = useCallback((convo) => {
     if (!convo) return null;
+    if (convo.scope === 'company_support' && convo.otherUser) {
+      return convo.otherUser;
+    }
     const peerId = getConvoPeerId(convo, myId);
-    if (!peerId) return null;
-    return users.find(u => toIdText(u?.userId || u?.id) === peerId) || { userId: peerId, name: peerId };
-  }, [users, myId, getConvoPeerId, toIdText]);
+    if (!peerId) return convo.otherUser || null;
+    return (
+      messengerContacts.find(u => toIdText(u?.userId || u?.id) === peerId) ||
+      users.find(u => toIdText(u?.userId || u?.id) === peerId) ||
+      convo.otherUser ||
+      { userId: peerId, name: peerId }
+    );
+  }, [users, messengerContacts, myId, getConvoPeerId, toIdText]);
 
   const normalizeAvatar = (avatar) => {
     if (!avatar) return '';
@@ -552,7 +564,7 @@ export default function PrivateChatModule({ userProfile }) {
 
   // ─── E2E Key Exchange ──────────────────────────────────────────
   useEffect(() => {
-    if (!activeConvoId || !activeConvo) {
+    if (!activeConvoId || !activeConvo || activeConvo.isGroup || activeConvo.scope === 'company_support') {
       setSharedKey((prev) => (prev === null ? prev : null));
       setE2eReady((prev) => (prev === false ? prev : false));
       return;
@@ -917,34 +929,30 @@ export default function PrivateChatModule({ userProfile }) {
     }
   }, [currentMatchIndex, searchMatches]);
 
-  // Contact list — company users excluding self
+  // Contact list — all authorized company users + ReGen Support (for owners) excluding self
   const contactList = useMemo(() => {
+    const sourceContacts = messengerContacts.length > 0 ? messengerContacts : users;
     const myCompanyId = String(userProfile?.companyId?._id || userProfile?.companyId || '');
-    let filtered = users.filter(u => {
+    let filtered = sourceContacts.filter(u => {
       const uid = toIdText(u.userId || u.id || u._id);
       if (uid && uid === myId) return false;
-      if (myCompanyId) {
+      if (messengerContacts.length === 0 && myCompanyId) {
         const uCoId = String(u.companyId?._id || u.companyId || '');
         if (uCoId && uCoId !== myCompanyId) return false;
       }
       if (contactSearch) {
         const term = contactSearch.toLowerCase();
         return (u.name || '').toLowerCase().includes(term) ||
-               (u.username || '').toLowerCase().includes(term);
+               (u.username || '').toLowerCase().includes(term) ||
+               (u.phone || u.phoneNumber || '').toLowerCase().includes(term) ||
+               (u.designation || '').toLowerCase().includes(term) ||
+               (u.department || '').toLowerCase().includes(term);
       }
       return true;
     });
 
-    // Fallback: If company filter filtered out everyone but users exist, show all non-self users
-    if (filtered.length === 0 && users.length > 0 && !contactSearch) {
-      filtered = users.filter(u => {
-        const uid = toIdText(u.userId || u.id || u._id);
-        return uid !== myId;
-      });
-    }
-
     return filtered.sort((a, b) => (a.name || a.username || '').localeCompare(b.name || b.username || ''));
-  }, [users, myId, contactSearch, toIdText, userProfile]);
+  }, [messengerContacts, users, myId, contactSearch, toIdText, userProfile]);
 
   // Conversation list with peer info
   const convoList = useMemo(() => {
@@ -1360,14 +1368,35 @@ export default function PrivateChatModule({ userProfile }) {
                         : 'bg-card border border-border text-foreground rounded-bl-xs'
                     }`}>
                       {/* Hover Actions */}
-                      {own && !isEditing && (
-                        <div className="absolute top-1 right-1 hidden group-hover:flex gap-1 bg-card/90 border border-border/60 rounded-lg p-0.5 shadow-xs">
-                          <button onClick={() => startEdit(msg)} className="rounded p-1 hover:bg-secondary text-muted-foreground hover:text-foreground">
-                            <Pencil className="h-3 w-3" />
+                      {!isEditing && (
+                        <div className="absolute top-1 right-1 hidden group-hover:flex gap-1 bg-card/90 border border-border/60 rounded-lg p-0.5 shadow-xs z-10">
+                          <button
+                            onClick={() => setForwardMsg(msg)}
+                            className="rounded p-1 hover:bg-secondary text-muted-foreground hover:text-foreground"
+                            title="Forward"
+                          >
+                            <Forward className="h-3 w-3" />
                           </button>
-                          <button onClick={() => handleDelete(msg._id)} className="rounded p-1 hover:bg-destructive/10 text-muted-foreground hover:text-destructive">
-                            <Trash2 className="h-3 w-3" />
-                          </button>
+                          {own && (
+                            <>
+                              <button onClick={() => startEdit(msg)} className="rounded p-1 hover:bg-secondary text-muted-foreground hover:text-foreground" title="Edit">
+                                <Pencil className="h-3 w-3" />
+                              </button>
+                              <button onClick={() => handleDelete(msg._id)} className="rounded p-1 hover:bg-destructive/10 text-muted-foreground hover:text-destructive" title="Delete">
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+
+                      {msg.isForwarded && (
+                        <div className={cn(
+                          "flex items-center gap-1 text-[10px] italic mb-1",
+                          own ? "text-white/80" : "text-muted-foreground"
+                        )}>
+                          <Forward className="h-2.5 w-2.5" />
+                          <span>Forwarded</span>
                         </div>
                       )}
 
@@ -1704,6 +1733,14 @@ export default function PrivateChatModule({ userProfile }) {
         onSendVideo={handleSendRecordedVideo}
         title="Record Video Message"
         isPending={sendDM.isPending}
+      />
+
+      <ForwardMessageModal
+        open={Boolean(forwardMsg)}
+        onClose={() => setForwardMsg(null)}
+        sourceMessage={forwardMsg}
+        sourceType="dm"
+        isSuperAdmin={userProfile?.role === 'param'}
       />
     </div>
   );

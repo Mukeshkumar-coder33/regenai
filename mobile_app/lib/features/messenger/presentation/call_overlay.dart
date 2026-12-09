@@ -61,17 +61,24 @@ class _CallOverlayState extends State<CallOverlay> {
         ?.toString();
     final isTeamChannel = notif['metadata'] is Map &&
         notif['metadata']['isTeamChannel'] == true;
-    final senderId = notif['senderId']?.toString() ?? '';
-    final targetUserId = (notif['userId'] ?? '').toString();
-    final activeUid = MessengerSocketService.instance.activeUserId;
+    final senderId = (notif['senderId'] ?? '').toString().trim().toLowerCase();
+    final auditSenderId = (notif['metadata'] is Map ? (notif['metadata']['auditSenderId'] ?? '') : '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    final targetUserId = (notif['userId'] ?? '').toString().trim().toLowerCase();
+    final activeUid = MessengerSocketService.instance.activeUserId?.trim().toLowerCase();
 
-    // Never notify ourselves
-    if (senderId.isNotEmpty && activeUid != null && senderId == activeUid) {
+    // Never notify ourselves (case-insensitive across senderId and auditSenderId)
+    if (activeUid != null &&
+        activeUid.isNotEmpty &&
+        ((senderId.isNotEmpty && senderId == activeUid) ||
+            (auditSenderId.isNotEmpty && auditSenderId == activeUid))) {
       return;
     }
 
     // Never notify if explicitly addressed to another user
-    if (targetUserId.isNotEmpty && activeUid != null && targetUserId != activeUid) {
+    if (targetUserId.isNotEmpty && activeUid != null && activeUid.isNotEmpty && targetUserId != activeUid) {
       return;
     }
 

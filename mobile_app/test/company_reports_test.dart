@@ -284,7 +284,7 @@ void main() {
       expect(find.text('Attendance'), findsOneWidget);
       expect(find.text('Payments'), findsOneWidget);
       expect(find.text('General Tasks'), findsOneWidget);
-      expect(find.text('Projects'), findsOneWidget);
+      expect(find.text('Project Tasks'), findsOneWidget);
 
       await tester.scrollUntilVisible(
         find.textContaining('Priya (EMP-1)'),
@@ -321,12 +321,10 @@ void main() {
       );
       expect(find.text('Audit Payroll Schema'), findsOneWidget);
 
-      await tester.scrollUntilVisible(
-        find.text('Projects'),
-        -200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(find.text('Projects'));
+      await tester.drag(find.byType(ListView).first, const Offset(0, 600));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Project Tasks'));
+      await tester.tap(find.text('Project Tasks'));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('ReGen Mobile'),

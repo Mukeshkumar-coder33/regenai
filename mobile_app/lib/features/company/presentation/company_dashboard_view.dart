@@ -222,6 +222,8 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
   String _selectedDayLogFilter =
       'all'; // 'all', 'present', 'absent', 'late', 'leave'
   int _attendanceDayLogPage = 0;
+  int _calendarVisibleLogCount = 15;
+  int _calendarLastFilteredTotal = 0;
   _DayAttendanceRecord? _selectedEmployeeForDayLog;
   final TextEditingController _employeeSearchController =
       TextEditingController();
@@ -287,6 +289,11 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
     setState(() {
       if (pageId != 'messenger') {
         _companyMessengerInChat = false;
+      }
+      if (pageId != 'calendar' || _activeCompanyPageId != 'calendar') {
+        _selectedEmployeeForDayLog = null;
+        _selectedDayLogFilter = 'all';
+        _calendarVisibleLogCount = 15;
       }
       if (pageId == 'settings') {
         _selectedProfileSubTab = 2;
@@ -5623,79 +5630,139 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
     final empName = emp.name.isNotEmpty ? emp.name : emp.username;
     final empId = emp.userId.isNotEmpty ? emp.userId : emp.id;
 
-    final confirmed = await showDialog<bool>(
+    const presets = [
+      'Employment terminated',
+      'Employee resignation',
+      'Duplicate employee account',
+      'Account created incorrectly',
+      'Other administrative reason',
+    ];
+    String selectedPreset = presets.first;
+    final customReasonCtrl = TextEditingController();
+    String? reasonErr;
+
+    final reasonResult = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: CeladonColors.cardBackground,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: const BorderSide(color: CeladonColors.border),
-        ),
-        title: Row(
-          children: const [
-            Icon(
-              Icons.warning_amber_rounded,
-              color: CeladonColors.error,
-              size: 24,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          backgroundColor: CeladonColors.cardBackground,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: const BorderSide(color: CeladonColors.border),
+          ),
+          title: Row(
+            children: const [
+              Icon(
+                Icons.warning_amber_rounded,
+                color: CeladonColors.error,
+                size: 24,
+              ),
+              SizedBox(width: 10),
+              Text(
+                'Remove Employee',
+                style: TextStyle(
+                  color: CeladonColors.textPrimary,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 17,
+                ),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Removing "$empName" will revoke their login access and synchronize with Super Admin.',
+                  style: const TextStyle(
+                    color: CeladonColors.textSecondary,
+                    fontSize: 13,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text('Removal Reason *', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                DropdownButtonFormField<String>(
+                  initialValue: selectedPreset,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  items: presets.map((p) => DropdownMenuItem(value: p, child: Text(p, overflow: TextOverflow.ellipsis))).toList(),
+                  onChanged: (v) {
+                    if (v != null) setDlgState(() => selectedPreset = v);
+                  },
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: customReasonCtrl,
+                  maxLines: 2,
+                  decoration: InputDecoration(
+                    labelText: selectedPreset == 'Other administrative reason' ? 'Custom Reason (Required) *' : 'Additional Details (Optional)',
+                    isDense: true,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                ),
+                if (reasonErr != null) ...[
+                  const SizedBox(height: 6),
+                  Text(reasonErr!, style: const TextStyle(color: CeladonColors.error, fontSize: 12)),
+                ],
+              ],
             ),
-            SizedBox(width: 10),
-            Text(
-              'Delete Employee',
-              style: TextStyle(
-                color: CeladonColors.textPrimary,
-                fontWeight: FontWeight.w800,
-                fontSize: 17,
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(null),
+              child: const Text(
+                'Cancel',
+                style: TextStyle(
+                  color: CeladonColors.textMuted,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFEF4444),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              onPressed: () {
+                final reason = selectedPreset == 'Other administrative reason'
+                    ? customReasonCtrl.text.trim()
+                    : (customReasonCtrl.text.trim().isNotEmpty ? customReasonCtrl.text.trim() : selectedPreset);
+                if (reason.length < 3) {
+                  setDlgState(() => reasonErr = 'Please enter a removal reason (min 3 chars).');
+                  return;
+                }
+                Navigator.of(ctx).pop(reason);
+              },
+              child: const Text(
+                'Confirm Employee Removal',
+                style: TextStyle(fontWeight: FontWeight.w700),
               ),
             ),
           ],
         ),
-        content: Text(
-          'Are you sure you want to delete "$empName"?\n\nThey will be removed from this company roster. Their login credentials will become invalid and access permanently revoked.',
-          style: const TextStyle(
-            color: CeladonColors.textSecondary,
-            fontSize: 13,
-            height: 1.4,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text(
-              'Cancel',
-              style: TextStyle(
-                color: CeladonColors.textMuted,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFEF4444),
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text(
-              'Delete Employee',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
-          ),
-        ],
       ),
     );
+    customReasonCtrl.dispose();
 
-    if (confirmed == true) {
+    if (reasonResult != null && reasonResult.isNotEmpty) {
       try {
-        await _dashboardService.deleteUser(empId);
+        await _dashboardService.deleteUser(empId, reason: reasonResult);
         await _loadCompanyData();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               backgroundColor: CeladonColors.primary,
               content: Text(
-                '✓ Employee "$empName" deleted and access revoked.',
+                '✓ Employee "$empName" removed and access revoked.',
               ),
             ),
           );
@@ -5705,7 +5772,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               backgroundColor: const Color(0xFFEF4444),
-              content: Text('Failed to delete employee: $e'),
+              content: Text('Failed to remove employee: $e'),
             ),
           );
         }
@@ -5905,7 +5972,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                     ),
                     const SizedBox(height: 6),
                     Row(
-                      children: ['staff', 'admin', 'intern', 'freelancer'].map((
+                      children: ['staff', 'intern', 'freelancer'].map((
                         r,
                       ) {
                         final isSel = role == r;
@@ -6532,9 +6599,24 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
         ? ((todayPresentStaff / totalStaff) * 100).clamp(0, 100).round()
         : 0;
 
-    return SingleChildScrollView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.symmetric(horizontal: 18),
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (notification is ScrollUpdateNotification ||
+            notification is OverscrollNotification) {
+          final metrics = notification.metrics;
+          if (metrics.axis == Axis.vertical &&
+              metrics.pixels >= metrics.maxScrollExtent - 160 &&
+              _calendarVisibleLogCount < _calendarLastFilteredTotal) {
+            setState(() {
+              _calendarVisibleLogCount += 15;
+            });
+          }
+        }
+        return false;
+      },
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -6871,6 +6953,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
           const SizedBox(height: 28),
         ],
       ),
+    ),
     );
   }
 
@@ -12317,17 +12400,23 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
     return InkWell(
       key: _bottomNavSlotKeys[index],
       onTap: () => setState(() {
+        final targetPageId = _bottomNavSlots[index];
+        if (targetPageId != 'calendar' || _activeCompanyPageId != 'calendar') {
+          _selectedEmployeeForDayLog = null;
+          _selectedDayLogFilter = 'all';
+          _calendarVisibleLogCount = 15;
+        }
         _selectedBottomTab = index;
         _overridePageId = null;
-        if (_bottomNavSlots[index] == 'settings') {
+        if (targetPageId == 'settings') {
           _selectedProfileSubTab = 2;
         }
       }),
       borderRadius: BorderRadius.circular(16),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
-        width: 64,
         height: 54,
+        padding: const EdgeInsets.symmetric(horizontal: 4),
         alignment: Alignment.center,
         decoration: isSelected
             ? BoxDecoration(
@@ -12361,7 +12450,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 11,
+                fontSize: 10.5,
                 fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
                 color: isSelected ? Colors.white : const Color(0xFF475569),
                 letterSpacing: 0.1,
@@ -12668,7 +12757,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                         final updates = <String, dynamic>{
                           'name': nameCtrl.text.trim(),
                           'category': catCtrl.text.trim(),
-                          'phone': phoneCtrl.text.trim(),
+                          'phoneNumber': phoneCtrl.text.trim(),
                           'email': emailCtrl.text.trim(),
                           'address': addrCtrl.text.trim(),
                           'city': cityCtrl.text.trim(),
@@ -12693,8 +12782,10 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                             ),
                           ),
                         );
-                        if (updatedComp != null && mounted) {
-                          setState(() => _company = updatedComp);
+                        if (mounted) {
+                          setState(() {
+                            _company = updatedComp;
+                          });
                         }
                         _loadCompanyData();
                       } catch (e) {
@@ -13469,51 +13560,31 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
       }).toList();
     }
 
-    const int pageSize = 6;
-    final totalPages = (filtered.length / pageSize).ceil().clamp(1, 999);
-    final safePage = _attendanceDayLogPage.clamp(0, totalPages - 1);
-    final pagedList = filtered
-        .skip(safePage * pageSize)
-        .take(pageSize)
-        .toList();
+    _calendarLastFilteredTotal = filtered.length;
+    final visibleList = filtered.take(_calendarVisibleLogCount).toList();
+    final hasMoreLogs = visibleList.length < filtered.length;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // Section Header
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Logs for ${_formatHeaderDate(_selectedCalendarDate)}',
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: CeladonColors.textPrimary,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '${allRecords.length} employees tracked on this day',
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    color: CeladonColors.textMuted,
-                  ),
-                ),
-              ],
+            Text(
+              'Logs for ${_formatHeaderDate(_selectedCalendarDate)}',
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: CeladonColors.textPrimary,
+              ),
             ),
-            InkWell(
-              onTap: _showAttendanceRosterSheet,
-              child: const Text(
-                'View All Logs →',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: CeladonColors.primary,
-                ),
+            const SizedBox(height: 2),
+            Text(
+              '${allRecords.length} employees tracked on this day',
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: CeladonColors.textMuted,
               ),
             ),
           ],
@@ -13524,15 +13595,18 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
             children: [
               _buildActiveFilterBadge(
                 'Status: ${_selectedDayLogFilter.toUpperCase()}',
-                () => setState(() => _selectedDayLogFilter = 'all'),
+                () => setState(() {
+                  _selectedDayLogFilter = 'all';
+                  _calendarVisibleLogCount = 15;
+                }),
               ),
             ],
           ),
         ],
         const SizedBox(height: 12),
 
-        // 6-Employee Paginated List
-        if (pagedList.isEmpty)
+        // Continuous Infinite-Scroll List
+        if (visibleList.isEmpty)
           _buildEmptyDarkState(
             'No employee records found for ${_selectedDayLogFilter.toUpperCase()} on this date.',
           )
@@ -13540,62 +13614,39 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
           ListView.builder(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            itemCount: pagedList.length,
+            itemCount: visibleList.length,
             itemBuilder: (ctx, idx) =>
-                _buildDayAttendanceRecordTile(pagedList[idx]),
+                _buildDayAttendanceRecordTile(visibleList[idx]),
           ),
           const SizedBox(height: 10),
-
-          // Pagination Controls
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Showing ${safePage * pageSize + 1} - ${(safePage + 1) * pageSize > filtered.length ? filtered.length : (safePage + 1) * pageSize} of ${filtered.length}',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: CeladonColors.textMuted,
+          if (hasMoreLogs)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: CeladonColors.primary),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Scroll for more (${visibleList.length}/${filtered.length})...',
+                      style: const TextStyle(fontSize: 12, color: CeladonColors.textMuted),
+                    ),
+                  ],
                 ),
               ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    icon: const Icon(
-                      Icons.chevron_left_rounded,
-                      color: CeladonColors.textPrimary,
-                      size: 20,
-                    ),
-                    onPressed: safePage > 0
-                        ? () => setState(
-                            () => _attendanceDayLogPage = safePage - 1,
-                          )
-                        : null,
-                  ),
-                  Text(
-                    '${safePage + 1} / $totalPages',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: CeladonColors.textPrimary,
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(
-                      Icons.chevron_right_rounded,
-                      color: CeladonColors.textPrimary,
-                      size: 20,
-                    ),
-                    onPressed: safePage < totalPages - 1
-                        ? () => setState(
-                            () => _attendanceDayLogPage = safePage + 1,
-                          )
-                        : null,
-                  ),
-                ],
+            )
+          else
+            Center(
+              child: Text(
+                'Showing all ${filtered.length} records',
+                style: const TextStyle(fontSize: 11.5, color: CeladonColors.textMuted),
               ),
-            ],
-          ),
+            ),
         ],
       ],
     );

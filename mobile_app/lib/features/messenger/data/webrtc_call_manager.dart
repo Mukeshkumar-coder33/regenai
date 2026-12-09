@@ -1626,6 +1626,7 @@ class WebRtcCallManager extends ChangeNotifier {
     String mediaType = 'video',
     String? conversationId,
     List<String>? participantIds,
+    String? companyId,
   }) async {
     final socket = MessengerSocketService.instance;
     if (!socket.isConnected) {
@@ -1659,6 +1660,8 @@ class WebRtcCallManager extends ChangeNotifier {
         'conversationId': conversationId,
       if (participantIds != null && participantIds.isNotEmpty)
         'participantIds': participantIds,
+      if (companyId != null && companyId.isNotEmpty)
+        'companyId': companyId,
     });
   }
 

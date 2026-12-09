@@ -13,6 +13,7 @@ class ProjectModel {
   final String? dueDate;
   final String? createdBy;
   final List<Map<String, dynamic>> assignedEmployees;
+  final List<Map<String, dynamic>> attachments;
 
   const ProjectModel({
     required this.id,
@@ -26,6 +27,7 @@ class ProjectModel {
     this.dueDate,
     this.createdBy,
     this.assignedEmployees = const [],
+    this.attachments = const [],
   });
 
   factory ProjectModel.fromJson(Map<String, dynamic> json) {
@@ -44,6 +46,10 @@ class ProjectModel {
               ?.map((e) => e is Map<String, dynamic> ? e : <String, dynamic>{})
               .toList() ??
           const [],
+      attachments: (json['attachments'] as List<dynamic>?)
+              ?.map((e) => e is Map<String, dynamic> ? e : Map<String, dynamic>.from(e as Map))
+              .toList() ??
+          const [],
     );
   }
 
@@ -58,6 +64,8 @@ class ProjectModel {
       if (dueDate != null) 'dueDate': dueDate,
       if (companyId != null) 'companyId': companyId,
       if (createdBy != null) 'createdBy': createdBy,
+      'assignedEmployees': assignedEmployees,
+      if (attachments.isNotEmpty) 'attachments': attachments,
     };
   }
 

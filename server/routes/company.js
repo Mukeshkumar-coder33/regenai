@@ -22,6 +22,10 @@ import {
   getCompanySalesSettings,
   updateCompanySalesSettings,
 } from '../controllers/salesController.js';
+import {
+  previewClearCompanyReports,
+  clearCompanyReports,
+} from '../controllers/companyReportClearController.js';
 
 const router = express.Router();
 
@@ -30,6 +34,8 @@ router.post('/admin', superAdminCreateCompany);
 router.get('/', getAllCompanies);
 router.get('/settings/sales', getCompanySalesSettings);
 router.put('/settings/sales', updateCompanySalesSettings);
+router.post('/reports/clear/preview', previewClearCompanyReports);
+router.post('/reports/clear', clearCompanyReports);
 router.get('/:id/office-location', getOfficeLocation);
 router.put('/:id/office-location', updateOfficeLocation);
 router.get('/:id/attendance-location', getOfficeLocation);

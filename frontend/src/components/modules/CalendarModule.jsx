@@ -466,22 +466,16 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
     setAgendaPage(1);
   }, [agendaFilter, monthDate]);
 
-  const totalAgendaPages = Math.max(1, Math.ceil(filteredUpcomingEvents.length / AGENDA_PAGE_SIZE));
   const paginatedUpcomingEvents = useMemo(() => {
-    const start = (agendaPage - 1) * AGENDA_PAGE_SIZE;
-    return filteredUpcomingEvents.slice(start, start + AGENDA_PAGE_SIZE);
+    return filteredUpcomingEvents.slice(0, agendaPage * AGENDA_PAGE_SIZE);
   }, [filteredUpcomingEvents, agendaPage]);
 
-  const totalLeavePages = Math.max(1, Math.ceil(leaveRequests.length / LEAVE_PAGE_SIZE));
   const paginatedLeaveRequests = useMemo(() => {
-    const start = (leavePage - 1) * LEAVE_PAGE_SIZE;
-    return leaveRequests.slice(start, start + LEAVE_PAGE_SIZE);
+    return leaveRequests.slice(0, leavePage * LEAVE_PAGE_SIZE);
   }, [leaveRequests, leavePage]);
 
-  const totalMyLeavePages = Math.max(1, Math.ceil(myLeaves.length / LEAVE_PAGE_SIZE));
   const paginatedMyLeaves = useMemo(() => {
-    const start = (myLeavePage - 1) * LEAVE_PAGE_SIZE;
-    return myLeaves.slice(start, start + LEAVE_PAGE_SIZE);
+    return myLeaves.slice(0, myLeavePage * LEAVE_PAGE_SIZE);
   }, [myLeaves, myLeavePage]);
 
   // Auto-adjust leave dates to skip holidays and approved leaves
@@ -1131,37 +1125,16 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
               )}
             </div>
 
-            {/* Monthly Agenda Pagination Controls */}
-            {filteredUpcomingEvents.length > 0 && (
-              <div className="flex items-center justify-between pt-2 mt-auto border-t border-[#DFE8EC] dark:border-[#2A3D48] text-xs text-[#64748B] dark:text-[#A6B5C0] shrink-0">
-                <span className="text-[11px]">
-                  {Math.min((agendaPage - 1) * AGENDA_PAGE_SIZE + 1, filteredUpcomingEvents.length)} - {Math.min(agendaPage * AGENDA_PAGE_SIZE, filteredUpcomingEvents.length)} of {filteredUpcomingEvents.length}
-                </span>
-                <div className="flex items-center gap-1">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setAgendaPage(p => Math.max(1, p - 1))}
-                    disabled={agendaPage <= 1}
-                    className="h-6 w-6 p-0 rounded border-[#DFE8EC] dark:border-[#2A3D48]"
-                    title="Previous page"
-                  >
-                    <ChevronLeft className="h-3 w-3" />
-                  </Button>
-                  <span className="text-[11px] px-1 font-medium text-foreground">
-                    {agendaPage}/{totalAgendaPages}
-                  </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setAgendaPage(p => Math.min(totalAgendaPages, p + 1))}
-                    disabled={agendaPage >= totalAgendaPages}
-                    className="h-6 w-6 p-0 rounded border-[#DFE8EC] dark:border-[#2A3D48]"
-                    title="Next page"
-                  >
-                    <ChevronRight className="h-3 w-3" />
-                  </Button>
-                </div>
+            {paginatedUpcomingEvents.length < filteredUpcomingEvents.length && (
+              <div className="pt-2 text-center">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setAgendaPage(p => p + 1)}
+                  className="text-xs text-[#087A57]"
+                >
+                  Load more ({paginatedUpcomingEvents.length}/{filteredUpcomingEvents.length})
+                </Button>
               </div>
             )}
           </Card>
@@ -1475,37 +1448,16 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
                       })}
                     </div>
 
-                    {/* Admin Leave Requests Pagination Controls */}
-                    {leaveRequests.length > 0 && (
-                      <div className="flex items-center justify-between pt-2 mt-auto border-t border-[#DFE8EC] dark:border-[#2A3D48] text-xs text-[#64748B] dark:text-[#A6B5C0] shrink-0">
-                        <span className="text-[11px]">
-                          {Math.min((leavePage - 1) * LEAVE_PAGE_SIZE + 1, leaveRequests.length)} - {Math.min(leavePage * LEAVE_PAGE_SIZE, leaveRequests.length)} of {leaveRequests.length}
-                        </span>
-                        <div className="flex items-center gap-1">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setLeavePage(p => Math.max(1, p - 1))}
-                            disabled={leavePage <= 1}
-                            className="h-6 w-6 p-0 rounded border-[#DFE8EC] dark:border-[#2A3D48]"
-                            title="Previous page"
-                          >
-                            <ChevronLeft className="h-3 w-3" />
-                          </Button>
-                          <span className="text-[11px] px-1 font-medium text-foreground">
-                            {leavePage}/{totalLeavePages}
-                          </span>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setLeavePage(p => Math.min(totalLeavePages, p + 1))}
-                            disabled={leavePage >= totalLeavePages}
-                            className="h-6 w-6 p-0 rounded border-[#DFE8EC] dark:border-[#2A3D48]"
-                            title="Next page"
-                          >
-                            <ChevronRight className="h-3 w-3" />
-                          </Button>
-                        </div>
+                    {paginatedLeaveRequests.length < leaveRequests.length && (
+                      <div className="pt-2 text-center">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setLeavePage(p => p + 1)}
+                          className="text-xs text-[#087A57]"
+                        >
+                          Load more ({paginatedLeaveRequests.length}/{leaveRequests.length})
+                        </Button>
                       </div>
                     )}
                   </>
@@ -1649,36 +1601,16 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
                   </div>
 
                   {/* Staff Leaves Pagination Controls */}
-                  {myLeaves.length > 0 && (
-                    <div className="flex items-center justify-between pt-2 mt-auto border-t border-[#DFE8EC] dark:border-[#2A3D48] text-xs text-[#64748B] dark:text-[#A6B5C0] shrink-0">
-                      <span className="text-[11px]">
-                        {Math.min((myLeavePage - 1) * LEAVE_PAGE_SIZE + 1, myLeaves.length)} - {Math.min(myLeavePage * LEAVE_PAGE_SIZE, myLeaves.length)} of {myLeaves.length}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setMyLeavePage(p => Math.max(1, p - 1))}
-                          disabled={myLeavePage <= 1}
-                          className="h-6 w-6 p-0 rounded border-[#DFE8EC] dark:border-[#2A3D48]"
-                          title="Previous page"
-                        >
-                          <ChevronLeft className="h-3 w-3" />
-                        </Button>
-                        <span className="text-[11px] px-1 font-medium text-foreground">
-                          {myLeavePage}/{totalMyLeavePages}
-                        </span>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setMyLeavePage(p => Math.min(totalMyLeavePages, p + 1))}
-                          disabled={myLeavePage >= totalMyLeavePages}
-                          className="h-6 w-6 p-0 rounded border-[#DFE8EC] dark:border-[#2A3D48]"
-                          title="Next page"
-                        >
-                          <ChevronRight className="h-3 w-3" />
-                        </Button>
-                      </div>
+                  {paginatedMyLeaves.length < myLeaves.length && (
+                    <div className="pt-2 text-center">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setMyLeavePage(p => p + 1)}
+                        className="text-xs text-[#087A57]"
+                      >
+                        Load more ({paginatedMyLeaves.length}/{myLeaves.length})
+                      </Button>
                     </div>
                   )}
                 </>

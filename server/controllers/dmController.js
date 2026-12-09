@@ -1,14 +1,19 @@
 import Conversation from '../models/Conversation.js';
 import DirectMessage from '../models/DirectMessage.js';
 import Message from '../models/Message.js';
-import { emitToParticipantsAndRoom, emitToUser, getOnlineUserIds, isUserActiveInConversation } from '../socket.js';
+import Company from '../models/Company.js';
+import User from '../models/User.js';
+import SuperAdmin from '../models/SuperAdmin.js';
+import mongoose from 'mongoose';
+import { emitToCompany, emitToParticipantsAndRoom, emitToUser, getOnlineUserIds, isUserActiveInConversation, isUserActiveInTeamChannel } from '../socket.js';
 import { createAndSendNotification } from './notificationController.js';
 import {
   resolveMessengerActor,
   canCommunicate,
   canAccessConversation,
   getAuthorizedContacts,
-  normalizeId
+  normalizeId,
+  REGEN_SUPPORT_NAME,
 } from '../utils/messengerAuth.js';
 import fs from 'fs';
 import path from 'path';
@@ -108,7 +113,11 @@ export const getMessengerContacts = async (req, res) => {
     const actor = await resolveMessengerActor(req.user?.userId, req.user?.role);
     if (!actor) return res.status(401).json({ message: 'Unauthorized' });
 
-    const contacts = await getAuthorizedContacts(actor, getOnlineUserIds());
+    const contacts = await getAuthorizedContacts(actor, getOnlineUserIds(), {
+      q: req.query?.q,
+      limit: req.query?.limit,
+      offset: req.query?.offset,
+    });
     res.status(200).json(contacts);
   } catch (error) {
     console.error('[DM] getMessengerContacts error:', error);
@@ -267,34 +276,56 @@ export const getMyConversations = async (req, res) => {
 
     let filter;
     if (actor.isSuperAdmin) {
-      // Super Admin sees ONLY conversations they participate in with company owners/admins
+      // Super Admin sees owner 1:1 conversations AND company-wide ReGen Support conversations
       filter = {
-        participants: myId,
         $or: [
-          { scope: 'superadmin_owners' },
-          { companyId: null },
-          { companyId: { $exists: false } },
+          { participants: myId, scope: 'superadmin_owners' },
+          { scope: 'company_support' },
+          { participants: myId, companyId: null },
+          { participants: myId, companyId: { $exists: false } },
         ],
       };
     } else if (actor.companyId) {
-      // Company owner/admin/employee sees own-company conversations PLUS any owner<->SuperAdmin convo they participate in
-      filter = {
-        participants: myId,
-        $or: [
-          { companyId: actor.companyId },
-          ...(actor.isOwnerOrAdmin ? [{ scope: 'superadmin_owners' }] : []),
-        ],
-      };
+      if (actor.hasSuperAdminAccount) {
+        // Dual-role Company Owner sees own-company conversations + own company's REGEN-SUPPORT threads,
+        // NEVER other companies' Super Admin support channels.
+        filter = {
+          $or: [
+            { participants: myId, companyId: actor.companyId, scope: { $ne: 'superadmin_owners' } },
+            { scope: 'company_support', companyId: actor.companyId },
+            { participants: myId, scope: 'superadmin_owners', companyId: actor.companyId },
+          ],
+        };
+      } else {
+        // Company owner/admin/employee sees own-company conversations, owner<->SA convos, AND their company's ReGen Support thread
+        filter = {
+          $or: [
+            { participants: myId, companyId: actor.companyId },
+            { scope: 'company_support', companyId: actor.companyId },
+            ...(actor.isOwnerOrAdmin ? [{ participants: myId, scope: 'superadmin_owners' }] : []),
+          ],
+        };
+      }
     } else {
       filter = { participants: myId };
     }
 
     const convos = await Conversation.find(filter).sort({ updatedAt: -1 }).lean();
 
-    // Resolve participant profiles & unread counts
+    // Resolve participant profiles, company metadata & unread counts
     const allParticipantIds = new Set();
+    const companyIds = new Set();
     for (const c of convos) {
       for (const pid of c.participants || []) allParticipantIds.add(normalizeId(pid));
+      if (c.companyId) companyIds.add(String(c.companyId));
+    }
+
+    const companyMap = new Map();
+    if (companyIds.size > 0) {
+      const comps = await Company.find({ _id: { $in: Array.from(companyIds) } })
+        .select('_id name logo ownerId ownerName status')
+        .lean();
+      for (const comp of comps) companyMap.set(comp._id.toString(), comp);
     }
 
     const profileMap = new Map();
@@ -302,15 +333,17 @@ export const getMyConversations = async (req, res) => {
       Array.from(allParticipantIds).map(async (pid) => {
         const resolved = await resolveMessengerActor(pid);
         if (resolved) {
+          const isSa = resolved.isSuperAdmin && !actor.isSuperAdmin;
           profileMap.set(pid, {
             userId: resolved.userId,
             username: resolved.username,
-            name: resolved.name,
+            name: isSa ? REGEN_SUPPORT_NAME : resolved.name,
             role: resolved.role,
-            company: resolved.company,
+            company: isSa ? REGEN_SUPPORT_NAME : resolved.company,
             avatar: resolved.avatar,
             online: onlineSet.has(resolved.userId),
             lastActive: resolved.lastActive ? new Date(resolved.lastActive).toISOString() : null,
+            isSupport: isSa,
           });
         }
       })
@@ -322,18 +355,45 @@ export const getMyConversations = async (req, res) => {
           conversationId: c._id,
           senderId: { $ne: myId },
           readBy: { $ne: myId },
+          deletedFor: { $ne: myId },
         });
         const participantDetails = (c.participants || [])
           .map((pid) => profileMap.get(normalizeId(pid)) || { userId: pid, name: pid, role: '', online: onlineSet.has(pid) });
-        const otherPeer = !c.isGroup
+        const compInfo = c.companyId ? companyMap.get(String(c.companyId)) : null;
+        let otherPeer = !c.isGroup
           ? participantDetails.find((p) => p.userId !== myId) || participantDetails[0] || null
           : null;
+        if (c.scope === 'company_support') {
+          otherPeer = actor.isSuperAdmin
+            ? {
+                userId: `company:${c.companyId}`,
+                name: `${compInfo?.name || 'Company'} (All Team)`,
+                role: 'company_support',
+                company: compInfo?.name || '',
+                avatar: compInfo?.logo || '',
+                online: false,
+              }
+            : {
+                userId: 'regen_support',
+                name: REGEN_SUPPORT_NAME,
+                role: 'param',
+                company: REGEN_SUPPORT_NAME,
+                avatar: '',
+                online: true,
+                isSupport: true,
+              };
+        }
         const keysObj = c.publicKeys
           ? (c.publicKeys instanceof Map ? Object.fromEntries(c.publicKeys) : c.publicKeys)
           : {};
         const { userKeys: _omittedUserKeys, ...safeConvo } = c;
         return {
           ...safeConvo,
+          name: c.scope === 'company_support'
+            ? (actor.isSuperAdmin ? `${compInfo?.name || 'Company'} — ReGen Support` : REGEN_SUPPORT_NAME)
+            : safeConvo.name,
+          companyName: compInfo?.name || '',
+          companyLogo: compInfo?.logo || '',
           publicKeys: keysObj,
           unreadCount: unread,
           otherUser: otherPeer,
@@ -607,17 +667,47 @@ export const sendDirectMessage = async (req, res) => {
     }
 
     const myId = actor.userId;
+    const isSaSupportMsg = actor.isSuperAdmin && (convo.scope === 'superadmin_owners' || convo.scope === 'company_support');
+    const senderDisplay = isSaSupportMsg ? REGEN_SUPPORT_NAME : (actor.name || actor.username || myId);
     const body = { ...req.body };
     body.conversationId = convo._id;
     body.companyId = convo.companyId || undefined;
     body.senderId = myId;
-    body.senderName = actor.name || actor.username || myId;
+    body.senderName = senderDisplay;
+    body.isSupportMessage = isSaSupportMsg;
+    body.supportDisplaySender = isSaSupportMsg ? REGEN_SUPPORT_NAME : '';
+    body.auditSenderId = myId;
 
-    // Detect if peer/recipients are actively viewing this conversation right now
-    const recipients = (convo.participants || []).filter((p) => normalizeId(p) !== myId);
+    const isSupportConvo = convo.scope === 'company_support' || convo.scope === 'superadmin_owners';
+    // Resolve recipients (for support threads, isolate SuperAdmin vs Company User identities strictly)
+    let recipients = (convo.participants || []).map(normalizeId).filter((p) => p && p !== myId);
+    let supportSaIds = [];
+    if (isSupportConvo) {
+      const sas = await SuperAdmin.find({ status: { $ne: 'inactive' } }).select('adminId').lean();
+      supportSaIds = sas.map((s) => s.adminId).filter(Boolean);
+      if (actor.isSuperAdmin) {
+        if (convo.scope === 'company_support' && convo.companyId) {
+          const companyUsers = await User.find({
+            companyId: convo.companyId,
+            status: { $ne: 'inactive' },
+          }).select('userId').lean();
+          recipients = Array.from(new Set(companyUsers.map((u) => u.userId).filter((id) => id && id !== myId)));
+        }
+      } else {
+        // Non-SA replying to REGEN-SUPPORT: route reply notifications ONLY to Super Admin accounts
+        recipients = Array.from(new Set(supportSaIds.filter((id) => id && id !== myId)));
+      }
+    }
+
+    const senderIdentities = new Set(
+      [myId, actor.username, actor._id]
+        .map((s) => String(s || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
     const activeRecipients = [];
     const inactiveRecipients = [];
     for (const rId of recipients) {
+      if (!rId || senderIdentities.has(String(rId).trim().toLowerCase())) continue;
       if (isUserActiveInConversation(rId, convo._id.toString())) {
         activeRecipients.push(rId);
       } else {
@@ -653,7 +743,6 @@ export const sendDirectMessage = async (req, res) => {
       Array.isArray(msg.attachments) &&
       msg.attachments.some((a) => a.type?.startsWith('image') || /\.(png|jpe?g|gif|webp)$/i.test(String(a.name || a.path || '')));
 
-    const senderDisplay = actor.name || actor.username || 'Teammate';
     const preview = body.encrypted
       ? '🔒 Encrypted message'
       : isVoice
@@ -682,11 +771,18 @@ export const sendDirectMessage = async (req, res) => {
       publicKeys: activeKeys,
     };
 
+    const emitTargets = Array.from(new Set([...(convo.participants || []), ...recipients, myId]));
+    const socketEmitOptions = isSupportConvo
+      ? actor.isSuperAdmin
+        ? { superAdminIds: [myId], companyUserIds: recipients }
+        : { superAdminIds: supportSaIds, companyUserIds: [myId] }
+      : {};
     await emitToParticipantsAndRoom(
-      convo.participants,
+      emitTargets,
       `dm:${convo._id.toString()}`,
       'dm:change',
-      dmEventPayload
+      dmEventPayload,
+      socketEmitOptions
     );
 
     const notificationMessage = describeAttachmentsSummary(msg.attachments, body.content, {
@@ -696,26 +792,40 @@ export const sendDirectMessage = async (req, res) => {
       isGroup: !!convo.isGroup,
     });
 
+    const effectiveNotifSenderName =
+      isSupportConvo && actor.isSuperAdmin ? REGEN_SUPPORT_NAME : senderDisplay;
+    const notifTargetRole = isSupportConvo
+      ? (actor.isSuperAdmin ? 'user' : 'param')
+      : '';
+
     // Notify ONLY inactive participants (suppresses redundant sound/vibration/notification when actively in conversation)
     for (const recipientId of inactiveRecipients) {
       await createAndSendNotification({
         id: `dm-${msg._id.toString()}-${recipientId}`,
-        companyId: convo.companyId || null,
+        companyId: convo.companyId || actor.companyId || null,
         userId: recipientId,
+        targetRole: notifTargetRole,
         type: isVoice ? 'voice_message' : 'text_message',
-        title: convo.isGroup ? `${convo.name} • ${senderDisplay}` : senderDisplay,
+        title: isSupportConvo
+          ? (actor.isSuperAdmin ? REGEN_SUPPORT_NAME : `${REGEN_SUPPORT_NAME} • ${senderDisplay}`)
+          : (convo.isGroup ? `${convo.name} • ${senderDisplay}` : senderDisplay),
         message: notificationMessage,
         senderId: myId,
-        senderName: senderDisplay,
+        senderName: effectiveNotifSenderName,
         conversationId: convo._id.toString(),
         metadata: {
           messageId: msg._id.toString(),
+          auditSenderId: myId,
+          targetRole: notifTargetRole || undefined,
+          replyFromUserId: isSupportConvo && !actor.isSuperAdmin ? myId : undefined,
+          replyFromCompanyId: isSupportConvo && !actor.isSuperAdmin ? (convo.companyId || actor.companyId || undefined) : undefined,
           isVoice: !!isVoice,
           hasVideo: !!hasVideo,
           hasImage: !!hasImage,
           encrypted: !!body.encrypted,
           isGroup: !!convo.isGroup,
           groupName: convo.isGroup ? convo.name : undefined,
+          supportType: convo.supportType || undefined,
         },
       });
     }
@@ -910,25 +1020,27 @@ export const downloadMediaAttachment = async (req, res) => {
     let authorized = false;
     let downloadName = safeFilename;
 
-    const dm = await DirectMessage.findOne({ 'attachments.path': relPath }).lean();
-    if (dm) {
+    const dms = await DirectMessage.find({ 'attachments.path': relPath }).lean();
+    for (const dm of dms) {
       const convo = await Conversation.findById(dm.conversationId).lean();
       const access = canAccessConversation(actor, convo);
-      if (!access.allowed) {
-        return res.status(403).json({ message: 'Forbidden: you do not have access to this conversation media' });
-      }
-      authorized = true;
-      const att = (dm.attachments || []).find((a) => a.path === relPath);
-      if (att?.name) downloadName = sanitizeFileBase(att.name);
-    } else {
-      const teamMsg = await Message.findOne({ 'attachments.path': relPath }).lean();
-      if (teamMsg) {
-        if (!actor.companyId || String(teamMsg.companyId) !== String(actor.companyId)) {
-          return res.status(403).json({ message: 'Forbidden: cross-company media access denied' });
-        }
+      if (access.allowed) {
         authorized = true;
-        const att = (teamMsg.attachments || []).find((a) => a.path === relPath);
+        const att = (dm.attachments || []).find((a) => a.path === relPath);
         if (att?.name) downloadName = sanitizeFileBase(att.name);
+        break;
+      }
+    }
+
+    if (!authorized) {
+      const teamMsgs = await Message.find({ 'attachments.path': relPath }).lean();
+      for (const teamMsg of teamMsgs) {
+        if (actor.companyId && String(teamMsg.companyId) === String(actor.companyId)) {
+          authorized = true;
+          const att = (teamMsg.attachments || []).find((a) => a.path === relPath);
+          if (att?.name) downloadName = sanitizeFileBase(att.name);
+          break;
+        }
       }
     }
 
@@ -952,6 +1064,771 @@ export const downloadMediaAttachment = async (req, res) => {
     });
     stream.pipe(res);
   } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// ─── WhatsApp-Style Message Forwarding (DM & Team Channel) ──────
+export const forwardMessages = async (req, res) => {
+  try {
+    const actor = await resolveMessengerActor(req.user?.userId, req.user?.role);
+    if (!actor) return res.status(401).json({ message: 'Unauthorized' });
+
+    const {
+      sourceType = 'dm',
+      messageId,
+      targetConversationIds = [],
+      targetUserIds = [],
+      includeTeamChannel = false,
+      clientForwardId = '',
+      contentOverride,
+      encryptedPayloads = {},
+    } = req.body || {};
+
+    if (!messageId) {
+      return res.status(400).json({ message: 'messageId is required' });
+    }
+
+    // 1. Load & authorize source message
+    let sourceDoc = null;
+    let sourceConvoId = '';
+    if (sourceType === 'team') {
+      sourceDoc = await Message.findOne({
+        $or: [
+          { messageId: String(messageId) },
+          ...(mongoose.isValidObjectId(messageId) ? [{ _id: new mongoose.Types.ObjectId(messageId) }] : []),
+        ],
+      }).lean();
+      if (!sourceDoc) return res.status(404).json({ message: 'Source team message not found' });
+      if (!actor.companyId || String(sourceDoc.companyId) !== String(actor.companyId)) {
+        return res.status(403).json({ message: 'Forbidden: cross-company message forward denied' });
+      }
+      sourceConvoId = `team:${sourceDoc.companyId}`;
+    } else {
+      sourceDoc = await DirectMessage.findById(messageId).lean();
+      if (!sourceDoc) return res.status(404).json({ message: 'Source message not found' });
+      const sourceConvo = await Conversation.findById(sourceDoc.conversationId).lean();
+      const srcAccess = canAccessConversation(actor, sourceConvo);
+      if (!srcAccess.allowed) {
+        return res.status(403).json({ message: srcAccess.reason || 'Forbidden' });
+      }
+      sourceConvoId = String(sourceDoc.conversationId);
+    }
+
+    if (sourceDoc.deletedForEveryone || (Array.isArray(sourceDoc.deletedFor) && sourceDoc.deletedFor.includes(actor.userId))) {
+      return res.status(400).json({ message: 'Cannot forward a deleted message' });
+    }
+
+    const myId = actor.userId;
+    const batchId = String(clientForwardId || `fwd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+    const reusedAttachments = Array.isArray(sourceDoc.attachments) ? sourceDoc.attachments : [];
+    const plainContent = contentOverride !== undefined ? String(contentOverride) : String(sourceDoc.content || '');
+    const forwardedMeta = {
+      messageId: String(sourceDoc._id || sourceDoc.messageId || messageId),
+      conversationId: sourceConvoId,
+      senderId: String(sourceDoc.senderId || ''),
+      senderName: String(sourceDoc.senderName || sourceDoc.senderId || ''),
+      sourceType: sourceType === 'team' ? 'team' : 'dm',
+    };
+
+    const targetConvoMap = new Map();
+
+    // 2. Resolve explicit targetConversationIds
+    for (const rawCid of Array.isArray(targetConversationIds) ? targetConversationIds : []) {
+      const cid = normalizeId(rawCid);
+      if (!cid || !mongoose.isValidObjectId(cid)) continue;
+      const convo = await Conversation.findById(cid);
+      const access = canAccessConversation(actor, convo);
+      if (access.allowed && convo) {
+        targetConvoMap.set(convo._id.toString(), convo);
+      }
+    }
+
+    // 3. Resolve targetUserIds -> find or create 1:1 conversation (preventing duplicates)
+    for (const rawUid of Array.isArray(targetUserIds) ? targetUserIds : []) {
+      const uid = normalizeId(rawUid);
+      if (!uid || uid === myId) continue;
+      const target = await resolveMessengerActor(uid);
+      const perm = canCommunicate(actor, target);
+      if (!perm.allowed) continue;
+
+      const participants = [myId, target.userId].sort();
+      const convoQuery = {
+        isGroup: false,
+        participants: { $all: participants, $size: 2 },
+        scope: perm.scope,
+      };
+      if (perm.scope === 'company') {
+        convoQuery.companyId = actor.companyId;
+      }
+
+      let convo = await Conversation.findOne(convoQuery);
+      if (!convo) {
+        convo = new Conversation({
+          companyId: perm.scope === 'company' ? actor.companyId : undefined,
+          participants,
+          isGroup: false,
+          scope: perm.scope,
+          supportType: perm.scope === 'superadmin_owners' ? 'owner_direct' : null,
+          createdBy: myId,
+        });
+        await convo.save();
+      }
+      targetConvoMap.set(convo._id.toString(), convo);
+    }
+
+    if (targetConvoMap.size === 0 && !includeTeamChannel) {
+      return res.status(400).json({ message: 'At least one authorized recipient or conversation is required' });
+    }
+
+    const createdResults = [];
+    const skippedTargets = [];
+
+    // 4. Deliver to each target DM / Group / Support conversation
+    for (const [cid, convo] of targetConvoMap.entries()) {
+      const idempotencyKey = `${batchId}:dm:${cid}`;
+      const existingDup = await DirectMessage.findOne({ clientMessageId: idempotencyKey }).lean();
+      if (existingDup) {
+        createdResults.push(existingDup);
+        continue;
+      }
+
+      const isSaSupportMsg = actor.isSuperAdmin && (convo.scope === 'superadmin_owners' || convo.scope === 'company_support');
+      const senderDisplay = isSaSupportMsg ? REGEN_SUPPORT_NAME : (actor.name || actor.username || myId);
+      const encOverride = encryptedPayloads && typeof encryptedPayloads === 'object' ? encryptedPayloads[cid] : null;
+      const useEncrypted = !!(encOverride && encOverride.encrypted && encOverride.content);
+
+      const newMsg = new DirectMessage({
+        conversationId: convo._id,
+        companyId: convo.companyId || undefined,
+        senderId: myId,
+        senderName: senderDisplay,
+        content: useEncrypted ? String(encOverride.content) : plainContent,
+        iv: useEncrypted ? String(encOverride.iv || '') : '',
+        encrypted: useEncrypted,
+        messageType: sourceDoc.messageType && sourceDoc.messageType !== 'call' ? sourceDoc.messageType : 'text',
+        clientMessageId: idempotencyKey,
+        attachments: reusedAttachments,
+        readBy: [myId],
+        isForwarded: true,
+        forwardedFrom: forwardedMeta,
+        forwardBatchId: batchId,
+        isSupportMessage: isSaSupportMsg,
+        supportDisplaySender: isSaSupportMsg ? REGEN_SUPPORT_NAME : '',
+        auditSenderId: myId,
+      });
+      await newMsg.save();
+
+      const isVoice = reusedAttachments.some((a) => a?.type?.startsWith('audio') || a?.isVoice);
+      const hasVideo = reusedAttachments.some((a) => a?.type?.startsWith('video') || /\.(mp4|mov|mkv|webm)$/i.test(String(a?.name || a?.path || '')));
+      const hasImage = reusedAttachments.some((a) => a?.type?.startsWith('image') || /\.(png|jpe?g|gif|webp)$/i.test(String(a?.name || a?.path || '')));
+
+      const preview = useEncrypted
+        ? '↪ 🔒 Forwarded encrypted message'
+        : isVoice
+        ? '↪ 🎤 Forwarded voice message'
+        : hasVideo
+        ? (plainContent ? `↪ 🎥 ${plainContent}` : '↪ 🎥 Forwarded video')
+        : hasImage
+        ? (plainContent ? `↪ 📷 ${plainContent}` : '↪ 📷 Forwarded photo')
+        : plainContent
+        ? `↪ ${plainContent}`
+        : (reusedAttachments[0]?.name ? `↪ 📎 ${reusedAttachments[0].name}` : '↪ Forwarded message');
+
+      convo.lastMessage = { content: preview, senderId: myId, timestamp: newMsg.createdAt };
+      await convo.save();
+
+      const activeKeys = convo.publicKeys
+        ? (convo.publicKeys instanceof Map ? Object.fromEntries(convo.publicKeys) : convo.publicKeys)
+        : {};
+      const serializedMsg = newMsg.toObject();
+      serializedMsg.conversationId = cid;
+
+      let recipients = (convo.participants || []).map(normalizeId).filter((p) => p && p !== myId);
+      if (convo.scope === 'company_support' && convo.companyId) {
+        if (actor.isSuperAdmin) {
+          const companyUsers = await User.find({ companyId: convo.companyId, status: { $ne: 'inactive' } }).select('userId').lean();
+          recipients = Array.from(new Set(companyUsers.map((u) => u.userId).filter((id) => id && id !== myId)));
+        } else {
+          const sas = await SuperAdmin.find({ status: { $ne: 'inactive' } }).select('adminId').lean();
+          recipients = Array.from(new Set(sas.map((s) => s.adminId).filter((id) => id && id !== myId)));
+        }
+      }
+
+      const emitTargets = Array.from(new Set([...(convo.participants || []), ...recipients, myId]));
+      await emitToParticipantsAndRoom(emitTargets, `dm:${cid}`, 'dm:change', {
+        action: 'create',
+        conversationId: cid,
+        senderId: myId,
+        message: serializedMsg,
+        publicKeys: activeKeys,
+      });
+
+      const notificationMessage = describeAttachmentsSummary(reusedAttachments, plainContent, {
+        isVoice,
+        encrypted: useEncrypted,
+        senderName: senderDisplay,
+        isGroup: !!convo.isGroup,
+      });
+
+      const senderIdentities = new Set(
+        [myId, actor.username, actor._id]
+          .map((s) => String(s || '').trim().toLowerCase())
+          .filter(Boolean)
+      );
+      for (const recipientId of recipients) {
+        if (!recipientId || senderIdentities.has(String(recipientId).trim().toLowerCase())) continue;
+        if (!isUserActiveInConversation(recipientId, cid)) {
+          await createAndSendNotification({
+            id: `fwd-${newMsg._id.toString()}-${recipientId}`,
+            companyId: convo.companyId || null,
+            userId: recipientId,
+            type: isVoice ? 'voice_message' : 'text_message',
+            title: convo.isGroup ? `${convo.name} • ${senderDisplay}` : senderDisplay,
+            message: `Forwarded: ${notificationMessage}`,
+            senderId: myId,
+            senderName: senderDisplay,
+            conversationId: cid,
+            metadata: {
+              messageId: newMsg._id.toString(),
+              isForwarded: true,
+              isVoice: !!isVoice,
+              hasVideo: !!hasVideo,
+              hasImage: !!hasImage,
+              encrypted: useEncrypted,
+              isGroup: !!convo.isGroup,
+            },
+          });
+        }
+      }
+
+      createdResults.push(serializedMsg);
+    }
+
+    // 5. Optional: forward into caller's own company Team Channel
+    if (includeTeamChannel && actor.companyId && !actor.isSuperAdmin) {
+      const teamIdempotency = `${batchId}:team:${actor.companyId}`;
+      let teamMsg = await Message.findOne({ messageId: teamIdempotency }).lean();
+      if (!teamMsg) {
+        const createdTeam = new Message({
+          messageId: teamIdempotency,
+          id: teamIdempotency,
+          companyId: actor.companyId,
+          senderId: myId,
+          senderName: actor.name || actor.username || myId,
+          content: plainContent,
+          timestamp: new Date().toISOString(),
+          messageType: sourceDoc.messageType && sourceDoc.messageType !== 'call' ? sourceDoc.messageType : 'text',
+          attachments: reusedAttachments,
+          isForwarded: true,
+          forwardedFrom: forwardedMeta,
+          forwardBatchId: batchId,
+        });
+        await createdTeam.save();
+        teamMsg = createdTeam.toObject();
+
+        await emitToCompany('message:change', actor.companyId, {
+          action: 'create',
+          id: teamMsg.messageId,
+          message: teamMsg,
+        });
+
+        const companyPeers = await User.find({
+          companyId: actor.companyId,
+          userId: { $ne: myId },
+          status: { $ne: 'inactive' },
+        }).select('userId').lean();
+
+        const senderDisplay = actor.name || actor.username || myId;
+        const isVoice = reusedAttachments.some((a) => a?.type?.startsWith('audio') || a?.isVoice);
+        for (const peer of companyPeers) {
+          if (!isUserActiveInTeamChannel(peer.userId, String(actor.companyId))) {
+            await createAndSendNotification({
+              id: `fwd-team-${teamMsg._id}-${peer.userId}`,
+              companyId: actor.companyId,
+              userId: peer.userId,
+              type: isVoice ? 'voice_message' : 'text_message',
+              title: `Team Channel • ${senderDisplay}`,
+              message: `Forwarded: ${plainContent || (reusedAttachments[0]?.name ? `📎 ${reusedAttachments[0].name}` : 'Message')}`,
+              senderId: myId,
+              senderName: senderDisplay,
+              metadata: { messageId: teamMsg.messageId, isForwarded: true, isTeamChannel: true },
+            });
+          }
+        }
+      }
+      createdResults.push(teamMsg);
+    }
+
+    res.status(201).json({
+      success: true,
+      forwardBatchId: batchId,
+      forwardedCount: createdResults.length,
+      messages: createdResults,
+      skippedTargets,
+    });
+  } catch (error) {
+    console.error('[DM] forwardMessages error:', error);
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// ─── Super Admin ReGen Support: All Companies & Owners Directory ─
+export const getSupportDirectory = async (req, res) => {
+  try {
+    const actor = await resolveMessengerActor(req.user?.userId, req.user?.role);
+    if (!actor || !actor.isSuperAdmin) {
+      return res.status(403).json({ message: 'Super Admin privileges required' });
+    }
+
+    const q = String(req.query?.q || '').trim().toLowerCase();
+    const onlineSet = getOnlineUserIds();
+    const myId = actor.userId;
+
+    const [companies, owners, empCounts, saConvos] = await Promise.all([
+      Company.find({ status: { $ne: 'blocked' } })
+        .select('_id name logo email phoneNumber city ownerId ownerName status createdAt')
+        .sort({ name: 1 })
+        .lean(),
+      User.find({ role: { $in: ['owner', 'admin'] }, status: { $ne: 'inactive' } })
+        .select('_id userId username name role companyId company phone email avatar status lastActive')
+        .lean(),
+      User.aggregate([
+        { $match: { status: { $ne: 'inactive' }, role: { $nin: ['param'] } } },
+        { $group: { _id: '$companyId', count: { $sum: 1 } } },
+      ]),
+      Conversation.find({
+        $or: [
+          { scope: 'superadmin_owners', participants: myId },
+          { scope: 'company_support' },
+        ],
+      }).lean(),
+    ]);
+
+    const empCountMap = new Map();
+    for (const row of empCounts) {
+      if (row._id) empCountMap.set(String(row._id), row.count);
+    }
+
+    const ownersByCompany = new Map();
+    for (const ow of owners) {
+      const cid = ow.companyId ? String(ow.companyId) : '';
+      if (!cid) continue;
+      if (!ownersByCompany.has(cid)) ownersByCompany.set(cid, []);
+      ownersByCompany.get(cid).push(ow);
+    }
+
+    const ownerConvoMap = new Map();
+    const companySupportMap = new Map();
+    for (const c of saConvos) {
+      if (c.scope === 'company_support' && c.companyId) {
+        companySupportMap.set(String(c.companyId), c);
+      } else if (c.scope === 'superadmin_owners' && !c.isGroup) {
+        const peer = (c.participants || []).find((p) => normalizeId(p) !== myId);
+        if (peer) ownerConvoMap.set(normalizeId(peer), c);
+      }
+    }
+
+    const directory = await Promise.all(
+      companies.map(async (comp) => {
+        const cid = comp._id.toString();
+        const compOwners = ownersByCompany.get(cid) || [];
+        const primaryOwner =
+          compOwners.find((o) => o.userId === comp.ownerId || o.role === 'owner') ||
+          compOwners[0] ||
+          null;
+        const ownerConvo = primaryOwner ? ownerConvoMap.get(primaryOwner.userId) : null;
+        const supportConvo = companySupportMap.get(cid) || null;
+
+        let ownerUnread = 0;
+        let supportUnread = 0;
+        if (ownerConvo) {
+          ownerUnread = await DirectMessage.countDocuments({
+            conversationId: ownerConvo._id,
+            senderId: { $ne: myId },
+            readBy: { $ne: myId },
+            deletedFor: { $ne: myId },
+          });
+        }
+        if (supportConvo) {
+          supportUnread = await DirectMessage.countDocuments({
+            conversationId: supportConvo._id,
+            senderId: { $ne: myId },
+            readBy: { $ne: myId },
+            deletedFor: { $ne: myId },
+          });
+        }
+
+        const ownerDto = primaryOwner
+          ? {
+              userId: primaryOwner.userId,
+              username: primaryOwner.username,
+              name: primaryOwner.name || primaryOwner.username,
+              role: primaryOwner.role,
+              email: primaryOwner.email || comp.email || '',
+              phone: primaryOwner.phone || comp.phoneNumber || '',
+              avatar: primaryOwner.avatar || '',
+              online: onlineSet.has(primaryOwner.userId),
+              lastActive: primaryOwner.lastActive ? new Date(primaryOwner.lastActive).toISOString() : null,
+            }
+          : null;
+
+        return {
+          companyId: cid,
+          companyName: comp.name || 'Company',
+          companyLogo: comp.logo || '',
+          companyEmail: comp.email || '',
+          companyPhone: comp.phoneNumber || '',
+          city: comp.city || '',
+          status: comp.status || 'active',
+          employeeCount: empCountMap.get(cid) || 0,
+          owner: ownerDto,
+          ownerConversationId: ownerConvo?._id?.toString() || null,
+          ownerLastMessage: ownerConvo?.lastMessage || null,
+          ownerUnreadCount: ownerUnread,
+          supportConversationId: supportConvo?._id?.toString() || null,
+          supportLastMessage: supportConvo?.lastMessage || null,
+          supportUnreadCount: supportUnread,
+        };
+      })
+    );
+
+    const filtered = q
+      ? directory.filter((item) => {
+          const hay = [
+            item.companyName,
+            item.companyEmail,
+            item.companyPhone,
+            item.city,
+            item.owner?.name,
+            item.owner?.username,
+            item.owner?.email,
+            item.owner?.phone,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          return hay.includes(q);
+        })
+      : directory;
+
+    res.status(200).json({
+      supportIdentity: REGEN_SUPPORT_NAME,
+      totalCompanies: filtered.length,
+      companies: filtered,
+    });
+  } catch (error) {
+    console.error('[DM] getSupportDirectory error:', error);
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// ─── Get or create a Company-Wide ReGen Support Conversation ─────
+export const getOrCreateCompanySupportConversation = async (req, res) => {
+  try {
+    const actor = await resolveMessengerActor(req.user?.userId, req.user?.role);
+    if (!actor) return res.status(401).json({ message: 'Unauthorized' });
+
+    let targetCompanyId = null;
+    if (actor.isSuperAdmin) {
+      const rawCid = req.body?.companyId || req.query?.companyId;
+      if (!rawCid || !mongoose.isValidObjectId(rawCid)) {
+        return res.status(400).json({ message: 'Valid companyId is required for Super Admin' });
+      }
+      targetCompanyId = new mongoose.Types.ObjectId(rawCid);
+    } else {
+      if (!actor.companyId || !mongoose.isValidObjectId(actor.companyId)) {
+        return res.status(403).json({ message: 'Company context is required' });
+      }
+      targetCompanyId = new mongoose.Types.ObjectId(actor.companyId);
+    }
+
+    const company = await Company.findById(targetCompanyId).select('_id name logo status').lean();
+    if (!company) return res.status(404).json({ message: 'Company not found' });
+
+    const [sas, companyUsers] = await Promise.all([
+      SuperAdmin.find({ status: { $ne: 'inactive' } }).select('adminId').lean(),
+      User.find({ companyId: targetCompanyId, status: { $ne: 'inactive' } }).select('userId').lean(),
+    ]);
+
+    const participants = Array.from(
+      new Set([
+        ...sas.map((s) => s.adminId),
+        ...companyUsers.map((u) => u.userId),
+        actor.userId,
+      ].filter(Boolean))
+    );
+
+    let convo = await Conversation.findOne({
+      scope: 'company_support',
+      companyId: targetCompanyId,
+    });
+
+    if (!convo) {
+      convo = new Conversation({
+        companyId: targetCompanyId,
+        participants,
+        isGroup: true,
+        name: REGEN_SUPPORT_NAME,
+        createdBy: actor.userId,
+        scope: 'company_support',
+        supportType: 'company_wide',
+      });
+      await convo.save();
+    } else {
+      // Keep participant list synced with active company users & SuperAdmins
+      const existingSet = new Set((convo.participants || []).map(normalizeId));
+      let changed = false;
+      for (const pid of participants) {
+        if (!existingSet.has(pid)) {
+          convo.participants.push(pid);
+          changed = true;
+        }
+      }
+      if (changed) await convo.save();
+    }
+
+    const { userKeys: _omitted, ...safeConvo } = convo.toObject();
+    res.status(200).json({
+      ...safeConvo,
+      name: actor.isSuperAdmin ? `${company.name} — ${REGEN_SUPPORT_NAME}` : REGEN_SUPPORT_NAME,
+      companyName: company.name,
+      companyLogo: company.logo || '',
+    });
+  } catch (error) {
+    console.error('[DM] getOrCreateCompanySupportConversation error:', error);
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// ─── Super Admin All-Companies Controlled Broadcast Support ──────
+export const broadcastSupportToAllCompanies = async (req, res) => {
+  try {
+    const actor = await resolveMessengerActor(req.user?.userId, req.user?.role);
+    if (!actor || !actor.isSuperAdmin) {
+      return res.status(403).json({ message: 'Super Admin privileges required' });
+    }
+
+    const {
+      content = '',
+      attachments = [],
+      messageType = 'text',
+      clientBroadcastId = '',
+      companyIds = [],
+      targetScope = 'company_wide',
+      ownerOnly = false,
+    } = req.body || {};
+    const isOwnerOnly = ownerOnly === true || targetScope === 'owner_only';
+
+    const myId = actor.userId;
+    const broadcastId = String(clientBroadcastId || `sa-bcast-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+
+    // Normalize attachments once so large media files are saved once and reused across company-isolated threads
+    let normalizedAttachments = [];
+    if (Array.isArray(attachments) && attachments.length > 0) {
+      for (let i = 0; i < attachments.length; i++) {
+        const saved = await normalizeAttachment(attachments[i], `bcast-${broadcastId}`, i);
+        if (saved) normalizedAttachments.push(saved);
+      }
+    }
+
+    if (!String(content || '').trim() && normalizedAttachments.length === 0) {
+      return res.status(400).json({ message: 'Message content or attachment is required' });
+    }
+
+    const companyQuery = { status: { $ne: 'blocked' } };
+    if (Array.isArray(companyIds) && companyIds.length > 0) {
+      const validIds = companyIds.filter((id) => mongoose.isValidObjectId(id)).map((id) => new mongoose.Types.ObjectId(id));
+      if (validIds.length > 0) companyQuery._id = { $in: validIds };
+    }
+
+    const [companies, sas] = await Promise.all([
+      Company.find(companyQuery).select('_id name logo').lean(),
+      SuperAdmin.find({ status: { $ne: 'inactive' } }).select('adminId').lean(),
+    ]);
+    const saIds = sas.map((s) => s.adminId).filter(Boolean);
+    const senderExclusionSet = new Set(
+      [myId, actor.username, actor._id, ...saIds]
+        .map((s) => String(s || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+
+    const isVoice = normalizedAttachments.some((a) => a?.type?.startsWith('audio') || a?.isVoice);
+    const hasVideo = normalizedAttachments.some((a) => a?.type?.startsWith('video') || /\.(mp4|mov|mkv|webm)$/i.test(String(a?.name || a?.path || '')));
+    const hasImage = normalizedAttachments.some((a) => a?.type?.startsWith('image') || /\.(png|jpe?g|gif|webp)$/i.test(String(a?.name || a?.path || '')));
+    const preview = isVoice
+      ? '🎤 Voice message'
+      : hasVideo
+      ? (content ? `🎥 ${content}` : '🎥 Video')
+      : hasImage
+      ? (content ? `📷 ${content}` : '📷 Photo')
+      : String(content || '').trim() || (normalizedAttachments[0]?.name ? `📎 ${normalizedAttachments[0].name}` : '[attachment]');
+
+    const notificationMessage = describeAttachmentsSummary(normalizedAttachments, content, {
+      isVoice,
+      encrypted: false,
+      senderName: REGEN_SUPPORT_NAME,
+      isGroup: false,
+    });
+
+    const BATCH_SIZE = 15;
+    let deliveredCompanies = 0;
+    let deliveredRecipients = 0;
+    const conversationIds = [];
+
+    for (let i = 0; i < companies.length; i += BATCH_SIZE) {
+      const batch = companies.slice(i, i + BATCH_SIZE);
+      await Promise.all(
+        batch.map(async (comp) => {
+          const cidObj = comp._id;
+          let userIds = [];
+          let participants = [];
+          let convo = null;
+
+          if (isOwnerOnly) {
+            const compOwners = await User.find({
+              companyId: cidObj,
+              role: { $in: ['owner', 'admin'] },
+              status: { $ne: 'inactive' },
+            }).select('userId role').lean();
+            const primaryOwner =
+              compOwners.find((o) => o.role === 'owner') || compOwners[0];
+            if (!primaryOwner?.userId) return;
+            userIds = [primaryOwner.userId];
+            participants = [myId, primaryOwner.userId].sort();
+            convo = await Conversation.findOne({
+              isGroup: false,
+              participants: { $all: participants, $size: 2 },
+              scope: 'superadmin_owners',
+            });
+            if (!convo) {
+              convo = new Conversation({
+                companyId: cidObj,
+                participants,
+                isGroup: false,
+                name: REGEN_SUPPORT_NAME,
+                createdBy: myId,
+                scope: 'superadmin_owners',
+                supportType: 'owner_direct',
+              });
+              await convo.save();
+            } else if (!convo.companyId) {
+              convo.companyId = cidObj;
+              await convo.save();
+            }
+          } else {
+            const companyUsers = await User.find({
+              companyId: cidObj,
+              status: { $ne: 'inactive' },
+            }).select('userId').lean();
+
+            userIds = companyUsers.map((u) => u.userId).filter(Boolean);
+            participants = Array.from(new Set([...saIds, ...userIds, myId]));
+
+            convo = await Conversation.findOne({ scope: 'company_support', companyId: cidObj });
+            if (!convo) {
+              convo = new Conversation({
+                companyId: cidObj,
+                participants,
+                isGroup: true,
+                name: REGEN_SUPPORT_NAME,
+                createdBy: myId,
+                scope: 'company_support',
+                supportType: 'company_wide',
+              });
+              await convo.save();
+            }
+          }
+
+          const convoIdStr = convo._id.toString();
+          conversationIds.push(convoIdStr);
+          const idempotencyKey = `${broadcastId}:${isOwnerOnly ? 'owner' : 'company'}:${cidObj.toString()}`;
+          let msg = await DirectMessage.findOne({ clientMessageId: idempotencyKey });
+
+          if (!msg) {
+            msg = new DirectMessage({
+              conversationId: convo._id,
+              companyId: isOwnerOnly ? undefined : cidObj,
+              senderId: myId,
+              senderName: REGEN_SUPPORT_NAME,
+              content: String(content || ''),
+              messageType: messageType || 'text',
+              clientMessageId: idempotencyKey,
+              attachments: normalizedAttachments,
+              readBy: [myId],
+              broadcastId,
+              isSupportMessage: true,
+              supportDisplaySender: REGEN_SUPPORT_NAME,
+              auditSenderId: myId,
+            });
+            await msg.save();
+            convo.lastMessage = { content: preview, senderId: myId, timestamp: msg.createdAt };
+            await convo.save();
+
+            const serializedMsg = msg.toObject();
+            serializedMsg.conversationId = convoIdStr;
+
+            await emitToParticipantsAndRoom(
+              participants,
+              `dm:${convoIdStr}`,
+              'dm:change',
+              {
+                action: 'create',
+                conversationId: convoIdStr,
+                senderId: myId,
+                message: serializedMsg,
+                publicKeys: {},
+              },
+              {
+                superAdminIds: [myId],
+                companyUserIds: userIds.filter(Boolean),
+              }
+            );
+
+            for (const uid of userIds) {
+              if (!uid) continue;
+              deliveredRecipients++;
+              if (senderExclusionSet.has(String(uid).trim().toLowerCase())) continue;
+              if (!isUserActiveInConversation(uid, convoIdStr)) {
+                await createAndSendNotification({
+                  id: `bcast-${msg._id.toString()}-${uid}`,
+                  companyId: cidObj,
+                  userId: uid,
+                  targetRole: 'user',
+                  type: isVoice ? 'voice_message' : 'text_message',
+                  title: REGEN_SUPPORT_NAME,
+                  message: notificationMessage,
+                  senderId: myId,
+                  senderName: REGEN_SUPPORT_NAME,
+                  conversationId: convoIdStr,
+                  metadata: {
+                    messageId: msg._id.toString(),
+                    broadcastId,
+                    auditSenderId: myId,
+                    targetRole: 'user',
+                    supportType: isOwnerOnly ? 'owner_direct' : 'company_wide',
+                    isVoice: !!isVoice,
+                    hasVideo: !!hasVideo,
+                    hasImage: !!hasImage,
+                  },
+                });
+              }
+            }
+          }
+          deliveredCompanies++;
+        })
+      );
+    }
+
+    res.status(201).json({
+      success: true,
+      broadcastId,
+      deliveredCompanies,
+      deliveredRecipients,
+      conversationIds,
+    });
+  } catch (error) {
+    console.error('[DM] broadcastSupportToAllCompanies error:', error);
     res.status(500).json({ message: error.message });
   }
 };

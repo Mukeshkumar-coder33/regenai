@@ -4,6 +4,7 @@ const notificationSchema = new mongoose.Schema({
   id: { type: String, required: true, unique: true },
   companyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Company', index: true },
   userId: { type: String, required: true, index: true },
+  targetRole: { type: String, default: '', index: true },
   title: { type: String, required: true },
   message: { type: String, required: true },
   type: {
@@ -30,7 +31,8 @@ const notificationSchema = new mongoose.Schema({
       'sales_created',
       'sales',
       'subscription_expiry',
-      'subscription'
+      'subscription',
+      'employee_removed'
     ],
     default: 'general'
   },

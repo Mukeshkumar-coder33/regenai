@@ -203,7 +203,7 @@ class RoleMenuRegistry {
     ),
   ];
 
-  /// Super Admin Pages
+  /// Super Admin Pages (5 main navigation items + drawer items)
   static const List<RoleMenuItem> superAdminPages = [
     RoleMenuItem(
       id: 'home',
@@ -213,20 +213,43 @@ class RoleMenuRegistry {
       isDefaultBottomNav: true,
     ),
     RoleMenuItem(
-      id: 'messenger',
-      label: 'Messenger',
-      subtitle: 'Executive direct messaging',
-      icon: Icons.chat_bubble_outline_rounded,
-      activeIcon: Icons.chat_bubble_rounded,
+      id: 'companies',
+      label: 'Companies',
+      subtitle: 'Registered organizations & employees',
+      icon: Icons.business_outlined,
+      activeIcon: Icons.business_rounded,
       isDefaultBottomNav: true,
     ),
     RoleMenuItem(
-      id: 'subscriptions',
-      label: 'Subscriptions & Ledger',
-      subtitle: 'Company plans, payments & revenue',
+      id: 'payments',
+      label: 'Payments',
+      subtitle: 'Revenue, ledger & subscription plans',
       icon: Icons.credit_card_outlined,
       activeIcon: Icons.credit_card_rounded,
       isDefaultBottomNav: true,
+    ),
+    RoleMenuItem(
+      id: 'reports',
+      label: 'Reports',
+      subtitle: 'Date-based revenue & Excel exports',
+      icon: Icons.assessment_outlined,
+      activeIcon: Icons.assessment_rounded,
+      isDefaultBottomNav: true,
+    ),
+    RoleMenuItem(
+      id: 'analytics',
+      label: 'Analytics',
+      subtitle: 'Employee growth, revenue & categories',
+      icon: Icons.trending_up_outlined,
+      activeIcon: Icons.trending_up_rounded,
+      isDefaultBottomNav: true,
+    ),
+    RoleMenuItem(
+      id: 'messenger',
+      label: 'Messenger',
+      subtitle: 'REGEN-SUPPORT messaging',
+      icon: Icons.chat_bubble_outline_rounded,
+      activeIcon: Icons.chat_bubble_rounded,
     ),
     RoleMenuItem(
       id: 'profile',
@@ -234,7 +257,6 @@ class RoleMenuRegistry {
       subtitle: 'SuperAdmin profile',
       icon: Icons.person_outline_rounded,
       activeIcon: Icons.person_rounded,
-      isDefaultBottomNav: true,
     ),
     RoleMenuItem(
       id: 'settings',
@@ -242,6 +264,13 @@ class RoleMenuRegistry {
       subtitle: 'Platform preferences',
       icon: Icons.settings_outlined,
       activeIcon: Icons.settings_rounded,
+    ),
+    RoleMenuItem(
+      id: 'switch_company',
+      label: 'Switch to Company',
+      subtitle: 'Open Super Admin company workspace',
+      icon: Icons.swap_horiz_rounded,
+      activeIcon: Icons.swap_horiz_rounded,
     ),
   ];
 

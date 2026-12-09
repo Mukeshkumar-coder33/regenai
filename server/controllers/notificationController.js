@@ -4,7 +4,7 @@ import User from '../models/User.js';
 import SuperAdmin from '../models/SuperAdmin.js';
 import Company from '../models/Company.js';
 import { resolveCompanyId } from '../utils/resolveCompanyId.js';
-import { emitToUser, rejectCallSessionByUser } from '../socket.js';
+import { emitToUser, emitToSuperAdmin, emitToCompanyUser, rejectCallSessionByUser } from '../socket.js';
 import { sendFcmPushToUsers, isFcmConfigured, getFcmStatus } from '../utils/fcmPush.js';
 import { createCorrelationId, logCommEvent, getRecentCommEvents } from '../utils/commLogger.js';
 
@@ -170,6 +170,7 @@ export const createNotification = async (req, res) => {
 export const getUserNotifications = async (req, res) => {
   try {
     const targetUserId = req.params.userId;
+    const isCallerSuperAdmin = String(req.user?.role || '').toLowerCase() === 'param';
     const userIds = new Set([targetUserId]);
     if (req.user?.userId) userIds.add(String(req.user.userId));
     if (req.user?.id) userIds.add(String(req.user.id));
@@ -178,57 +179,74 @@ export const getUserNotifications = async (req, res) => {
     let userCompId = req.companyId;
     let isOwnerOrAdmin = false;
 
-    try {
-      const isOid = mongoose.isValidObjectId(targetUserId);
-      const u = await User.findOne({
-        $or: [
-          { userId: targetUserId },
-          { StaffId: targetUserId },
-          { username: targetUserId },
-          ...(isOid ? [{ _id: targetUserId }] : [])
-        ]
-      }).select('userId StaffId username _id role companyId').lean();
-
-      if (u) {
-        if (u.userId) userIds.add(String(u.userId));
-        if (u.StaffId) userIds.add(String(u.StaffId));
-        if (u.username) userIds.add(String(u.username));
-        if (u._id) userIds.add(String(u._id));
-        if (u.companyId) userCompId = u.companyId;
-        if (u.role === 'owner' || u.role === 'admin' || u.role === 'superadmin') {
-          isOwnerOrAdmin = true;
-        }
-      }
-    } catch (_) {}
-
-    // Check if targetUserId is a company owner or matches company
-    if (!userCompId || !isOwnerOrAdmin) {
+    if (!isCallerSuperAdmin) {
       try {
-        const comp = await Company.findOne({
+        const isOid = mongoose.isValidObjectId(targetUserId);
+        const u = await User.findOne({
           $or: [
-            { ownerId: targetUserId },
-            ...(mongoose.isValidObjectId(targetUserId) ? [{ _id: targetUserId }] : [])
+            { userId: targetUserId },
+            { StaffId: targetUserId },
+            { username: targetUserId },
+            ...(isOid ? [{ _id: targetUserId }] : [])
           ]
-        }).lean();
-        if (comp) {
-          userCompId = comp._id;
-          isOwnerOrAdmin = true;
-          if (comp.ownerId) userIds.add(String(comp.ownerId));
+        }).select('userId StaffId username _id role companyId').lean();
+
+        if (u) {
+          if (u.userId) userIds.add(String(u.userId));
+          if (u.StaffId) userIds.add(String(u.StaffId));
+          if (u.username) userIds.add(String(u.username));
+          if (u._id) userIds.add(String(u._id));
+          if (u.companyId) userCompId = u.companyId;
+          if (u.role === 'owner' || u.role === 'admin' || u.role === 'superadmin') {
+            isOwnerOrAdmin = true;
+          }
         }
       } catch (_) {}
+
+      // Check if targetUserId is a company owner or matches company
+      if (!userCompId || !isOwnerOrAdmin) {
+        try {
+          const comp = await Company.findOne({
+            $or: [
+              { ownerId: targetUserId },
+              ...(mongoose.isValidObjectId(targetUserId) ? [{ _id: targetUserId }] : [])
+            ]
+          }).lean();
+          if (comp) {
+            userCompId = comp._id;
+            isOwnerOrAdmin = true;
+            if (comp.ownerId) userIds.add(String(comp.ownerId));
+          }
+        } catch (_) {}
+      }
     }
 
+    const idList = Array.from(userIds).filter(Boolean);
     let filter;
-    if (isOwnerOrAdmin && userCompId) {
-      // Company Owner / Admin sees their personal notifications PLUS all company activities/notifications!
+    if (isCallerSuperAdmin) {
+      // Super Admin sees ONLY notifications addressed to Super Admin, never Company Owner-targeted or self-sent alerts
       filter = {
+        userId: { $in: idList },
+        targetRole: { $ne: 'user' },
+        senderId: { $nin: idList },
+        'metadata.auditSenderId': { $nin: idList },
+      };
+    } else if (isOwnerOrAdmin && userCompId) {
+      // Company Owner / Admin sees their company notifications, NEVER Super Admin support reply notifications!
+      filter = {
+        targetRole: { $ne: 'param' },
+        'metadata.targetRole': { $ne: 'param' },
         $or: [
-          { userId: { $in: Array.from(userIds) } },
+          { userId: { $in: idList } },
           { companyId: userCompId }
         ]
       };
     } else {
-      filter = { userId: { $in: Array.from(userIds) } };
+      filter = {
+        userId: { $in: idList },
+        targetRole: { $ne: 'param' },
+        'metadata.targetRole': { $ne: 'param' },
+      };
       if (userCompId) filter.companyId = userCompId;
     }
 
@@ -384,10 +402,12 @@ export const createAndSendNotification = async (payload) => {
       String(payload.message || payload.body || payload.text || '').trim() ||
       (payload.senderName ? `Update from ${payload.senderName}` : `${rawType.replace(/_/g, ' ')} update`);
 
+    const resolvedTargetRole = String(payload.targetRole || payload.metadata?.targetRole || '').trim().toLowerCase();
     const doc = {
       id: payload.id || `notif-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
       companyId: payload.companyId,
       userId: payload.userId,
+      targetRole: resolvedTargetRole,
       title: resolvedTitle,
       message: resolvedMessage,
       type: rawType,
@@ -401,6 +421,14 @@ export const createAndSendNotification = async (payload) => {
       createdAt: payload.createdAt || new Date().toISOString(),
       read: false
     };
+
+    // Never create, emit, or FCM-push a self-notification to the authenticated sender.
+    const normTarget = String(doc.userId || '').trim().toLowerCase();
+    const normSender = String(doc.senderId || '').trim().toLowerCase();
+    const normAuditSender = String(doc.metadata?.auditSenderId || '').trim().toLowerCase();
+    if (normTarget && ((normSender && normTarget === normSender) || (normAuditSender && normTarget === normAuditSender))) {
+      return null;
+    }
 
     // Deduplicate: return existing notification record if caller supplied an id already persisted
     if (payload.id) {
@@ -431,21 +459,7 @@ export const createAndSendNotification = async (payload) => {
     const userIdsToNotify = new Set([String(doc.userId)]);
     try {
       const isOid = mongoose.isValidObjectId(doc.userId);
-      const recipient = await User.findOne({
-        $or: [
-          { userId: doc.userId },
-          { StaffId: doc.userId },
-          { username: doc.userId },
-          ...(isOid ? [{ _id: doc.userId }] : [])
-        ]
-      }).select('userId StaffId username _id').lean();
-      if (recipient) {
-        if (recipient.userId) userIdsToNotify.add(String(recipient.userId));
-        if (recipient.StaffId) userIdsToNotify.add(String(recipient.StaffId));
-        if (recipient.username) userIdsToNotify.add(String(recipient.username));
-        if (recipient._id) userIdsToNotify.add(String(recipient._id));
-      } else {
-        const { default: SuperAdmin } = await import('../models/SuperAdmin.js');
+      if (doc.targetRole === 'param') {
         const sa = await SuperAdmin.findOne({
           $or: [
             { adminId: doc.userId },
@@ -458,11 +472,52 @@ export const createAndSendNotification = async (payload) => {
           if (sa.username) userIdsToNotify.add(String(sa.username));
           if (sa._id) userIdsToNotify.add(String(sa._id));
         }
+      } else {
+        const recipient = await User.findOne({
+          $or: [
+            { userId: doc.userId },
+            { StaffId: doc.userId },
+            { username: doc.userId },
+            ...(isOid ? [{ _id: doc.userId }] : [])
+          ]
+        }).select('userId StaffId username _id').lean();
+        if (recipient) {
+          if (recipient.userId) userIdsToNotify.add(String(recipient.userId));
+          if (recipient.StaffId) userIdsToNotify.add(String(recipient.StaffId));
+          if (recipient.username) userIdsToNotify.add(String(recipient.username));
+          if (recipient._id) userIdsToNotify.add(String(recipient._id));
+        } else if (doc.targetRole !== 'user') {
+          const sa = await SuperAdmin.findOne({
+            $or: [
+              { adminId: doc.userId },
+              { username: doc.userId },
+              ...(isOid ? [{ _id: doc.userId }] : [])
+            ]
+          }).select('adminId username _id').lean();
+          if (sa) {
+            if (sa.adminId) userIdsToNotify.add(String(sa.adminId));
+            if (sa.username) userIdsToNotify.add(String(sa.username));
+            if (sa._id) userIdsToNotify.add(String(sa._id));
+          }
+        }
       }
     } catch (_) {}
 
+    const excludedIds = new Set(
+      [doc.senderId, doc.metadata?.auditSenderId]
+        .map((id) => String(id || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+    const emitFn =
+      doc.targetRole === 'param'
+        ? emitToSuperAdmin
+        : doc.targetRole === 'user'
+        ? emitToCompanyUser
+        : emitToUser;
     userIdsToNotify.forEach(uid => {
-      emitToUser(uid, 'notification:new', n);
+      if (!excludedIds.has(String(uid || '').trim().toLowerCase())) {
+        emitFn(uid, 'notification:new', n);
+      }
     });
 
     // Trigger FCM push fallback for messages & alerts when recipient devices hold registered tokens
@@ -479,14 +534,19 @@ export const createAndSendNotification = async (payload) => {
     if (!isCallAlert) {
       const correlationId = createCorrelationId('notif');
       const isMissed = doc.type === 'missed_call';
-      const isInstantMsgOrMissed = isMissed || doc.type === 'text_message' || doc.type === 'voice_message';
-      const isDataOnlyPush = isInstantMsgOrMissed || doc.type === 'project_task' || doc.type === 'task';
+      const isInstantMsg = doc.type === 'text_message' || doc.type === 'voice_message';
+      // Send OS-level notification + data payload for messages/tasks/alerts so Android
+      // displays them immediately in background, terminated, screen-off, and lock-screen states
+      // without relying on headless Flutter isolate wakeup (calls/missed_call stay dataOnly).
+      const isDataOnlyPush = isMissed;
       sendFcmPushToUsers({
         userIds: Array.from(userIdsToNotify),
+        excludeUserIds: [doc.senderId, doc.metadata?.auditSenderId].filter(Boolean),
+        targetRole: doc.targetRole || null,
         title: doc.title,
         body: doc.message,
         channelId: isMissed ? 'regen_missed_calls_v2' : 'regen_messages_v2',
-        highPriority: isDataOnlyPush || ['leave', 'attendance'].includes(doc.type),
+        highPriority: isMissed || isInstantMsg || ['project_task', 'task', 'leave', 'attendance'].includes(doc.type),
         dataOnly: isDataOnlyPush,
         correlationId,
         data: {
@@ -497,6 +557,7 @@ export const createAndSendNotification = async (payload) => {
           message: doc.message,
           conversationId: doc.conversationId || '',
           senderId: doc.senderId || '',
+          auditSenderId: doc.metadata?.auditSenderId ? String(doc.metadata.auditSenderId) : '',
           senderName: doc.senderName || '',
           callerId: isMissed ? (doc.senderId || '') : '',
           callerName: isMissed ? (doc.senderName || '') : '',

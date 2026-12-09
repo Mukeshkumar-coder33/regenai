@@ -143,9 +143,10 @@ export default function OfficeLocationMapModal({
         title: 'Office Location',
       }).addTo(map);
 
-      // Fixed 5-metre attendance geofence visual circle
+      const configuredRadius = Number(existingLocation?.radius) > 0 ? Number(existingLocation.radius) : 5;
+      // Attendance geofence visual circle
       const circle = L.circle([initLat, initLng], {
-        radius: 5, // exactly 5 metres
+        radius: configuredRadius,
         color: '#10B981',
         fillColor: '#10B981',
         fillOpacity: 0.22,
@@ -326,21 +327,23 @@ export default function OfficeLocationMapModal({
       return;
     }
 
+    const configuredRadius = Number(existingLocation?.radius) > 0 ? Number(existingLocation.radius) : 5;
     try {
       await updateOfficeLocationMutation.mutateAsync({
         companyId: compId,
         latitude: lat,
         longitude: lon,
         address: officeAddress || '',
+        radius: configuredRadius,
       });
 
-      toast.success('Office location and 5-metre attendance geofence saved successfully!');
+      toast.success(`Office location and ${configuredRadius}-metre attendance geofence saved successfully!`);
       if (onSaved) {
         onSaved({
           latitude: lat,
           longitude: lon,
           address: officeAddress || '',
-          radius: 5,
+          radius: configuredRadius,
         });
       }
       onClose();

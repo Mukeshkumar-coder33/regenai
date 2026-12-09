@@ -44,7 +44,10 @@ class _FakeLiveMessengerService extends MessengerService {
       conversations;
 
   @override
-  Future<List<MessengerContactModel>> getAuthorizedContacts({required UserModel user}) async =>
+  Future<List<MessengerContactModel>> getAuthorizedContacts({
+    required UserModel user,
+    String query = '',
+  }) async =>
       contacts;
 
   @override

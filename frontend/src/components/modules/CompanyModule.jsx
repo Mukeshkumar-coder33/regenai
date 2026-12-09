@@ -164,8 +164,8 @@ export default function CompanyModule({ userProfile }) {
   useEffect(() => {
     const info = currentCompany || initialInfo;
     if (info) {
-      setFormData(prev => ({
-        logo: prev.logo || info.logo || '',
+      setFormData({
+        logo: info.logo || '',
         name: info.name || '',
         ownerName: info.ownerName || '',
         address: info.address || '',
@@ -181,7 +181,7 @@ export default function CompanyModule({ userProfile }) {
         gstLegalName: info.gstLegalName || '',
         taxDetails: info.taxDetails || '',
         policies: info.policies || DEFAULT_TERMS,
-      }));
+      });
     } else {
        setFormData({
         logo: '', name: '', ownerName: '', address: '', city: '', state: '', zip: '',
@@ -284,11 +284,6 @@ export default function CompanyModule({ userProfile }) {
     try {
       if (!formData.name || !formData.city) {
         toast.error('Company Name and City are required');
-        return;
-      }
-
-      if (!formData.logo) {
-        toast.error('Company logo / profile picture is mandatory');
         return;
       }
 

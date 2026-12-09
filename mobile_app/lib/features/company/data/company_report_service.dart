@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -181,6 +182,13 @@ class CompanyReportService {
       throw AuthException(message: msg.toString(), statusCode: res.statusCode);
     } on SocketException {
       throw AuthException(message: 'Cannot reach ReGen server at ${AppConfig.activeBaseUrl}', statusCode: 0);
+    } on TimeoutException {
+      throw AuthException(message: 'Report request timed out. Please try again.', statusCode: 408);
+    } on http.ClientException catch (e) {
+      throw AuthException(
+        message: 'Network error reaching ReGen server (${AppConfig.activeBaseUrl}): ${e.message}',
+        statusCode: 0,
+      );
     }
   }
 
@@ -215,6 +223,13 @@ class CompanyReportService {
       throw AuthException(message: msg.toString(), statusCode: res.statusCode);
     } on SocketException {
       throw AuthException(message: 'Cannot reach ReGen server at ${AppConfig.activeBaseUrl}', statusCode: 0);
+    } on TimeoutException {
+      throw AuthException(message: 'Report request timed out. Please try again.', statusCode: 408);
+    } on http.ClientException catch (e) {
+      throw AuthException(
+        message: 'Network error reaching ReGen server (${AppConfig.activeBaseUrl}): ${e.message}',
+        statusCode: 0,
+      );
     }
   }
 
@@ -343,6 +358,13 @@ class CompanyReportService {
       };
     } on SocketException {
       throw AuthException(message: 'Cannot reach ReGen server at ${AppConfig.activeBaseUrl}', statusCode: 0);
+    } on TimeoutException {
+      throw AuthException(message: 'Report request timed out. Please try again.', statusCode: 408);
+    } on http.ClientException catch (e) {
+      throw AuthException(
+        message: 'Network error reaching ReGen server (${AppConfig.activeBaseUrl}): ${e.message}',
+        statusCode: 0,
+      );
     }
   }
 
@@ -357,6 +379,79 @@ class CompanyReportService {
       return opened == true;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// Previews how many report records match the requested date range before clearing.
+  Future<Map<String, dynamic>> previewClearReport({
+    required String category,
+    String? startDate,
+    String? endDate,
+    int? year,
+    int? month,
+  }) async {
+    final headers = await _getHeaders();
+    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/company/reports/clear/preview');
+    final payload = <String, dynamic>{'category': category};
+    if (startDate != null && startDate.isNotEmpty) payload['startDate'] = startDate;
+    if (endDate != null && endDate.isNotEmpty) payload['endDate'] = endDate;
+    if (year != null) payload['year'] = year;
+    if (month != null) payload['month'] = month;
+
+    try {
+      final res = await _client
+          .post(url, headers: headers, body: jsonEncode(payload))
+          .timeout(const Duration(seconds: 20));
+      final body = res.body.isNotEmpty ? jsonDecode(res.body) : {};
+      if (res.statusCode >= 200 && res.statusCode < 300 && body is Map<String, dynamic>) {
+        return body;
+      }
+      final msg = body is Map ? (body['message'] ?? 'Failed to preview clear') : 'Failed to preview clear';
+      throw AuthException(message: msg.toString(), statusCode: res.statusCode);
+    } on SocketException {
+      throw AuthException(message: 'Cannot reach ReGen server at ${AppConfig.activeBaseUrl}', statusCode: 0);
+    } on TimeoutException {
+      throw AuthException(message: 'Preview request timed out. Please try again.', statusCode: 408);
+    } on http.ClientException catch (e) {
+      throw AuthException(message: 'Network error: ${e.message}', statusCode: 0);
+    }
+  }
+
+  /// Non-destructively clears report visibility for a date range after confirmation.
+  Future<Map<String, dynamic>> clearReport({
+    required String category,
+    String? startDate,
+    String? endDate,
+    int? year,
+    int? month,
+  }) async {
+    final headers = await _getHeaders();
+    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/company/reports/clear');
+    final payload = <String, dynamic>{
+      'category': category,
+      'confirmed': true,
+    };
+    if (startDate != null && startDate.isNotEmpty) payload['startDate'] = startDate;
+    if (endDate != null && endDate.isNotEmpty) payload['endDate'] = endDate;
+    if (year != null) payload['year'] = year;
+    if (month != null) payload['month'] = month;
+
+    try {
+      final res = await _client
+          .post(url, headers: headers, body: jsonEncode(payload))
+          .timeout(const Duration(seconds: 20));
+      final body = res.body.isNotEmpty ? jsonDecode(res.body) : {};
+      if (res.statusCode >= 200 && res.statusCode < 300 && body is Map<String, dynamic>) {
+        return body;
+      }
+      final msg = body is Map ? (body['message'] ?? 'Failed to clear reports') : 'Failed to clear reports';
+      throw AuthException(message: msg.toString(), statusCode: res.statusCode);
+    } on SocketException {
+      throw AuthException(message: 'Cannot reach ReGen server at ${AppConfig.activeBaseUrl}', statusCode: 0);
+    } on TimeoutException {
+      throw AuthException(message: 'Clear request timed out. Please try again.', statusCode: 408);
+    } on http.ClientException catch (e) {
+      throw AuthException(message: 'Network error: ${e.message}', statusCode: 0);
     }
   }
 }

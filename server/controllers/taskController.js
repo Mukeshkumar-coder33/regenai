@@ -18,6 +18,10 @@ import {
   validateReportDates,
   buildExcelWorkbookBuffer,
 } from '../utils/reportHelpers.js';
+import {
+  getClearedRangesForCompany,
+  isDateInClearedRanges,
+} from '../utils/reportClearHelper.js';
 
 export const createTask = async (req, res) => {
   try {
@@ -587,7 +591,16 @@ export const buildSchedulesReportData = async (companyId, query = {}) => {
     taskFilter.isProjectTask = { $ne: true };
     taskFilter.$or = [{ projectId: null }, { projectId: '' }, { projectId: { $exists: false } }];
   }
-  let tasks = await Task.find(taskFilter).sort({ createdAt: -1 }).lean();
+  const [rawTasks, clearedTaskRanges] = await Promise.all([
+    Task.find(taskFilter).sort({ createdAt: -1 }).lean(),
+    getClearedRangesForCompany(companyId, 'tasks'),
+  ]);
+  let tasks = clearedTaskRanges.length > 0
+    ? rawTasks.filter((t) => {
+        const refDate = normalizeDateOnly(t.completedAt || t.startDate || t.endDate || t.dueDate || t.createdAt);
+        return !isDateInClearedRanges(refDate, clearedTaskRanges);
+      })
+    : rawTasks;
 
   const matchesPeriod = (t) => {
     if (window.period === 'all') return true;
@@ -975,7 +988,7 @@ export const sendSchedulesReport = async (req, res) => {
     }
 
     const dateErr = validateReportDates(filterParams);
-    if (dateErr) return res.status(400).json({ message: dateErr });
+    if (!dateErr.valid) return res.status(400).json({ message: dateErr.message });
 
     const report = await buildSchedulesReportData(req.companyId, { ...filterParams, limit: 'all' });
 

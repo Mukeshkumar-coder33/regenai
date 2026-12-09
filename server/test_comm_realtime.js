@@ -21,6 +21,7 @@ dotenv.config({ path: path.join(__dirname, '.env') });
 
 import User from './models/User.js';
 import Company from './models/Company.js';
+import CompanySubscription from './models/CompanySubscription.js';
 import CallSession from './models/CallSession.js';
 import Notification from './models/Notification.js';
 import Conversation from './models/Conversation.js';
@@ -232,6 +233,18 @@ async function run() {
       phoneNumber: '9999999999',
       city: 'Chennai',
       ownerId: callerId,
+      status: 'active',
+    });
+
+    await CompanySubscription.create({
+      companyId,
+      companyNameSnapshot: `Comm Test Co ${suffix}`,
+      trialUsed: true,
+      trialActivatedAt: new Date(),
+      trialExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      currentPeriodStart: new Date(),
+      currentPeriodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      activePlanCode: 'monthly',
       status: 'active',
     });
 
@@ -525,7 +538,7 @@ async function run() {
     });
     const convJson = await createConvResp.json();
     createdConvId = String(convJson?._id || convJson?.conversation?._id || '');
-    assert(Boolean(createdConvId), 'Direct conversation created via authenticated API');
+    assert(Boolean(createdConvId), 'Direct conversation created via authenticated API', `${createConvResp.status}: ${JSON.stringify(convJson)}`);
 
     if (createdConvId) {
       const dmRecv2 = new SocketIoTestClient(LOCAL_WS, { token: receiverJwt, deviceId: 'recv-chat-2' });
@@ -916,6 +929,7 @@ async function run() {
       createdConvId ? Conversation.deleteOne({ _id: createdConvId }) : null,
       Notification.deleteMany({ userId: { $in: [callerId, receiverId, thirdUserId, outsiderId] } }),
       User.deleteMany({ userId: { $in: [callerId, receiverId, thirdUserId, outsiderId] } }),
+      CompanySubscription.deleteOne({ companyId }),
       Company.deleteOne({ _id: companyId }),
     ]);
     await mongoose.disconnect();

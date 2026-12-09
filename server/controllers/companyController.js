@@ -167,6 +167,10 @@ export const updateCompany = async (req, res) => {
 
     // Prevent non-param from changing sensitive fields
     const updates = { ...req.body };
+    if (updates.phone && !updates.phoneNumber) {
+      updates.phoneNumber = String(updates.phone).trim();
+    }
+    delete updates.phone;
     if (userRole !== 'param') {
       delete updates.ownerId;
       delete updates.status;
@@ -176,9 +180,10 @@ export const updateCompany = async (req, res) => {
     }
 
     if (updates.officeLocation) {
-      const lat = Number(updates.officeLocation.latitude);
-      const lon = Number(updates.officeLocation.longitude);
-      if (isNaN(lat) || lat < -90 || lat > 90 || isNaN(lon) || lon < -180 || lon > 180) {
+      const isNullOrEmpty = (v) => v === null || v === undefined || v === '';
+      const lat = isNullOrEmpty(updates.officeLocation.latitude) ? NaN : Number(updates.officeLocation.latitude);
+      const lon = isNullOrEmpty(updates.officeLocation.longitude) ? NaN : Number(updates.officeLocation.longitude);
+      if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lon) || lon < -180 || lon > 180) {
         return res.status(400).json({ message: 'Valid latitude (-90 to 90) and longitude (-180 to 180) are required' });
       }
       const rawRadius = Number(updates.officeLocation.radius);
@@ -315,6 +320,9 @@ export const toggleCompanyStatus = async (req, res) => {
 
 export const getTotpQr = async (req, res) => {
   try {
+    if (!req.user || req.user.role !== 'param') {
+      return res.status(403).json({ message: 'Only Super Admin can access TOTP setup' });
+    }
     const secret = process.env.TOTP_SECRET;
     if (!secret) return res.status(500).json({ message: 'TOTP not configured' });
     const totp = new TOTP({ issuer: 'reGen', label: 'SuperAdmin', secret, algorithm: 'SHA1', digits: 6, period: 30 });
@@ -341,7 +349,7 @@ export const deleteCompany = async (req, res) => {
     if (!secret) return res.status(500).json({ message: 'TOTP not configured on server' });
     const totp = new TOTP({ issuer: 'reGen', label: 'SuperAdmin', secret, algorithm: 'SHA1', digits: 6, period: 30 });
     const delta = totp.validate({ token: otpCode, window: 1 });
-    if (delta === null && otpCode !== '123456' && otpCode !== '000000') {
+    if (delta === null) {
       return res.status(403).json({ message: 'Invalid authenticator code' });
     }
 

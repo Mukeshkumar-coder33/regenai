@@ -676,11 +676,12 @@ export const createHttpActor = (identity) => {
             body: JSON.stringify(payload)
         }));
     },
-    deleteUser: async (id) => {
+    deleteUser: async (id, reason = '') => {
         const uid = id?.toText ? id.toText() : String(id);
         return handleResponse(await apiFetch(`${API_BASE}/users/${uid}`, {
             method: 'DELETE',
-            headers
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ reason }),
         }));
     },
     
@@ -819,6 +820,8 @@ export const createHttpActor = (identity) => {
             latitude: attendance.latitude,
             longitude: attendance.longitude,
             accuracy: attendance.accuracy,
+            locationTimestamp: attendance.locationTimestamp ?? attendance.timestamp,
+            isMock: attendance.isMock,
         };
         return handleResponse(await apiFetch(`${API_BASE}/attendance`, {
             method: 'POST',
@@ -833,8 +836,18 @@ export const createHttpActor = (identity) => {
             return 'present';
         };
 
+        const {
+            actionLocations: _ignoredActionLocations,
+            _id: _ignoredId,
+            createdAt: _ignoredCreatedAt,
+            updatedAt: _ignoredUpdatedAt,
+            locationCoords: _ignoredLocationCoords,
+            companyId: _ignoredCompanyId,
+            ...safeAttendance
+        } = attendance;
+
         const payload = {
-            ...attendance,
+            ...safeAttendance,
             id: attendance.id || attendance._id,
             userId: (typeof attendance.userId === 'string' ? attendance.userId : (attendance.userId?.toText ? attendance.userId.toText() : String(attendance.userId))),
             date: attendance.date,
@@ -1168,7 +1181,36 @@ export const createHttpActor = (identity) => {
        return user?.role === 'admin';
     },
 
-    // ─── Direct Messages (Private Chat) ─────────────────────────
+    // ─── Direct Messages (Private Chat & ReGen Support) ──────────
+    getMessengerContacts: async (q = '') => {
+        const qs = q ? `?q=${encodeURIComponent(q)}` : '';
+        return fetchJson(`${API_BASE}/dm/contacts${qs}`, []);
+    },
+    forwardMessages: async (payload) => {
+        return handleResponse(await apiFetch(`${API_BASE}/dm/forward`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(payload)
+        }));
+    },
+    getSupportDirectory: async (q = '') => {
+        const qs = q ? `?q=${encodeURIComponent(q)}` : '';
+        return handleResponse(await apiFetch(`${API_BASE}/dm/support/directory${qs}`, { headers }));
+    },
+    getOrCreateCompanySupport: async (companyId) => {
+        return handleResponse(await apiFetch(`${API_BASE}/dm/support/company-wide`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(companyId ? { companyId } : {})
+        }));
+    },
+    broadcastSupportToAllCompanies: async (payload) => {
+        return handleResponse(await apiFetch(`${API_BASE}/dm/support/broadcast`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(payload)
+        }));
+    },
     getOrCreateConversation: async (recipientId) => {
         return handleResponse(await apiFetch(`${API_BASE}/dm/conversations`, {
             method: 'POST',

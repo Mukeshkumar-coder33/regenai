@@ -9,6 +9,7 @@ import { fileURLToPath } from 'url';
 import { resolveCompanyId } from '../utils/resolveCompanyId.js';
 import { syncMongoUserToPg, removeReGenAppAccess, REGEN_APP_ID } from '../auth-integration/pgSyncService.js';
 import { query } from '../auth-integration/pgClient.js';
+import { executeEmployeeRemoval } from '../services/deletionCascadeService.js';
 
 const DEFAULT_PASSWORD = '1234';
 
@@ -123,6 +124,10 @@ const getDefaultAvatar = (gender, seed) => {
 
 export const createUser = async (req, res) => {
   try {
+    const callerRole = String(req.user?.role || '').toLowerCase();
+    if (!['owner', 'admin', 'param'].includes(callerRole)) {
+      return res.status(403).json({ message: 'Only Company Owners or Administrators can add employees.' });
+    }
     const body = { ...req.body };
     if (body.contact && !body.phone) {
       body.phone = body.contact;
@@ -178,6 +183,30 @@ export const createUser = async (req, res) => {
       delete body.firstName;
       delete body.lastName;
     }
+    // Restrict employee role assignment (Company Admin / Owner / Param cannot be assigned via Employee Management)
+    const requestedRole = String(body.role || 'staff').trim().toLowerCase();
+    const allowedEmployeeRoles = new Set(['staff', 'intern', 'freelancer']);
+    if (callerRole !== 'param' && !allowedEmployeeRoles.has(requestedRole)) {
+      return res.status(403).json({
+        message: 'Only valid employee roles (staff, intern, freelancer) can be assigned here.',
+      });
+    }
+    body.role = requestedRole;
+
+    // Auto-generate username when omitted by Add Employee form
+    if (!String(body.username || '').trim()) {
+      const baseSlug = String(body.email || body.name || body.StaffId || body.userId || 'emp')
+        .split('@')[0]
+        .toLowerCase()
+        .replace(/[^a-z0-9._-]+/g, '')
+        .slice(0, 20) || 'emp';
+      const suffix = String(body.StaffId || body.userId || Math.random().toString(36).slice(2, 6))
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '')
+        .slice(-6);
+      body.username = `${baseSlug}.${suffix}`;
+    }
+
     // Remove skills if present (no longer supported)
     delete body.skills;
     // Stamp companyId for data isolation
@@ -464,6 +493,30 @@ export const updateUser = async (req, res) => {
       delete body.firstName;
       delete body.lastName;
     }
+    // Restrict employee role assignment (Company Admin / Owner / Param cannot be assigned via Employee Management)
+    const requestedRole = String(body.role || 'staff').trim().toLowerCase();
+    const allowedEmployeeRoles = new Set(['staff', 'intern', 'freelancer']);
+    if (callerRole !== 'param' && !allowedEmployeeRoles.has(requestedRole)) {
+      return res.status(403).json({
+        message: 'Only valid employee roles (staff, intern, freelancer) can be assigned here.',
+      });
+    }
+    body.role = requestedRole;
+
+    // Auto-generate username when omitted by Add Employee form
+    if (!String(body.username || '').trim()) {
+      const baseSlug = String(body.email || body.name || body.StaffId || body.userId || 'emp')
+        .split('@')[0]
+        .toLowerCase()
+        .replace(/[^a-z0-9._-]+/g, '')
+        .slice(0, 20) || 'emp';
+      const suffix = String(body.StaffId || body.userId || Math.random().toString(36).slice(2, 6))
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '')
+        .slice(-6);
+      body.username = `${baseSlug}.${suffix}`;
+    }
+
     // Remove skills if present (no longer supported)
     delete body.skills;
     // Never overwrite immutable Employee ID / Staff ID during update
@@ -640,65 +693,30 @@ export const updateUser = async (req, res) => {
 
 export const deleteUser = async (req, res) => {
   try {
-    const targetId = req.params.id;
-    const filter = { userId: targetId };
-    if (req.companyId && req.user?.role !== 'param') filter.companyId = req.companyId;
-
-    const user = await User.findOne(filter);
-    if (!user) return res.status(404).json({ message: 'User not found' });
-
-    // 1. Protect Super Admin account
-    if (user.role === 'param') {
-      return res.status(403).json({ message: 'Super Admin account cannot be deleted' });
+    const callerRole = String(req.user?.role || '').toLowerCase();
+    if (!['owner', 'admin', 'param'].includes(callerRole)) {
+      return res.status(403).json({ message: 'Only Company Owners or Administrators can remove employees.' });
+    }
+    const reason = String(req.body?.reason || req.query?.reason || '').trim();
+    if (reason.length < 3) {
+      return res.status(400).json({ message: 'A removal reason is mandatory (minimum 3 characters).' });
     }
 
-    // 2. Prevent self-deletion
-    if (req.user?.userId === user.userId) {
-      return res.status(400).json({ message: 'Self-deletion is not permitted. Please contact another administrator.' });
-    }
+    const result = await executeEmployeeRemoval({
+      companyId: callerRole === 'param' ? (req.body?.companyId || null) : req.companyId,
+      employeeId: req.params.id,
+      reason,
+      actorId: req.user?.userId || req.user?.username || 'owner',
+      actorRole: callerRole,
+      actorCompanyId: req.companyId,
+    });
 
-    // 3. Prevent deletion of company owner until ownership is safely transferred
-    if (user.role === 'owner') {
-      const ownedCompany = await Company.findOne({ ownerId: user.userId, status: 'active' });
-      if (ownedCompany) {
-        return res.status(400).json({
-          message: `Cannot delete company owner of "${ownedCompany.name}". Ownership must be transferred first before deleting this account.`
-        });
-      }
-    }
-
-    // 4. Safely deactivate in MongoDB and bump tokenVersion to invalidate all existing sessions
-    user.status = 'inactive';
-    user.tokenVersion = Number(user.tokenVersion || 0) + 1;
-    await user.save();
-
-    // 5. Remove ReGen-only UserAppAccess in PostgreSQL (never physically delete shared User record)
-    const pgUserId = user.pgUserId;
-    if (pgUserId) {
-      const pgRes = await removeReGenAppAccess(pgUserId);
-      if (!pgRes.success) {
-        // Enqueue durable retry in MongoDB SyncOutbox
-        await SyncOutbox.create({
-          action: 'REMOVE_REGEN_APP_ACCESS',
-          userId: user.userId,
-          pgUserId: pgUserId,
-          status: 'PENDING',
-          lastError: pgRes.error,
-          nextRetryAt: new Date(Date.now() + 5000)
-        });
-      }
-    } else if (user.syncedWithPg) {
-      await SyncOutbox.create({
-        action: 'REMOVE_REGEN_APP_ACCESS',
-        userId: user.userId,
-        status: 'PENDING',
-        nextRetryAt: new Date(Date.now() + 5000)
-      });
-    }
-
-    res.status(200).json({ message: 'User deleted successfully' });
+    return res.status(200).json({
+      message: 'Employee removed successfully',
+      ...result,
+    });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 

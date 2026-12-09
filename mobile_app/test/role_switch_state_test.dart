@@ -131,8 +131,8 @@ void main() {
       expect(saIds, isNot(contains('attendance')));
       expect(saIds, isNot(contains('team')));
       expect(saIds, isNot(contains('help')));
-      expect(saIds, containsAll(['home', 'messenger', 'subscriptions', 'profile', 'settings']));
-      expect(saDefaultSlots, equals(['home', 'messenger', 'subscriptions', 'profile']));
+      expect(saIds, containsAll(['home', 'companies', 'payments', 'reports', 'analytics', 'messenger', 'profile', 'settings', 'switch_company']));
+      expect(saDefaultSlots, equals(['home', 'companies', 'payments', 'reports', 'analytics']));
 
       // Company Owner menu remains intact
       final ownerIds = RoleMenuRegistry.getMenuItemsForRole(ownerUser)

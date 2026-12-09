@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import Project from '../models/Project.js';
 import Task from '../models/Task.js';
 import User from '../models/User.js';
@@ -19,6 +22,10 @@ import {
   validateReportDates,
   buildExcelWorkbookBuffer,
 } from '../utils/reportHelpers.js';
+import {
+  getClearedRangesForCompany,
+  isDateInClearedRanges,
+} from '../utils/reportClearHelper.js';
 
 /**
  * Controller: Get all projects for current company
@@ -73,7 +80,7 @@ export const getProjects = async (req, res) => {
 export const createProject = async (req, res) => {
   try {
     const companyId = req.companyId;
-    const { name, description, assignedEmployees = [], priority = 'medium', startDate, dueDate } = req.body;
+    const { name, description, assignedEmployees = [], priority = 'medium', startDate, dueDate, attachments = [] } = req.body;
 
     if (!name || !name.trim()) {
       return res.status(400).json({ message: 'Project name is required' });
@@ -86,6 +93,42 @@ export const createProject = async (req, res) => {
     const projectId = safeRandomUUID();
     const creator = req.user?.name || req.user?.username || 'Company Admin';
 
+    const savedAttachments = [];
+    if (Array.isArray(attachments) && attachments.length > 0) {
+      const __dir = path.dirname(fileURLToPath(import.meta.url));
+      const assetsDir = path.resolve(__dir, '..', 'assets');
+      await fs.promises.mkdir(assetsDir, { recursive: true });
+      for (let i = 0; i < attachments.length; i++) {
+        const att = attachments[i];
+        const raw = String(att?.data || att?.url || att?.dataUrl || '');
+        const match = /^data:([^;]+);base64,(.+)$/.exec(raw);
+        if (match) {
+          const safeName = String(att?.name || `project-doc-${i}`)
+            .replace(/[^a-zA-Z0-9._-]/g, '_')
+            .slice(0, 80);
+          const filename = `proj-${projectId.slice(0, 8)}-${Date.now()}-${i}-${safeName}`;
+          await fs.promises.writeFile(path.join(assetsDir, filename), Buffer.from(match[2], 'base64'));
+          savedAttachments.push({
+            path: `/assets/${filename}`,
+            name: String(att?.name || safeName),
+            type: String(att?.type || match[1] || 'application/octet-stream'),
+            size: Number(att?.size || 0),
+            uploadedBy: req.user?.userId || creator,
+            uploadedAt: new Date().toISOString(),
+          });
+        } else if (att?.path && String(att.path).startsWith('/assets/')) {
+          savedAttachments.push({
+            path: String(att.path),
+            name: String(att.name || 'document'),
+            type: String(att.type || 'application/octet-stream'),
+            size: Number(att.size || 0),
+            uploadedBy: req.user?.userId || creator,
+            uploadedAt: new Date().toISOString(),
+          });
+        }
+      }
+    }
+
     const project = new Project({
       id: projectId,
       companyId,
@@ -95,6 +138,7 @@ export const createProject = async (req, res) => {
       priority,
       startDate: startDate || '',
       dueDate: dueDate || '',
+      attachments: savedAttachments,
       createdBy: creator
     });
 
@@ -316,7 +360,7 @@ export const buildProjectReportData = async (companyId, query = {}) => {
   const priorityFilter = String(query.priority || 'all').toLowerCase().trim();
   const searchQuery = String(query.search || '').trim().toLowerCase();
 
-  const [company, allProjects, allProjectTasks, userLookup] = await Promise.all([
+  const [company, rawAllProjects, allProjectTasks, userLookup, clearedProjectRanges] = await Promise.all([
     Company.findById(companyId).select('name createdAt').lean(),
     Project.find({ companyId }).sort({ createdAt: -1 }).lean(),
     Task.find({
@@ -324,7 +368,14 @@ export const buildProjectReportData = async (companyId, query = {}) => {
       $or: [{ isProjectTask: true }, { projectId: { $nin: [null, ''] } }],
     }).sort({ createdAt: -1 }).lean(),
     buildCompanyUserLookup(companyId),
+    getClearedRangesForCompany(companyId, 'projects'),
   ]);
+  const allProjects = clearedProjectRanges.length > 0
+    ? rawAllProjects.filter((p) => {
+        const refDate = normalizeDateOnly(p.startDate || p.dueDate || p.createdAt);
+        return !isDateInClearedRanges(refDate, clearedProjectRanges);
+      })
+    : rawAllProjects;
 
   const companyName = company?.name || 'Company';
   const todayStr = getTodayDateStr();
@@ -840,7 +891,7 @@ export const sendProjectReport = async (req, res) => {
       return res.status(400).json({ message: 'Recipient email is required' });
     }
     const dateErr = validateReportDates(filterParams);
-    if (dateErr) return res.status(400).json({ message: dateErr });
+    if (!dateErr.valid) return res.status(400).json({ message: dateErr.message });
     const report = await buildProjectReportData(req.companyId, { ...filterParams, limit: 'all' });
     const summaryMetrics = [
       { label: 'Total Projects', value: `${report.totalProjects}` },
@@ -870,5 +921,47 @@ export const sendProjectReport = async (req, res) => {
     });
   } catch (error) {
     res.status(500).json({ message: error.message });
+  }
+};
+
+export const downloadProjectAttachment = async (req, res) => {
+  try {
+    const { id, index } = req.params;
+    const idx = parseInt(String(index), 10);
+    const project = await Project.findOne({ id }).lean();
+    if (!project) return res.status(404).json({ message: 'Project not found' });
+
+    const role = String(req.user?.role || '').toLowerCase();
+    const isSuperAdmin = role === 'param';
+    const isOwnerOrAdmin = role === 'owner' || role === 'admin';
+    if (!isSuperAdmin && String(project.companyId) !== String(req.companyId || '')) {
+      return res.status(403).json({ message: 'Access denied: cross-company project document' });
+    }
+    if (!isSuperAdmin && !isOwnerOrAdmin) {
+      const uid = String(req.user?.userId || '').trim().toLowerCase();
+      const isMember = (project.assignedEmployees || []).some(
+        (e) => String(e?.userId || '').trim().toLowerCase() === uid
+      );
+      if (!isMember) {
+        return res.status(403).json({ message: 'Access denied: not assigned to this project' });
+      }
+    }
+
+    const att = Array.isArray(project.attachments) ? project.attachments[idx] : null;
+    if (!att || !att.path) {
+      return res.status(404).json({ message: 'Attachment not found' });
+    }
+    const rel = String(att.path).replace(/^\/+/, '');
+    const __dir = path.dirname(fileURLToPath(import.meta.url));
+    const safeFile = path.resolve(__dir, '..', rel);
+    const assetsRoot = path.resolve(__dir, '..', 'assets');
+    if (!safeFile.startsWith(assetsRoot) || !fs.existsSync(safeFile)) {
+      return res.status(404).json({ message: 'Attachment file unavailable' });
+    }
+    if (att.type) res.setHeader('Content-Type', att.type);
+    res.setHeader('Content-Disposition', `attachment; filename="${String(att.name || 'document').replace(/"/g, '')}"`);
+    return res.sendFile(safeFile);
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
   }
 };

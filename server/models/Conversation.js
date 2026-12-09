@@ -8,8 +8,14 @@ const conversationSchema = new mongoose.Schema({
   createdBy: { type: String, default: '' },
   scope: {
     type: String,
-    enum: ['company', 'superadmin_owners'],
+    enum: ['company', 'superadmin_owners', 'company_support'],
     default: 'company',
+    index: true
+  },
+  supportType: {
+    type: String,
+    enum: [null, 'owner_direct', 'company_wide'],
+    default: null,
     index: true
   },
   lastMessage: {
@@ -34,5 +40,6 @@ const conversationSchema = new mongoose.Schema({
 
 // Compound index to quickly find a conversation between two users in a company
 conversationSchema.index({ companyId: 1, participants: 1 });
+conversationSchema.index({ scope: 1, companyId: 1 });
 
 export default mongoose.model('Conversation', conversationSchema);

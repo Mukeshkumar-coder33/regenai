@@ -16,9 +16,23 @@ const directMessageSchema = new mongoose.Schema({
   readBy: [{ type: String }], // userIds who have read the message
   deletedFor: [{ type: String }], // userIds who deleted this message for themselves
   deletedForEveryone: { type: Boolean, default: false },
-  editedAt: { type: Date, default: null }
+  editedAt: { type: Date, default: null },
+  isForwarded: { type: Boolean, default: false },
+  forwardedFrom: {
+    messageId: { type: String, default: '' },
+    conversationId: { type: String, default: '' },
+    senderId: { type: String, default: '' },
+    senderName: { type: String, default: '' },
+    sourceType: { type: String, enum: ['dm', 'team', null], default: null },
+  },
+  forwardBatchId: { type: String, index: true, sparse: true },
+  broadcastId: { type: String, index: true, sparse: true },
+  isSupportMessage: { type: Boolean, default: false },
+  supportDisplaySender: { type: String, default: '' },
+  auditSenderId: { type: String, default: '' },
 }, { timestamps: true });
 
 directMessageSchema.index({ conversationId: 1, createdAt: 1 });
+directMessageSchema.index({ 'attachments.path': 1 });
 
 export default mongoose.model('DirectMessage', directMessageSchema);

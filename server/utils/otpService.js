@@ -23,6 +23,7 @@ export async function createAndSendOtp({
   email,
   purpose,
   recipientName = '',
+  companyName = '',
   targetUserId = null,
   targetCompanyId = null,
 }) {
@@ -86,6 +87,7 @@ export async function createAndSendOtp({
     purpose,
     expiresMinutes: OTP_EXPIRY_MINUTES,
     recipientName,
+    companyName,
   });
 
   if (!mailRes?.sent) {

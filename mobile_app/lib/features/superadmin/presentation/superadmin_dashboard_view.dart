@@ -8,6 +8,7 @@ import '../../dashboard/data/dashboard_service.dart';
 import '../../dashboard/presentation/dashboard_navigation.dart';
 import '../../notifications/data/notification_service.dart';
 import '../../notifications/data/notification_store.dart';
+import '../data/superadmin_portal_service.dart';
 
 /// Situation D: Global Super Admin Dashboard
 ///
@@ -58,6 +59,8 @@ class _SuperAdminDashboardViewState extends State<SuperAdminDashboardView> {
 
   List<CompanyModel> _companies = [];
   List<UserModel> _users = [];
+  Map<String, dynamic>? _overview;
+  final SuperAdminPortalService _portalService = SuperAdminPortalService();
   final NotificationService _notificationService = NotificationService();
   int _selectedNotificationFilter = 0;
   int get _unreadNotificationCount => NotificationStore.instance.unreadCount;
@@ -106,11 +109,16 @@ class _SuperAdminDashboardViewState extends State<SuperAdminDashboardView> {
         _dashboardService.getCompanies(isSuperAdmin: true),
         _dashboardService.getUsers(isSuperAdmin: true),
       ]);
+      Map<String, dynamic>? overview;
+      try {
+        overview = await _portalService.getOverview();
+      } catch (_) {}
 
       if (mounted) {
         setState(() {
           _companies = results[0] as List<CompanyModel>;
           _users = results[1] as List<UserModel>;
+          _overview = overview;
           _isLoading = false;
         });
       }
@@ -234,10 +242,6 @@ class _SuperAdminDashboardViewState extends State<SuperAdminDashboardView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // 2. Mode Switch Banner: "Switch to Company Workspace"
-                    _buildEmsSwitchBanner(),
-                    const SizedBox(height: 16),
-
                     // Loading / Error / Content
                     if (_isLoading)
                       _buildLoadingState()
@@ -261,187 +265,170 @@ class _SuperAdminDashboardViewState extends State<SuperAdminDashboardView> {
         ? widget.user.name
         : (widget.user.username.isNotEmpty ? widget.user.username : 'Super Admin');
 
-    return SafeArea(
-      bottom: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Top Bar matching Employee & Company Dashboard
-            Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          decoration: const BoxDecoration(
+            color: CeladonColors.cardBackground,
+            border: Border(
+              bottom: BorderSide(color: CeladonColors.borderLight, width: 1.0),
+            ),
+          ),
+          child: SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+              child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: CeladonColors.cardBackground,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: CeladonColors.borderLight),
-                  ),
-                  child: IconButton(
-                    padding: EdgeInsets.zero,
-                    icon: const Icon(
+                InkResponse(
+                  onTap: () {
+                    if (widget.onOpenDrawer != null) {
+                      widget.onOpenDrawer!();
+                    } else {
+                      Scaffold.maybeOf(context)?.openDrawer();
+                    }
+                  },
+                  radius: 22,
+                  child: const Padding(
+                    padding: EdgeInsets.all(6),
+                    child: Icon(
                       Icons.menu_rounded,
                       color: CeladonColors.textPrimary,
-                      size: 22,
+                      size: 24,
                     ),
-                    tooltip: 'Menu',
-                    onPressed: () {
-                      if (widget.onOpenDrawer != null) {
-                        widget.onOpenDrawer!();
-                      } else {
-                        Scaffold.maybeOf(context)?.openDrawer();
-                      }
-                    },
                   ),
                 ),
-                const SizedBox(width: 10),
-                const BrandLogo(size: 30, borderRadius: 9),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+
+                // Center: ReGen Logo + "ReGen" + "Super Admin"
+                Flexible(
+                  child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Text(
-                        'ReGen Central Console',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 16.5,
-                          fontWeight: FontWeight.w800,
-                          color: CeladonColors.textPrimary,
-                          letterSpacing: -0.2,
-                        ),
-                      ),
-                      const SizedBox(height: 1),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 1.5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: CeladonColors.softMint,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: const Text(
-                          'SUPER ADMIN',
-                          style: TextStyle(
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.9,
-                            color: CeladonColors.primary,
-                          ),
+                      const BrandLogo(size: 28, borderRadius: 8),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: const [
+                            Text(
+                              'ReGen',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: CeladonColors.textPrimary,
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                            Text(
+                              'Super Admin',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: CeladonColors.textMuted,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
                   ),
                 ),
-                Stack(
-                  clipBehavior: Clip.none,
+
+                // Right: Notification Bell + Profile Avatar (Single Sign Out lives inside Hamburger Menu)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      width: 38,
-                      height: 38,
-                      decoration: BoxDecoration(
-                        color: CeladonColors.cardBackground,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: CeladonColors.borderLight),
-                      ),
-                      child: IconButton(
-                        padding: EdgeInsets.zero,
-                        icon: const Icon(
-                          Icons.notifications_none_rounded,
-                          color: CeladonColors.textPrimary,
-                          size: 20,
+                    InkResponse(
+                      onTap: _showNotificationsSheet,
+                      radius: 22,
+                      child: Padding(
+                        padding: const EdgeInsets.all(6),
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          alignment: Alignment.center,
+                          children: [
+                            const Icon(
+                              Icons.notifications_none_rounded,
+                              color: CeladonColors.textPrimary,
+                              size: 24,
+                            ),
+                            if (_unreadNotificationCount > 0)
+                              Positioned(
+                                right: -4,
+                                top: -4,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 5,
+                                    vertical: 1.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: CeladonColors.error,
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                  constraints: const BoxConstraints(
+                                    minWidth: 16,
+                                    minHeight: 16,
+                                  ),
+                                  child: Text(
+                                    _unreadNotificationCount > 99
+                                        ? '99+'
+                                        : '$_unreadNotificationCount',
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
-                        tooltip: 'Notifications',
-                        onPressed: _showNotificationsSheet,
                       ),
                     ),
-                    if (_unreadNotificationCount > 0)
-                      Positioned(
-                        right: -3,
-                        top: -3,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 5,
-                            vertical: 1.5,
+                    const SizedBox(width: 8),
+                    InkWell(
+                      onTap: () => DashboardNavigation.navigateToPage?.call('profile'),
+                      borderRadius: BorderRadius.circular(18),
+                      child: Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: CeladonColors.softMint,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: CeladonColors.primary.withValues(alpha: 0.25),
                           ),
-                          decoration: BoxDecoration(
-                            color: CeladonColors.error,
-                            borderRadius: BorderRadius.circular(99),
-                          ),
-                          constraints: const BoxConstraints(
-                            minWidth: 16,
-                            minHeight: 16,
-                          ),
+                        ),
+                        child: Center(
                           child: Text(
-                            _unreadNotificationCount > 99
-                                ? '99+'
-                                : '$_unreadNotificationCount',
-                            textAlign: TextAlign.center,
+                            displayName.isNotEmpty ? displayName[0].toUpperCase() : 'S',
                             style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 9.5,
+                              fontSize: 15,
                               fontWeight: FontWeight.w800,
+                              color: CeladonColors.primary,
                             ),
                           ),
                         ),
                       ),
+                    ),
                   ],
                 ),
-                const SizedBox(width: 8),
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: CeladonColors.cardBackground,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: CeladonColors.borderLight),
-                  ),
-                  child: IconButton(
-                    padding: EdgeInsets.zero,
-                    icon: const Icon(
-                      Icons.refresh_rounded,
-                      color: CeladonColors.primary,
-                      size: 20,
-                    ),
-                    tooltip: 'Refresh Data',
-                    onPressed: _loadGlobalData,
-                  ),
-                ),
-                if (widget.onLogout != null) ...[
-                  const SizedBox(width: 8),
-                  Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: CeladonColors.errorLight,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: CeladonColors.error.withValues(alpha: 0.25),
-                      ),
-                    ),
-                    child: IconButton(
-                      padding: EdgeInsets.zero,
-                      icon: const Icon(
-                        Icons.logout_rounded,
-                        color: CeladonColors.error,
-                        size: 19,
-                      ),
-                      tooltip: 'Sign Out',
-                      onPressed: _confirmLogout,
-                    ),
-                  ),
-                ],
               ],
             ),
-            const SizedBox(height: 16),
-
-            // Clean White Executive Welcome Card matching Company/Employee Home
-            Container(
+          ),
+        ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+          child: Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: CeladonColors.cardBackground,
@@ -533,9 +520,8 @@ class _SuperAdminDashboardViewState extends State<SuperAdminDashboardView> {
                 ],
               ),
             ),
-          ],
-        ),
-      ),
+          ),
+      ],
     );
   }
 
@@ -682,14 +668,30 @@ class _SuperAdminDashboardViewState extends State<SuperAdminDashboardView> {
   }
 
   Widget _buildSuperAdminContent() {
-    final activeCompaniesCount = _companies.where((c) => c.isActive).length;
-    final totalOwnersCount = _users.where((u) => u.isCompanyAdmin).length;
-    final totalStaffCount = _users.where((u) => u.isEmployee).length;
+    final summary = (_overview?['summary'] as Map?) ?? {};
+    final totalCompanies = summary['totalCompanies'] ?? _companies.length;
+    final activeCompaniesCount =
+        summary['activeCompanies'] ?? _companies.where((c) => c.isActive).length;
+    final totalEmployees =
+        summary['totalUsers'] ?? _users.where((u) => u.isEmployee).length;
+    final freeTrialCount = summary['freeTrialCompanies'] ?? 0;
+    final monthlyCount = summary['monthlyCompanies'] ?? 0;
+    final yearlyCount = summary['yearlyCompanies'] ?? 0;
+    final threeYearCount = summary['threeYearCompanies'] ?? 0;
+
+    final recentRegistrations =
+        (_overview?['recentRegistrations'] as List? ?? []).cast<Map>();
+    final recentPurchases =
+        (_overview?['recentPurchases'] as List? ?? []).cast<Map>();
+    final recentExpired =
+        (_overview?['recentExpired'] as List? ?? []).cast<Map>();
+    final recentPayments =
+        (_overview?['recentPayments'] as List? ?? []).cast<Map>();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 3. 2x2 Platform Overview Metric Cards (100% Dynamic MongoDB Data)
+        // 6 Dynamic KPI Summary Cards
         Row(
           children: [
             Expanded(
@@ -697,20 +699,20 @@ class _SuperAdminDashboardViewState extends State<SuperAdminDashboardView> {
                 icon: Icons.corporate_fare_rounded,
                 iconBg: CeladonColors.softMint,
                 iconColor: CeladonColors.primary,
-                count: '${_companies.length}',
-                label: 'Total Tenants',
-                subtitle: '$activeCompaniesCount Active instances',
+                count: '$totalCompanies',
+                label: 'Total Companies',
+                subtitle: '$activeCompaniesCount active',
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: _buildMetricTile(
-                icon: Icons.domain_verification_rounded,
-                iconBg: CeladonColors.successLight,
-                iconColor: CeladonColors.primary,
-                count: '$activeCompaniesCount',
-                label: 'Active Tenants',
-                subtitle: 'Operational cluster',
+                icon: Icons.people_alt_outlined,
+                iconBg: CeladonColors.infoLight,
+                iconColor: CeladonColors.info,
+                count: '$totalEmployees',
+                label: 'Total Users',
+                subtitle: 'Employees only',
               ),
             ),
           ],
@@ -720,195 +722,161 @@ class _SuperAdminDashboardViewState extends State<SuperAdminDashboardView> {
           children: [
             Expanded(
               child: _buildMetricTile(
-                icon: Icons.people_alt_outlined,
+                icon: Icons.auto_awesome_outlined,
                 iconBg: CeladonColors.infoLight,
                 iconColor: CeladonColors.info,
-                count: '${_users.length}',
-                label: 'Global Users',
-                subtitle: 'Platform-wide accounts',
+                count: '$freeTrialCount',
+                label: 'Free Trial',
+                subtitle: 'Trial companies',
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: _buildMetricTile(
-                icon: Icons.admin_panel_settings_outlined,
-                iconBg: CeladonColors.warningLight,
-                iconColor: CeladonColors.warning,
-                count: '$totalOwnersCount',
-                label: 'Owners & Admins',
-                subtitle: '$totalStaffCount Staff members',
+                icon: Icons.calendar_today_rounded,
+                iconBg: CeladonColors.softMint,
+                iconColor: CeladonColors.primary,
+                count: '$monthlyCount',
+                label: 'Monthly Plan',
+                subtitle: 'Active billing',
               ),
             ),
           ],
         ),
-        const SizedBox(height: 20),
-
-        // 4. Search Filter Bar
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: CeladonColors.borderLight),
-            boxShadow: const [
-              BoxShadow(color: Color(0x062D6A4F), blurRadius: 6, offset: Offset(0, 2)),
-            ],
-          ),
-          child: Row(
-            children: [
-              const Icon(Icons.search_rounded, color: CeladonColors.textMuted, size: 22),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TextField(
-                  controller: _searchController,
-                  decoration: InputDecoration(
-                    hintText: _selectedSectionIndex == 0
-                        ? 'Search companies by name, city, email...'
-                        : 'Search platform users by name, role, email...',
-                    hintStyle: const TextStyle(fontSize: 13, color: CeladonColors.textMuted),
-                    border: InputBorder.none,
-                  ),
-                  onChanged: (val) => setState(() => _searchQuery = val.trim()),
-                ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: _buildMetricTile(
+                icon: Icons.workspace_premium_outlined,
+                iconBg: CeladonColors.warningLight,
+                iconColor: CeladonColors.warning,
+                count: '$yearlyCount',
+                label: 'One-Year Plan',
+                subtitle: 'Annual subscriptions',
               ),
-              if (_searchQuery.isNotEmpty)
-                IconButton(
-                  icon: const Icon(Icons.clear_rounded, size: 18, color: CeladonColors.textMuted),
-                  onPressed: () {
-                    _searchController.clear();
-                    setState(() => _searchQuery = '');
-                  },
-                ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _buildMetricTile(
+                icon: Icons.military_tech_outlined,
+                iconBg: CeladonColors.successLight,
+                iconColor: CeladonColors.primaryDark,
+                count: '$threeYearCount',
+                label: 'Three-Year Plan',
+                subtitle: 'Multi-year plans',
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 16),
-
-        // 5. Section Toggle: Companies vs Global Users
+        // Subscription Overview
         Container(
-          padding: const EdgeInsets.all(4),
+          padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: CeladonColors.softMint,
-            borderRadius: BorderRadius.circular(14),
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
             border: Border.all(color: CeladonColors.borderLight),
           ),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: InkWell(
-                  onTap: () => setState(() => _selectedSectionIndex = 0),
-                  borderRadius: BorderRadius.circular(10),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: _selectedSectionIndex == 0 ? Colors.white : Colors.transparent,
-                      borderRadius: BorderRadius.circular(10),
-                      boxShadow: _selectedSectionIndex == 0
-                          ? const [BoxShadow(color: Color(0x0A000000), blurRadius: 4)]
-                          : null,
-                    ),
-                    child: Text(
-                      'Companies (${_filteredCompanies.length})',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: _selectedSectionIndex == 0 ? FontWeight.w800 : FontWeight.w600,
-                        color: _selectedSectionIndex == 0 ? CeladonColors.textPrimary : CeladonColors.textSecondary,
-                      ),
-                    ),
-                  ),
+              const Text(
+                'Subscription Overview',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: CeladonColors.textPrimary,
                 ),
               ),
-              Expanded(
-                child: InkWell(
-                  onTap: () => setState(() => _selectedSectionIndex = 1),
-                  borderRadius: BorderRadius.circular(10),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: _selectedSectionIndex == 1 ? Colors.white : Colors.transparent,
-                      borderRadius: BorderRadius.circular(10),
-                      boxShadow: _selectedSectionIndex == 1
-                          ? const [BoxShadow(color: Color(0x0A000000), blurRadius: 4)]
-                          : null,
-                    ),
-                    child: Text(
-                      'Platform Users (${_filteredUsers.length})',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: _selectedSectionIndex == 1 ? FontWeight.w800 : FontWeight.w600,
-                        color: _selectedSectionIndex == 1 ? CeladonColors.textPrimary : CeladonColors.textSecondary,
-                      ),
-                    ),
-                  ),
-                ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _overviewChip('Trial', '$freeTrialCount'),
+                  _overviewChip('Monthly', '$monthlyCount'),
+                  _overviewChip('1-Year', '$yearlyCount'),
+                  _overviewChip('3-Year', '$threeYearCount'),
+                  _overviewChip('Expired', '${summary['expiredCompanies'] ?? 0}'),
+                ],
               ),
             ],
           ),
         ),
-        const SizedBox(height: 14),
+        if (recentRegistrations.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          _buildOverviewActivityCard(
+            title: 'Recent Registrations',
+            items: recentRegistrations
+                .map((c) => '${c['name']} · ${c['ownerName'] ?? ''}')
+                .toList(),
+          ),
+        ],
+        const SizedBox(height: 16),
+      ],
+    );
+  }
 
-        // 6. Content for selected section
-        if (_selectedSectionIndex == 0)
-          _buildCompaniesList()
-        else
-          _buildUsersList(),
+  Widget _overviewChip(String label, String count) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: CeladonColors.softMint,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: CeladonColors.borderSubtleGreen),
+      ),
+      child: Text(
+        '$label: $count',
+        style: const TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          color: CeladonColors.primaryDark,
+        ),
+      ),
+    );
+  }
 
-        const SizedBox(height: 24),
-
-        // 7. Bottom Sign Out Action Card
-        if (widget.onLogout != null) ...[
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: CeladonColors.borderLight),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFEE2E2),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(Icons.logout_rounded, color: Color(0xFFDC4C4C), size: 22),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: const [
-                      Text(
-                        'Super Admin Session',
-                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: CeladonColors.textPrimary),
-                      ),
-                      Text(
-                        'Securely end console session on this device',
-                        style: TextStyle(fontSize: 12, color: CeladonColors.textMuted),
-                      ),
-                    ],
-                  ),
-                ),
-                ElevatedButton(
-                  onPressed: _confirmLogout,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFDC4C4C),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  ),
-                  child: const Text('Logout', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                ),
-              ],
+  Widget _buildOverviewActivityCard({
+    required String title,
+    required List<String> items,
+  }) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: CeladonColors.borderLight),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+              color: CeladonColors.textPrimary,
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 8),
+          ...items.take(4).map(
+                (line) => Padding(
+                  padding: const EdgeInsets.only(bottom: 5),
+                  child: Text(
+                    '• $line',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: CeladonColors.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
         ],
-      ],
+      ),
     );
   }
 

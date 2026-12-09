@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:cryptography/cryptography.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../../../core/theme/celadon_colors.dart';
@@ -69,6 +71,9 @@ class _MessengerViewState extends State<MessengerView>
 
   DmConversationModel? _activeConversation;
   List<DirectMessageModel> _directMessages = [];
+  List<SupportCompanyDirectoryItem> _supportDirectory = [];
+  bool _isLoadingSupportDirectory = false;
+  String? _supportDirectoryError;
   bool _isLoadingDm = false;
   SecretKey? _activeSharedKey;
   bool _e2eActive = false;
@@ -356,11 +361,21 @@ class _MessengerViewState extends State<MessengerView>
 
   String _resolveSenderName(String senderId, String fallbackName) {
     if (senderId == _myUserId) {
-      return widget.user.name.isNotEmpty ? widget.user.name : widget.user.username;
+      return widget.user.isSuperAdmin
+          ? 'REGEN-SUPPORT'
+          : (widget.user.name.isNotEmpty ? widget.user.name : widget.user.username);
+    }
+    if (fallbackName == 'REGEN-SUPPORT' || fallbackName == 'ReGen Support') {
+      return 'REGEN-SUPPORT';
     }
     final contact = _findContactById(senderId);
-    if (contact != null && contact.displayName.isNotEmpty) {
-      return contact.displayName;
+    if (contact != null) {
+      if (contact.role.toLowerCase() == 'param' && !widget.user.isSuperAdmin) {
+        return 'REGEN-SUPPORT';
+      }
+      if (contact.displayName.isNotEmpty) {
+        return contact.displayName;
+      }
     }
     return fallbackName;
   }
@@ -692,6 +707,31 @@ class _MessengerViewState extends State<MessengerView>
     ]);
   }
 
+  Future<void> _fetchSupportDirectory() async {
+    if (!widget.user.isSuperAdmin) return;
+    if (mounted) {
+      setState(() {
+        _isLoadingSupportDirectory = true;
+        _supportDirectoryError = null;
+      });
+    }
+    try {
+      final list = await _messengerService.getSupportDirectory(user: widget.user);
+      if (!mounted) return;
+      setState(() {
+        _supportDirectory = list;
+        _isLoadingSupportDirectory = false;
+        _supportDirectoryError = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoadingSupportDirectory = false;
+        _supportDirectoryError = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
   Future<void> _loadMessengerData() async {
     setState(() => _isLoading = true);
     try {
@@ -709,6 +749,9 @@ class _MessengerViewState extends State<MessengerView>
         _contacts = results[2] as List<MessengerContactModel>;
         _isLoading = false;
       });
+      if (widget.user.isSuperAdmin) {
+        unawaited(_fetchSupportDirectory());
+      }
       final pendingPayload = DashboardNavigation.takePendingConversationPayload();
       if (pendingPayload != null) {
         unawaited(_openConversationFromPayload(pendingPayload));
@@ -989,7 +1032,7 @@ class _MessengerViewState extends State<MessengerView>
   }
 
   Future<void> _setupE2eForConversation(DmConversationModel conv) async {
-    if (conv.isGroup) {
+    if (conv.isGroup || conv.scope == 'company_support') {
       if (mounted) {
         setState(() {
           _activeSharedKey = null;
@@ -2352,7 +2395,7 @@ class _MessengerViewState extends State<MessengerView>
     required String currentContent,
     required bool isMine,
   }) {
-    if (!isMine && !widget.user.isCompanyAdmin && !widget.user.isSuperAdmin) return;
+    final canEditOrDelete = isMine || widget.user.isCompanyAdmin || widget.user.isSuperAdmin;
     showModalBottomSheet(
       context: context,
       backgroundColor: CeladonColors.cardBackground,
@@ -2363,7 +2406,19 @@ class _MessengerViewState extends State<MessengerView>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (isMine && !currentContent.startsWith('🎤'))
+            ListTile(
+              leading: const Icon(Icons.forward_rounded, color: CeladonColors.primary),
+              title: const Text('Forward Message', style: TextStyle(fontWeight: FontWeight.w700)),
+              onTap: () {
+                Navigator.pop(ctx);
+                _showForwardMessageSheet(
+                  isTeam: isTeam,
+                  messageId: id,
+                  previewContent: currentContent,
+                );
+              },
+            ),
+            if (canEditOrDelete && isMine && !currentContent.startsWith('🎤'))
               ListTile(
                 leading: const Icon(Icons.edit_rounded, color: CeladonColors.primary),
                 title: const Text('Edit Message', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -2372,19 +2427,218 @@ class _MessengerViewState extends State<MessengerView>
                   _promptEditMessage(isTeam: isTeam, id: id, initial: currentContent);
                 },
               ),
-            ListTile(
-              leading: const Icon(Icons.delete_outline_rounded, color: CeladonColors.error),
-              title: const Text(
-                'Delete Message',
-                style: TextStyle(fontWeight: FontWeight.w700, color: CeladonColors.error),
+            if (canEditOrDelete)
+              ListTile(
+                leading: const Icon(Icons.delete_outline_rounded, color: CeladonColors.error),
+                title: const Text(
+                  'Delete Message',
+                  style: TextStyle(fontWeight: FontWeight.w700, color: CeladonColors.error),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showDeleteOptionsSheet(isTeam: isTeam, id: id, isMine: isMine);
+                },
               ),
-              onTap: () {
-                Navigator.pop(ctx);
-                _showDeleteOptionsSheet(isTeam: isTeam, id: id, isMine: isMine);
-              },
-            ),
           ],
         ),
+      ),
+    );
+  }
+
+  Future<void> _showForwardMessageSheet({
+    required bool isTeam,
+    required String messageId,
+    required String previewContent,
+  }) async {
+    if (_contacts.isEmpty) {
+      final loaded = await _loadAuthorizedContacts();
+      if (mounted) setState(() => _contacts = loaded);
+    }
+    if (!mounted) return;
+
+    final selectedUsers = <String>{};
+    final selectedConvos = <String>{};
+    bool includeTeam = false;
+    bool sending = false;
+    String sheetQuery = '';
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: CeladonColors.cardBackground,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final q = sheetQuery.trim().toLowerCase();
+          final filteredContacts = _contacts.where((c) {
+            if (q.isEmpty) return true;
+            return c.displayName.toLowerCase().contains(q) ||
+                c.username.toLowerCase().contains(q) ||
+                c.phone.toLowerCase().contains(q) ||
+                c.company.toLowerCase().contains(q);
+          }).toList();
+          final groupOrSupport = _conversations.where((c) {
+            if (!c.isGroup && c.scope != 'company_support') return false;
+            if (q.isEmpty) return true;
+            return _resolveConversationName(c).toLowerCase().contains(q);
+          }).toList();
+          final totalSelected = selectedUsers.length + selectedConvos.length + (includeTeam ? 1 : 0);
+
+          return DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.72,
+            minChildSize: 0.45,
+            maxChildSize: 0.92,
+            builder: (_, sc) => Padding(
+              padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+              child: Column(
+                children: [
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFD1DDD7),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.forward_rounded, color: CeladonColors.primary),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Forward Message',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        ElevatedButton(
+                          onPressed: (totalSelected == 0 || sending)
+                              ? null
+                              : () async {
+                                  setSheetState(() => sending = true);
+                                  final ok = await _messengerService.forwardMessages(
+                                    user: widget.user,
+                                    sourceType: isTeam ? 'team' : 'dm',
+                                    messageId: messageId,
+                                    targetUserIds: selectedUsers.toList(),
+                                    targetConversationIds: selectedConvos.toList(),
+                                    includeTeamChannel: includeTeam,
+                                    contentOverride: previewContent,
+                                  );
+                                  if (ctx.mounted) Navigator.pop(ctx);
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          ok
+                                              ? 'Forwarded to $totalSelected recipient${totalSelected > 1 ? 's' : ''}'
+                                              : 'Failed to forward message',
+                                        ),
+                                      ),
+                                    );
+                                    if (ok) _loadMessengerData();
+                                  }
+                                },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: CeladonColors.primary,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          ),
+                          child: sending
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                )
+                              : Text('Forward ($totalSelected)'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: TextField(
+                      onChanged: (v) => setSheetState(() => sheetQuery = v),
+                      decoration: InputDecoration(
+                        hintText: 'Search employees, groups, or mobile...',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                        isDense: true,
+                        filled: true,
+                        fillColor: _searchFill,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: ListView(
+                      controller: sc,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      children: [
+                        if (_showTeamChannelTab)
+                          CheckboxListTile(
+                            value: includeTeam,
+                            activeColor: CeladonColors.primary,
+                            onChanged: (v) => setSheetState(() => includeTeam = v == true),
+                            title: const Text('Team Channel', style: TextStyle(fontWeight: FontWeight.w700)),
+                            subtitle: const Text('Company-wide team chat'),
+                            secondary: const CircleAvatar(
+                              backgroundColor: Color(0xFFE6F4EE),
+                              child: Icon(Icons.groups_rounded, color: CeladonColors.primary),
+                            ),
+                          ),
+                        ...groupOrSupport.map((c) {
+                          final checked = selectedConvos.contains(c.conversationId);
+                          return CheckboxListTile(
+                            value: checked,
+                            activeColor: CeladonColors.primary,
+                            onChanged: (v) => setSheetState(() {
+                              if (v == true) {
+                                selectedConvos.add(c.conversationId);
+                              } else {
+                                selectedConvos.remove(c.conversationId);
+                              }
+                            }),
+                            title: Text(_resolveConversationName(c), style: const TextStyle(fontWeight: FontWeight.w600)),
+                            subtitle: Text(c.scope == 'company_support' ? 'REGEN-SUPPORT' : 'Group Chat'),
+                          );
+                        }),
+                        ...filteredContacts.map((c) {
+                          final checked = selectedUsers.contains(c.userId);
+                          return CheckboxListTile(
+                            value: checked,
+                            activeColor: CeladonColors.primary,
+                            onChanged: (v) => setSheetState(() {
+                              if (v == true) {
+                                selectedUsers.add(c.userId);
+                              } else {
+                                selectedUsers.remove(c.userId);
+                              }
+                            }),
+                            title: Text(c.displayName, style: const TextStyle(fontWeight: FontWeight.w600)),
+                            subtitle: Text(
+                              [c.roleLabel, if (c.phone.isNotEmpty) c.phone, if (c.company.isNotEmpty) c.company].join(' • '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          );
+                        }),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -2803,11 +3057,35 @@ class _MessengerViewState extends State<MessengerView>
       return true;
     }).toList();
 
+    final existingPeerIds = _conversations
+        .where((c) => !c.isGroup)
+        .map((c) => c.otherUserId.trim().toLowerCase())
+        .toSet();
+    final matchingNewContacts = q.isEmpty
+        ? const <MessengerContactModel>[]
+        : _contacts.where((c) {
+            if (existingPeerIds.contains(c.userId.trim().toLowerCase())) return false;
+            return c.displayName.toLowerCase().contains(q) ||
+                c.username.toLowerCase().contains(q) ||
+                c.phone.toLowerCase().contains(q) ||
+                c.designation.toLowerCase().contains(q) ||
+                c.company.toLowerCase().contains(q);
+          }).toList();
+
+    final filteredSupportCompanies = _supportDirectory.where((item) {
+      if (q.isEmpty) return true;
+      return item.companyName.toLowerCase().contains(q) ||
+          (item.owner?.displayName.toLowerCase().contains(q) ?? false) ||
+          (item.owner?.phone.toLowerCase().contains(q) ?? false) ||
+          item.companyPhone.toLowerCase().contains(q) ||
+          item.companyEmail.toLowerCase().contains(q);
+    }).toList();
+
     return Container(
       color: CeladonColors.background,
       child: Column(
         children: [
-          // Sleek Full-Width Search Bar: strictly searches already messaged people/chats and text
+          // Search Bar across existing chats AND all authorized employees (name, username, mobile)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
             child: Container(
@@ -2822,7 +3100,9 @@ class _MessengerViewState extends State<MessengerView>
                 onChanged: (v) => setState(() => _searchQuery = v),
                 style: const TextStyle(fontSize: 13.5, color: CeladonColors.textPrimary),
                 decoration: InputDecoration(
-                  hintText: 'Search chats or message text...',
+                  hintText: widget.user.isSuperAdmin
+                      ? 'Search companies, owners, or messages...'
+                      : 'Search employees, mobile, or chats...',
                   hintStyle: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
                   prefixIcon: const Icon(Icons.search_rounded, size: 20, color: Color(0xFF64748B)),
                   suffixIcon: _searchQuery.isNotEmpty
@@ -2841,26 +3121,923 @@ class _MessengerViewState extends State<MessengerView>
             ),
           ),
 
-          // 3 Filter Chips: All, Unread, Group
+          if (widget.user.isSuperAdmin)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+              child: SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  onPressed: _showBroadcastSupportSheet,
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    side: const BorderSide(color: Color(0xFFCFE2D8)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  ),
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.campaign_rounded, size: 18, color: CeladonColors.primary),
+                      SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          'REGEN-SUPPORT Broadcast Composer',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12.5,
+                            color: CeladonColors.primary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
           _buildChatFilterChips(),
 
           Expanded(
-            child: filteredConvos.isEmpty
-                ? _buildEmptyConversationsState()
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(0, 4, 0, 80),
-                    itemCount: filteredConvos.length,
-                    itemBuilder: (context, i) => _buildConversationRow(filteredConvos[i]),
-                  ),
+            child: (widget.user.isSuperAdmin && _chatFilterIndex == 3)
+                ? _buildSupportDirectoryList(filteredSupportCompanies)
+                : (filteredConvos.isEmpty && matchingNewContacts.isEmpty)
+                    ? _buildEmptyConversationsState()
+                    : ListView(
+                        padding: const EdgeInsets.fromLTRB(0, 4, 0, 80),
+                        children: [
+                          ...filteredConvos.map(_buildConversationRow),
+                          if (matchingNewContacts.isNotEmpty) ...[
+                            const Padding(
+                              padding: EdgeInsets.fromLTRB(16, 12, 16, 6),
+                              child: Text(
+                                'START NEW CONVERSATION',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.6,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                            ),
+                            ...matchingNewContacts.map(
+                              (c) => ListTile(
+                                leading: CircleAvatar(
+                                  backgroundColor: const Color(0xFFE6F4EE),
+                                  child: Text(
+                                    c.displayName.substring(0, 1).toUpperCase(),
+                                    style: const TextStyle(
+                                      color: CeladonColors.primary,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                                title: Text(
+                                  c.displayName,
+                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                ),
+                                subtitle: Text(
+                                  [c.roleLabel, if (c.phone.isNotEmpty) c.phone, if (c.company.isNotEmpty) c.company]
+                                      .join(' • '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                                trailing: const Icon(Icons.chat_bubble_outline_rounded, size: 18, color: CeladonColors.primary),
+                                onTap: () async {
+                                  final conv = await _messengerService.getOrCreateConversation(
+                                    user: widget.user,
+                                    recipientId: c.userId,
+                                  );
+                                  if (conv != null && mounted) {
+                                    _openConversation(conv);
+                                  }
+                                },
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
           ),
         ],
       ),
     );
   }
 
+  Widget _buildSupportDirectoryList(List<SupportCompanyDirectoryItem> items) {
+    if (_isLoadingSupportDirectory && _supportDirectory.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(color: CeladonColors.primary),
+              SizedBox(height: 10),
+              Text('Loading registered companies...', style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_supportDirectoryError != null && _supportDirectory.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.cloud_off_rounded, size: 36, color: Color(0xFFD94B4B)),
+              const SizedBox(height: 8),
+              Text(
+                _supportDirectoryError!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13, color: Color(0xFF334155)),
+              ),
+              const SizedBox(height: 12),
+              ElevatedButton.icon(
+                onPressed: _fetchSupportDirectory,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Retry'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: CeladonColors.primary,
+                  foregroundColor: Colors.white,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (items.isEmpty) {
+      return const Center(
+        child: Text(
+          'No registered companies found.',
+          style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+        ),
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 80),
+      itemCount: items.length,
+      itemBuilder: (_, i) {
+        final item = items[i];
+        return Card(
+          margin: const EdgeInsets.only(bottom: 10),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    CircleAvatar(
+                      backgroundColor: const Color(0xFFE6F4EE),
+                      child: Text(
+                        item.companyName.substring(0, 1).toUpperCase(),
+                        style: const TextStyle(color: CeladonColors.primary, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            item.companyName,
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                          ),
+                          Text(
+                            item.owner != null
+                                ? 'Owner: ${item.owner!.displayName} • ${item.employeeCount} team'
+                                : '${item.employeeCount} team members',
+                            style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (item.owner != null)
+                      Container(
+                        width: 9,
+                        height: 9,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: item.owner!.online ? const Color(0xFF10B981) : const Color(0xFFCBD5E1),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    if (item.owner != null)
+                      ActionChip(
+                        avatar: const Icon(Icons.person_outline_rounded, size: 15, color: CeladonColors.primary),
+                        label: Text(
+                          item.ownerUnreadCount > 0 ? 'Owner (${item.ownerUnreadCount})' : 'Owner Chat',
+                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                        ),
+                        onPressed: () async {
+                          final conv = await _messengerService.getOrCreateConversation(
+                            user: widget.user,
+                            recipientId: item.owner!.userId,
+                          );
+                          if (conv != null && mounted) _openConversation(conv);
+                        },
+                      ),
+                    ActionChip(
+                      avatar: const Icon(Icons.apartment_rounded, size: 15, color: CeladonColors.primary),
+                      label: Text(
+                        item.supportUnreadCount > 0 ? 'Company (${item.supportUnreadCount})' : 'Company Chat',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                      ),
+                      onPressed: () async {
+                        final conv = await _messengerService.getOrCreateCompanySupport(
+                          user: widget.user,
+                          companyId: item.companyId,
+                        );
+                        if (conv != null && mounted) _openConversation(conv);
+                      },
+                    ),
+                    if (item.owner != null) ...[
+                      IconButton(
+                        tooltip: 'Voice Call Owner',
+                        icon: const Icon(Icons.call_rounded, size: 19, color: CeladonColors.primary),
+                        onPressed: () => WebRtcCallManager.instance.startCall(
+                          recipientId: item.owner!.userId,
+                          recipientName: '${item.owner!.displayName} (${item.companyName})',
+                          mediaType: 'voice',
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Video Call Owner',
+                        icon: const Icon(Icons.videocam_rounded, size: 19, color: CeladonColors.primary),
+                        onPressed: () => WebRtcCallManager.instance.startCall(
+                          recipientId: item.owner!.userId,
+                          recipientName: '${item.owner!.displayName} (${item.companyName})',
+                          mediaType: 'video',
+                        ),
+                      ),
+                    ],
+                    IconButton(
+                      tooltip: 'Group Call Company',
+                      icon: const Icon(Icons.groups_rounded, size: 20, color: CeladonColors.primary),
+                      onPressed: () async {
+                        final conv = await _messengerService.getOrCreateCompanySupport(
+                          user: widget.user,
+                          companyId: item.companyId,
+                        );
+                        await WebRtcCallManager.instance.startGroupMeeting(
+                          title: '${item.companyName} — REGEN-SUPPORT',
+                          mediaType: 'video',
+                          companyId: item.companyId,
+                          conversationId: conv?.conversationId,
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showBroadcastSupportSheet() async {
+    final textCtrl = TextEditingController();
+    final companySearchCtrl = TextEditingController();
+    int audienceMode = 0; // 0 = All Companies, 1 = Selected Companies
+    bool ownerOnly = false;
+    final selectedCompanyIds = <String>{};
+    final attachments = <Map<String, dynamic>>[]; // { name, type, size, path?, data?, isVoice?, duration? }
+    bool sending = false;
+    bool uploading = false;
+    bool sheetDirLoading = _supportDirectory.isEmpty;
+    String? sheetDirError = _supportDirectoryError;
+    bool initTriggered = false;
+
+    Future<void> uploadBytesAndAdd({
+      required List<int> bytes,
+      required String name,
+      required String mime,
+      bool isVoice = false,
+      int? duration,
+      String? transcript,
+      required void Function(VoidCallback) setSheetState,
+    }) async {
+      setSheetState(() => uploading = true);
+      final uploaded = await _messengerService.uploadMediaBytes(
+        user: widget.user,
+        bytes: Uint8List.fromList(bytes),
+        fileName: name,
+        mimeType: mime,
+      );
+      if (uploaded != null) {
+        setSheetState(() {
+          attachments.add({
+            'path': uploaded['path'],
+            'name': uploaded['name'] ?? name,
+            'type': mime,
+            'size': uploaded['size'] ?? bytes.length,
+            if (isVoice) 'isVoice': true,
+            if (duration != null) 'duration': duration,
+            if (transcript != null && transcript.isNotEmpty) 'transcript': transcript,
+          });
+          uploading = false;
+        });
+      } else {
+        final b64 = base64Encode(bytes);
+        setSheetState(() {
+          attachments.add({
+            'name': name,
+            'type': mime,
+            'size': bytes.length,
+            'data': 'data:$mime;base64,$b64',
+            if (isVoice) 'isVoice': true,
+            if (duration != null) 'duration': duration,
+            if (transcript != null && transcript.isNotEmpty) 'transcript': transcript,
+          });
+          uploading = false;
+        });
+      }
+    }
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: CeladonColors.cardBackground,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          Future<void> reloadSheetDirectory() async {
+            setSheetState(() {
+              sheetDirLoading = true;
+              sheetDirError = null;
+            });
+            try {
+              final fresh = await _messengerService.getSupportDirectory(user: widget.user);
+              if (mounted) {
+                setState(() {
+                  _supportDirectory = fresh;
+                  _supportDirectoryError = null;
+                });
+              }
+              if (ctx.mounted) {
+                setSheetState(() {
+                  sheetDirLoading = false;
+                  sheetDirError = null;
+                });
+              }
+            } catch (e) {
+              final msg = e.toString().replaceFirst('Exception: ', '');
+              if (mounted) setState(() => _supportDirectoryError = msg);
+              if (ctx.mounted) {
+                setSheetState(() {
+                  sheetDirLoading = false;
+                  sheetDirError = msg;
+                });
+              }
+            }
+          }
+
+          if (!initTriggered && (_supportDirectory.isEmpty || _supportDirectoryError != null)) {
+            initTriggered = true;
+            Future.microtask(reloadSheetDirectory);
+          }
+
+          final cq = companySearchCtrl.text.trim().toLowerCase();
+          final filteredCompanies = _supportDirectory.where((c) {
+            if (cq.isEmpty) return true;
+            return c.companyName.toLowerCase().contains(cq) ||
+                (c.owner?.displayName.toLowerCase().contains(cq) ?? false);
+          }).toList();
+          final targetCompanies = audienceMode == 0
+              ? _supportDirectory
+              : _supportDirectory.where((c) => selectedCompanyIds.contains(c.companyId)).toList();
+          final estimatedRecipients = targetCompanies.fold<int>(
+            0,
+            (sum, c) => sum + (ownerOnly ? (c.owner != null ? 1 : 0) : c.employeeCount),
+          );
+          final canSend = !sending &&
+              !uploading &&
+              (textCtrl.text.trim().isNotEmpty || attachments.isNotEmpty) &&
+              (audienceMode == 0 || selectedCompanyIds.isNotEmpty);
+
+          return DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.85,
+            minChildSize: 0.55,
+            maxChildSize: 0.95,
+            builder: (_, sc) => Padding(
+              padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+              child: Column(
+                children: [
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 42,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFD1DDD7),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: CeladonColors.primary,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Text(
+                            'REGEN-SUPPORT',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 11.5,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        const Expanded(
+                          child: Text(
+                            'Broadcast Composer',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded),
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: ListView(
+                      controller: sc,
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                      children: [
+                        if (sheetDirLoading)
+                          const Padding(
+                            padding: EdgeInsets.only(bottom: 10),
+                            child: Row(
+                              children: [
+                                SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: CeladonColors.primary),
+                                ),
+                                SizedBox(width: 8),
+                                Text(
+                                  'Loading registered companies...',
+                                  style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                                ),
+                              ],
+                            ),
+                          ),
+                        if (sheetDirError != null)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF2F2),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: const Color(0xFFFECACA)),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.error_outline_rounded, size: 18, color: Color(0xFFDC2626)),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    sheetDirError!,
+                                    style: const TextStyle(fontSize: 12, color: Color(0xFF991B1B)),
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: reloadSheetDirectory,
+                                  child: const Text('Retry', style: TextStyle(fontWeight: FontWeight.w700)),
+                                ),
+                              ],
+                            ),
+                          ),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Text(
+                            'Available companies: ${_supportDirectory.length} • Selected: ${targetCompanies.length}',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF475569)),
+                          ),
+                        ),
+                        // Audience selector
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              ChoiceChip(
+                                label: Text('All Companies (${_supportDirectory.length})'),
+                                selected: audienceMode == 0,
+                                selectedColor: CeladonColors.primary,
+                                labelStyle: TextStyle(
+                                  color: audienceMode == 0 ? Colors.white : CeladonColors.textPrimary,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12,
+                                ),
+                                onSelected: (_) => setSheetState(() => audienceMode = 0),
+                              ),
+                              const SizedBox(width: 8),
+                              ChoiceChip(
+                                label: Text('Selected Companies (${selectedCompanyIds.length})'),
+                                selected: audienceMode == 1,
+                                selectedColor: CeladonColors.primary,
+                                labelStyle: TextStyle(
+                                  color: audienceMode == 1 ? Colors.white : CeladonColors.textPrimary,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12,
+                                ),
+                                onSelected: (_) => setSheetState(() => audienceMode = 1),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        SwitchListTile.adaptive(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          activeColor: CeladonColors.primary,
+                          title: const Text(
+                            'Owners Only (Private)',
+                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                          ),
+                          subtitle: Text(
+                            ownerOnly
+                                ? 'Only selected company owners receive this message'
+                                : 'Reaches owners & all eligible employees ($estimatedRecipients recipients)',
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                          value: ownerOnly,
+                          onChanged: (v) => setSheetState(() => ownerOnly = v),
+                        ),
+
+                        if (audienceMode == 1) ...[
+                          TextField(
+                            controller: companySearchCtrl,
+                            onChanged: (_) => setSheetState(() {}),
+                            decoration: InputDecoration(
+                              hintText: 'Search companies to select...',
+                              prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                              isDense: true,
+                              filled: true,
+                              fillColor: _searchFill,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide.none,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Container(
+                            constraints: const BoxConstraints(maxHeight: 160),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: const Color(0xFFE2ECE7)),
+                            ),
+                            child: ListView.builder(
+                              shrinkWrap: true,
+                              itemCount: filteredCompanies.length,
+                              itemBuilder: (_, idx) {
+                                final comp = filteredCompanies[idx];
+                                final checked = selectedCompanyIds.contains(comp.companyId);
+                                return CheckboxListTile(
+                                  dense: true,
+                                  value: checked,
+                                  activeColor: CeladonColors.primary,
+                                  title: Text(
+                                    comp.companyName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                                  ),
+                                  subtitle: Text(
+                                    '${comp.owner?.displayName ?? 'Owner'} • ${comp.employeeCount} team',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 11.5),
+                                  ),
+                                  onChanged: (v) => setSheetState(() {
+                                    if (v == true) {
+                                      selectedCompanyIds.add(comp.companyId);
+                                    } else {
+                                      selectedCompanyIds.remove(comp.companyId);
+                                    }
+                                  }),
+                                );
+                              },
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+
+                        // Multiline composer
+                        TextField(
+                          controller: textCtrl,
+                          maxLines: 4,
+                          minLines: 2,
+                          onChanged: (_) => setSheetState(() {}),
+                          decoration: InputDecoration(
+                            hintText: 'Type message as REGEN-SUPPORT...',
+                            filled: true,
+                            fillColor: _searchFill,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              borderSide: BorderSide.none,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+
+                        // WhatsApp-style media & voice toolbar
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              ActionChip(
+                                avatar: const Icon(Icons.photo_library_rounded, size: 16, color: CeladonColors.primary),
+                                label: const Text('Photos', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                                onPressed: uploading
+                                    ? null
+                                    : () async {
+                                        final picked = await ImagePicker().pickMultiImage(imageQuality: 85);
+                                        for (final xf in picked) {
+                                          final bytes = await xf.readAsBytes();
+                                          await uploadBytesAndAdd(
+                                            bytes: bytes,
+                                            name: xf.name,
+                                            mime: 'image/jpeg',
+                                            setSheetState: setSheetState,
+                                          );
+                                        }
+                                      },
+                              ),
+                              const SizedBox(width: 6),
+                              ActionChip(
+                                avatar: const Icon(Icons.videocam_rounded, size: 16, color: CeladonColors.primary),
+                                label: const Text('Video', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                                onPressed: uploading
+                                    ? null
+                                    : () async {
+                                        final vid = await MessengerMediaPicker.pickVideo(context);
+                                        if (vid != null) {
+                                          await uploadBytesAndAdd(
+                                            bytes: vid.bytes,
+                                            name: vid.name,
+                                            mime: vid.mimeType,
+                                            setSheetState: setSheetState,
+                                          );
+                                        }
+                                      },
+                              ),
+                              const SizedBox(width: 6),
+                              ActionChip(
+                                avatar: const Icon(Icons.fiber_manual_record_rounded, size: 16, color: Color(0xFFDC2626)),
+                                label: const Text('Rec Video', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                                onPressed: uploading
+                                    ? null
+                                    : () async {
+                                        final vid = await MessengerMediaPicker.recordVideo(context);
+                                        if (vid != null) {
+                                          await uploadBytesAndAdd(
+                                            bytes: vid.bytes,
+                                            name: vid.name,
+                                            mime: vid.mimeType,
+                                            setSheetState: setSheetState,
+                                          );
+                                        }
+                                      },
+                              ),
+                              const SizedBox(width: 6),
+                              ActionChip(
+                                avatar: const Icon(Icons.mic_rounded, size: 16, color: CeladonColors.primary),
+                                label: const Text('Voice', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                                onPressed: uploading
+                                    ? null
+                                    : () async {
+                                        final voice = await VoiceRecorderSheet.show(context);
+                                        if (voice != null &&
+                                            voice.action == VoiceSendAction.sendVoice &&
+                                            voice.base64DataUri != null &&
+                                            voice.base64DataUri!.isNotEmpty) {
+                                          final uri = voice.base64DataUri!;
+                                          final idx = uri.indexOf(';base64,');
+                                          final mime = voice.mimeType ?? 'audio/mp4';
+                                          final fname = voice.fileName ??
+                                              'voice-${DateTime.now().millisecondsSinceEpoch}.${mime.contains('webm') ? 'webm' : 'm4a'}';
+                                          if (idx != -1) {
+                                            final rawBytes = base64Decode(uri.substring(idx + 8));
+                                            await uploadBytesAndAdd(
+                                              bytes: rawBytes,
+                                              name: fname,
+                                              mime: mime,
+                                              isVoice: true,
+                                              duration: voice.durationSeconds,
+                                              transcript: voice.transcript,
+                                              setSheetState: setSheetState,
+                                            );
+                                          }
+                                        } else if (voice != null &&
+                                            (voice.action == VoiceSendAction.sendText ||
+                                                voice.action == VoiceSendAction.editInChat) &&
+                                            voice.transcript.isNotEmpty) {
+                                          setSheetState(() {
+                                            textCtrl.text = textCtrl.text.isEmpty
+                                                ? voice.transcript
+                                                : '${textCtrl.text} ${voice.transcript}';
+                                          });
+                                        }
+                                      },
+                              ),
+                              const SizedBox(width: 6),
+                              ActionChip(
+                                avatar: const Icon(Icons.audiotrack_rounded, size: 16, color: CeladonColors.primary),
+                                label: const Text('Audio', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                                onPressed: uploading
+                                    ? null
+                                    : () async {
+                                        final files = await FilePicker.pickFiles(
+                                          type: FileType.audio,
+                                        );
+                                        final f = files.firstOrNull;
+                                        if (f != null) {
+                                          final bytes = f.path != null
+                                              ? await XFile(f.path!).readAsBytes()
+                                              : await f.xFile.readAsBytes();
+                                          if (bytes.isNotEmpty) {
+                                            await uploadBytesAndAdd(
+                                              bytes: bytes,
+                                              name: f.name,
+                                              mime: 'audio/${f.extension ?? 'mpeg'}',
+                                              isVoice: true,
+                                              setSheetState: setSheetState,
+                                            );
+                                          }
+                                        }
+                                      },
+                              ),
+                              const SizedBox(width: 6),
+                              ActionChip(
+                                avatar: const Icon(Icons.description_rounded, size: 16, color: CeladonColors.primary),
+                                label: const Text('Document', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                                onPressed: uploading
+                                    ? null
+                                    : () async {
+                                        final doc = await MessengerMediaPicker.pickDocument(context);
+                                        if (doc != null) {
+                                          await uploadBytesAndAdd(
+                                            bytes: doc.bytes,
+                                            name: doc.name,
+                                            mime: doc.mimeType,
+                                            setSheetState: setSheetState,
+                                          );
+                                        }
+                                      },
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        if (uploading) ...[
+                          const SizedBox(height: 8),
+                          const LinearProgressIndicator(color: CeladonColors.primary),
+                        ],
+
+                        if (attachments.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: List.generate(attachments.length, (i) {
+                              final att = attachments[i];
+                              return Chip(
+                                label: Text(
+                                  (att['name'] ?? 'Attachment').toString(),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 11.5),
+                                ),
+                                deleteIcon: const Icon(Icons.close_rounded, size: 16),
+                                onDeleted: () => setSheetState(() => attachments.removeAt(i)),
+                              );
+                            }),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: !canSend
+                            ? null
+                            : () async {
+                                final confirmed = await showDialog<bool>(
+                                  context: ctx,
+                                  builder: (dCtx) => AlertDialog(
+                                    title: const Text('Confirm REGEN-SUPPORT Broadcast'),
+                                    content: Text(
+                                      'Send as REGEN-SUPPORT to ${targetCompanies.length} compan${targetCompanies.length == 1 ? 'y' : 'ies'} ($estimatedRecipients recipients)?',
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(dCtx, false),
+                                        child: const Text('Cancel'),
+                                      ),
+                                      ElevatedButton(
+                                        onPressed: () => Navigator.pop(dCtx, true),
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: CeladonColors.primary,
+                                          foregroundColor: Colors.white,
+                                        ),
+                                        child: const Text('Send'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (confirmed != true) return;
+                                setSheetState(() => sending = true);
+                                final res = await _messengerService.broadcastSupportToAllCompanies(
+                                  user: widget.user,
+                                  content: textCtrl.text.trim(),
+                                  attachments: attachments,
+                                  companyIds: audienceMode == 1 ? selectedCompanyIds.toList() : const [],
+                                  ownerOnly: ownerOnly,
+                                );
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                if (mounted) {
+                                  final count = res?['deliveredCompanies'] ?? 0;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        res != null
+                                            ? 'REGEN-SUPPORT delivered to $count compan${count == 1 ? 'y' : 'ies'}'
+                                            : 'Broadcast failed',
+                                      ),
+                                    ),
+                                  );
+                                  if (res != null) _loadMessengerData();
+                                }
+                              },
+                        icon: sending
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              )
+                            : const Icon(Icons.send_rounded),
+                        label: Text(
+                          'Send as REGEN-SUPPORT (${targetCompanies.length} companies)',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: CeladonColors.primary,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildChatFilterChips() {
-    final filters = ['All', 'Unread', 'Group'];
-    return Padding(
+    final filters = widget.user.isSuperAdmin
+        ? ['All', 'Unread', 'Group', 'Companies']
+        : ['All', 'Unread', 'Group'];
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
       child: Row(
         children: List.generate(filters.length, (idx) {
@@ -3203,6 +4380,7 @@ class _MessengerViewState extends State<MessengerView>
                           content: msg.content,
                           timestamp: _formatTime(msg.timestamp),
                           isMine: isMine,
+                          isForwarded: msg.isForwarded,
                           edited: msg.editedAt != null,
                           attachments: msg.attachments,
                         ),
@@ -3430,6 +4608,7 @@ class _MessengerViewState extends State<MessengerView>
                                   timestamp: _formatTime(msg.timestamp),
                                   isMine: isMine,
                                   edited: msg.editedAt != null,
+                                  isForwarded: msg.isForwarded,
                                   isRead: isRead,
                                   isDelivered: isDelivered,
                                   showReadReceipt: isMine,
@@ -3543,6 +4722,7 @@ class _MessengerViewState extends State<MessengerView>
     required String timestamp,
     required bool isMine,
     bool edited = false,
+    bool isForwarded = false,
     bool isRead = false,
     bool isDelivered = false,
     bool showReadReceipt = false,
@@ -3580,6 +4760,29 @@ class _MessengerViewState extends State<MessengerView>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (isForwarded) ...[
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.forward_rounded,
+                    size: 12,
+                    color: isMine ? Colors.white70 : const Color(0xFF64748B),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Forwarded',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontStyle: FontStyle.italic,
+                      fontWeight: FontWeight.w600,
+                      color: isMine ? Colors.white70 : const Color(0xFF64748B),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 3),
+            ],
             if (showSenderName) ...[
               Text(
                 senderName,
@@ -3887,7 +5090,7 @@ class _MessengerViewState extends State<MessengerView>
             )
           : null,
       body: SafeArea(
-        top: !widget.embedded || _activeConversation != null,
+        top: true,
         bottom: false,
         child: _activeConversation != null
             ? _buildBodyContent()
@@ -3895,10 +5098,12 @@ class _MessengerViewState extends State<MessengerView>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 14, 18, 6),
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
                     child: ReGenPageHeader(
                       title: 'Messenger',
-                      subtitle: 'Direct and group communications.',
+                      subtitle: widget.user.isSuperAdmin
+                          ? 'REGEN-SUPPORT • Executive & Company Support'
+                          : 'Direct and group communications.',
                       onBack: widget.onBack ??
                           () {
                             if (Navigator.of(context).canPop()) {

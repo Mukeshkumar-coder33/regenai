@@ -110,7 +110,9 @@ class _AttendanceViewState extends State<AttendanceView>
           _userCompany != null &&
           (updatedCompany.radius != _userCompany!.radius ||
               updatedCompany.latitude != _userCompany!.latitude ||
-              updatedCompany.longitude != _userCompany!.longitude);
+              updatedCompany.longitude != _userCompany!.longitude ||
+              updatedCompany.geolocationEnabled != _userCompany!.geolocationEnabled ||
+              updatedCompany.address != _userCompany!.address);
       if (policyChanged || locChanged) {
         setState(() {
           _workSchedule = schedule;
@@ -259,18 +261,6 @@ class _AttendanceViewState extends State<AttendanceView>
       final pos = await LocationService.getFreshPosition(
         maxAcceptableAccuracy: maxAllowedAcc,
       );
-
-      if (_userCompany?.geolocationEnabled != false && pos.accuracy > 150.0) {
-        if (mounted) {
-          _showLocationMessageDialog(
-            title: 'GPS Accuracy Insufficient',
-            message:
-                'Your GPS accuracy is currently ${pos.accuracy.round()} metres, which is too low to verify your location. Please move to an open area and try again.',
-          );
-        }
-        setState(() => _isActionInProgress = false);
-        return null;
-      }
 
       if (_userCompany?.geolocationEnabled != false && pos.accuracy > maxAllowedAcc) {
         if (mounted) {
@@ -427,6 +417,7 @@ class _AttendanceViewState extends State<AttendanceView>
         locationTimestamp: pos.timestamp,
         isMock: pos.isMocked,
         checkInTargetTime: _workSchedule.checkInTime,
+        graceMinutes: _workSchedule.graceMinutes,
       );
 
       if (!mounted) return;
@@ -1521,7 +1512,7 @@ class _AttendanceViewState extends State<AttendanceView>
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Total Workday: ${_formatSecondsToHMS(_workingSecondsElapsed)} • GPS Verified (${_todayAttendance?.distance?.toStringAsFixed(1) ?? '2.1'}m)',
+                    'Total Workday: ${_formatSecondsToHMS(_workingSecondsElapsed)}${_todayAttendance?.distance != null ? ' • GPS Verified (${_todayAttendance!.distance!.toStringAsFixed(1)}m)' : ''}',
                     style: const TextStyle(fontSize: 11, color: CeladonColors.textMuted),
                   ),
                 ],

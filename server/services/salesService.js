@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import Sales from '../models/Sales.js';
 import User from '../models/User.js';
+import { getClearedRangesForCompany } from '../utils/reportClearHelper.js';
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -305,10 +306,20 @@ export async function buildSalesReportAggregation({
       ? company._id
       : new mongoose.Types.ObjectId(company._id);
 
-  const excludedOwners = await getExcludedOwnerIds(company);
+  const [excludedOwners, clearedSalesRanges] = await Promise.all([
+    getExcludedOwnerIds(company),
+    getClearedRangesForCompany(companyObjectId, 'sales'),
+  ]);
   const match = {
     companyId: companyObjectId,
     ...(excludedOwners.length > 0 ? { employeeId: { $nin: excludedOwners } } : {}),
+    ...(clearedSalesRanges.length > 0
+      ? {
+          $nor: clearedSalesRanges.map((r) => ({
+            salesDate: { $gte: r.startDate, $lte: r.endDate },
+          })),
+        }
+      : {}),
   };
 
   if (!monthQuery.allTime) {

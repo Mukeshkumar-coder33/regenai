@@ -105,6 +105,8 @@ class MessengerContactModel {
   final String role;
   final String? companyId;
   final String company;
+  final String phone;
+  final String email;
   final String designation;
   final String department;
   final String avatar;
@@ -119,6 +121,8 @@ class MessengerContactModel {
     required this.role,
     this.companyId,
     this.company = '',
+    this.phone = '',
+    this.email = '',
     this.designation = '',
     this.department = '',
     this.avatar = '',
@@ -154,6 +158,8 @@ class MessengerContactModel {
       role: role,
       companyId: companyId,
       company: company,
+      phone: phone,
+      email: email,
       designation: designation,
       department: department,
       avatar: avatar,
@@ -174,6 +180,8 @@ class MessengerContactModel {
       role: (json['role'] ?? 'staff').toString().toLowerCase(),
       companyId: json['companyId']?.toString(),
       company: (json['company'] ?? '').toString(),
+      phone: (json['phone'] ?? json['phoneNumber'] ?? '').toString(),
+      email: (json['email'] ?? '').toString(),
       designation: (json['designation'] ?? '').toString(),
       department: (json['department'] ?? '').toString(),
       avatar: (json['avatar'] ?? '').toString(),
@@ -191,6 +199,7 @@ class TeamMessageModel {
   final String content;
   final String timestamp;
   final String? editedAt;
+  final bool isForwarded;
   final List<MessageAttachmentModel> attachments;
 
   const TeamMessageModel({
@@ -201,6 +210,7 @@ class TeamMessageModel {
     required this.content,
     required this.timestamp,
     this.editedAt,
+    this.isForwarded = false,
     this.attachments = const [],
   });
 
@@ -215,6 +225,7 @@ class TeamMessageModel {
       content: (json['content'] ?? '').toString(),
       timestamp: (json['timestamp'] ?? json['createdAt'] ?? '').toString(),
       editedAt: json['editedAt']?.toString(),
+      isForwarded: json['isForwarded'] == true,
       attachments: rawAtts.map(MessageAttachmentModel.fromDynamic).where((a) => a.path.isNotEmpty).toList(),
     );
   }
@@ -413,6 +424,7 @@ class DirectMessageModel {
   final bool encrypted;
   final String timestamp;
   final String? editedAt;
+  final bool isForwarded;
   final List<String> readBy;
   final List<MessageAttachmentModel> attachments;
 
@@ -427,6 +439,7 @@ class DirectMessageModel {
     this.encrypted = false,
     required this.timestamp,
     this.editedAt,
+    this.isForwarded = false,
     this.readBy = const [],
     this.attachments = const [],
   });
@@ -468,6 +481,7 @@ class DirectMessageModel {
       encrypted: encrypted,
       timestamp: timestamp,
       editedAt: editedAt,
+      isForwarded: isForwarded,
       readBy: readBy ?? this.readBy,
       attachments: attachments,
     );
@@ -486,8 +500,65 @@ class DirectMessageModel {
       encrypted: json['encrypted'] == true,
       timestamp: (json['timestamp'] ?? json['createdAt'] ?? '').toString(),
       editedAt: json['editedAt']?.toString(),
+      isForwarded: json['isForwarded'] == true,
       readBy: rawReadBy,
       attachments: rawAtts.map(MessageAttachmentModel.fromDynamic).where((a) => a.path.isNotEmpty).toList(),
+    );
+  }
+}
+
+class SupportCompanyDirectoryItem {
+  final String companyId;
+  final String companyName;
+  final String companyLogo;
+  final String companyEmail;
+  final String companyPhone;
+  final String city;
+  final int employeeCount;
+  final MessengerContactModel? owner;
+  final String? ownerConversationId;
+  final String ownerLastMessage;
+  final int ownerUnreadCount;
+  final String? supportConversationId;
+  final String supportLastMessage;
+  final int supportUnreadCount;
+
+  const SupportCompanyDirectoryItem({
+    required this.companyId,
+    required this.companyName,
+    this.companyLogo = '',
+    this.companyEmail = '',
+    this.companyPhone = '',
+    this.city = '',
+    this.employeeCount = 0,
+    this.owner,
+    this.ownerConversationId,
+    this.ownerLastMessage = '',
+    this.ownerUnreadCount = 0,
+    this.supportConversationId,
+    this.supportLastMessage = '',
+    this.supportUnreadCount = 0,
+  });
+
+  factory SupportCompanyDirectoryItem.fromJson(Map<String, dynamic> json) {
+    final ownerJson = json['owner'] as Map<String, dynamic>?;
+    final ownerLast = json['ownerLastMessage'] as Map<String, dynamic>?;
+    final supLast = json['supportLastMessage'] as Map<String, dynamic>?;
+    return SupportCompanyDirectoryItem(
+      companyId: (json['companyId'] ?? '').toString(),
+      companyName: (json['companyName'] ?? 'Company').toString(),
+      companyLogo: (json['companyLogo'] ?? '').toString(),
+      companyEmail: (json['companyEmail'] ?? '').toString(),
+      companyPhone: (json['companyPhone'] ?? '').toString(),
+      city: (json['city'] ?? '').toString(),
+      employeeCount: (json['employeeCount'] is num) ? (json['employeeCount'] as num).toInt() : 0,
+      owner: ownerJson != null ? MessengerContactModel.fromJson(ownerJson) : null,
+      ownerConversationId: json['ownerConversationId']?.toString(),
+      ownerLastMessage: (ownerLast?['content'] ?? '').toString(),
+      ownerUnreadCount: (json['ownerUnreadCount'] is num) ? (json['ownerUnreadCount'] as num).toInt() : 0,
+      supportConversationId: json['supportConversationId']?.toString(),
+      supportLastMessage: (supLast?['content'] ?? '').toString(),
+      supportUnreadCount: (json['supportUnreadCount'] is num) ? (json['supportUnreadCount'] as num).toInt() : 0,
     );
   }
 }

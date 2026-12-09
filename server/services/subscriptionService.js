@@ -13,6 +13,8 @@ import {
   computePeriodEnd,
   addMonthsCalendar,
   calculatePlanPricing,
+  getActivePlanConfig,
+  getAllActivePlanConfigs,
 } from './subscriptionPlanService.js';
 import {
   getRazorpayConfig,
@@ -135,7 +137,7 @@ export async function getCompanySubscriptionState(companyId) {
       eligible: monthlyQuote.eligible,
       ineligibleReason: monthlyQuote.ineligibleReason,
     },
-    plans: Object.values(SUBSCRIPTION_PLANS),
+    plans: await getAllActivePlanConfigs(),
     razorpay: {
       configured: rz.configured,
       mode: rz.mode,
@@ -156,8 +158,9 @@ export async function activateFreeTrial({ companyId, actorUser }) {
   }
 
   await ensureCompanySubscriptionDoc(company);
+  const trialPlan = await getActivePlanConfig('trial');
   const now = new Date();
-  const expiresAt = computePeriodEnd('trial', now);
+  const expiresAt = computePeriodEnd('trial', now, trialPlan);
 
   const updatedSub = await CompanySubscription.findOneAndUpdate(
     {
@@ -468,7 +471,8 @@ async function _activatePaidTransaction({
   actorRole = 'system',
 }) {
   const now = new Date();
-  const expiryDate = computePeriodEnd(tx.planCode, now);
+  const activePlanCfg = await getActivePlanConfig(tx.planCode);
+  const expiryDate = computePeriodEnd(tx.planCode, now, activePlanCfg);
   const currentSub = await CompanySubscription.findOne({ companyId: tx.companyId });
   const prevRecordId = currentSub?.currentRecordId || null;
 

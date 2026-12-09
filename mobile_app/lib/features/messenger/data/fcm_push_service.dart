@@ -94,6 +94,23 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       if (type == 'project_task' && !NotificationPreferences.instance.isTaskRemindersEnabled) {
         return;
       }
+      // Never show a background local notification for our own outgoing messages
+      try {
+        final sessionUser = await SessionStorage.getUserSession();
+        if (sessionUser != null) {
+          final senderId = (data['senderId'] ?? '').toString().trim().toLowerCase();
+          final auditSenderId = (data['auditSenderId'] ?? '').toString().trim().toLowerCase();
+          final selfIds = <String>{
+            sessionUser.userId.trim().toLowerCase(),
+            sessionUser.id.trim().toLowerCase(),
+            sessionUser.username.trim().toLowerCase(),
+          }..remove('');
+          if ((senderId.isNotEmpty && selfIds.contains(senderId)) ||
+              (auditSenderId.isNotEmpty && selfIds.contains(auditSenderId))) {
+            return;
+          }
+        }
+      } catch (_) {}
       final msgId = (data['notificationId'] ?? message.messageId ?? DateTime.now().millisecondsSinceEpoch).toString();
       final resolvedTitle = (data['title'] ?? data['senderName'] ?? message.notification?.title ?? 'ReGen Alert').toString();
       final rawBody = (data['body'] ?? data['message'] ?? message.notification?.body ?? '').toString().trim();
@@ -344,6 +361,20 @@ class FcmPushService {
           conversationId: data['conversationId']?.toString(),
         );
       } else if (type.isNotEmpty) {
+        final active = _activeUser;
+        if (active != null) {
+          final senderId = (data['senderId'] ?? '').toString().trim().toLowerCase();
+          final auditSenderId = (data['auditSenderId'] ?? '').toString().trim().toLowerCase();
+          final selfIds = <String>{
+            active.userId.trim().toLowerCase(),
+            active.id.trim().toLowerCase(),
+            active.username.trim().toLowerCase(),
+          }..remove('');
+          if ((senderId.isNotEmpty && selfIds.contains(senderId)) ||
+              (auditSenderId.isNotEmpty && selfIds.contains(auditSenderId))) {
+            return;
+          }
+        }
         final convId = data['conversationId']?.toString();
         final isTeamChannel = data['isTeamChannel']?.toString() == 'true';
         if ((convId != null &&

@@ -783,6 +783,8 @@ export default function AttendanceModule({ userProfile }) {
           latitude,
           longitude,
           accuracy,
+          timestamp: position.timestamp || Date.now(),
+          isMock: false,
           locationStr: `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`,
         });
       };
@@ -862,6 +864,8 @@ export default function AttendanceModule({ userProfile }) {
         latitude: coords.latitude,
         longitude: coords.longitude,
         accuracy: coords.accuracy,
+        locationTimestamp: coords.timestamp,
+        isMock: coords.isMock,
         notes: checkInStatus === 'late' ? `Late arrival (Shift start: ${workSchedule.checkInTime})` : ''
       };
 
@@ -875,7 +879,8 @@ export default function AttendanceModule({ userProfile }) {
     } catch (error) {
       toast.dismiss(loadingToastId);
       console.error('Check-in failed:', error);
-      const isGeofenceErr = String(error.message || '').includes('within 5 metres');
+      const errMsg = String(error.message || '');
+      const isGeofenceErr = errMsg.includes('metres') || errMsg.includes('away from') || errMsg.includes('attendance location') || errMsg.includes('Geofence');
       toast.error(error.message || 'Check-in failed. Please try again.', {
         description: isGeofenceErr 
           ? 'Please make sure your registered office in Company Settings matches your exact current location, or click Check In again to get a fresh GPS reading.'
@@ -902,20 +907,25 @@ export default function AttendanceModule({ userProfile }) {
       const now = new Date();
 
       await updateAttendance.mutateAsync({
-        ...todayRecord,
         id: todayRecord.id || todayRecord._id,
         userId: staffIdStr || toIdText(todayRecord.userId),
+        date: todayRecord.date,
+        status: todayRecord.status,
+        checkIn: todayRecord.checkIn,
         checkOut: now.toISOString(),
         latitude: coords.latitude,
         longitude: coords.longitude,
         accuracy: coords.accuracy,
+        locationTimestamp: coords.timestamp,
+        isMock: coords.isMock,
       });
       toast.dismiss(loadingToastId);
       toast.success('Check-out successful! Shift completed.');
     } catch (error) {
       toast.dismiss(loadingToastId);
       console.error('Check-out failed:', error);
-      const isGeofenceErr = String(error.message || '').includes('within 5 metres');
+      const errMsg = String(error.message || '');
+      const isGeofenceErr = errMsg.includes('metres') || errMsg.includes('away from') || errMsg.includes('attendance location') || errMsg.includes('Geofence');
       toast.error(error.message || 'Check-out failed. Please try again.', {
         description: isGeofenceErr 
           ? 'You must be within 5m of your registered office. Click Check Out again to retry GPS verification.'
@@ -952,13 +962,16 @@ export default function AttendanceModule({ userProfile }) {
       const now = new Date();
 
       const payload = {
-        ...todayRecord,
         id: todayRecord.id || todayRecord._id,
         userId: staffIdStr || toIdText(todayRecord.userId),
+        date: todayRecord.date,
+        status: todayRecord.status,
         activeBreakType: type,
         latitude: coords.latitude,
         longitude: coords.longitude,
         accuracy: coords.accuracy,
+        locationTimestamp: coords.timestamp,
+        isMock: coords.isMock,
         ...(type === 'official' 
           ? { breakStart: now.toISOString(), breakEnd: null } 
           : { casualBreakStart: now.toISOString(), casualBreakEnd: null })
@@ -992,13 +1005,16 @@ export default function AttendanceModule({ userProfile }) {
       const type = todayRecord.activeBreakType;
 
       const payload = {
-        ...todayRecord,
         id: todayRecord.id || todayRecord._id,
         userId: staffIdStr || toIdText(todayRecord.userId),
+        date: todayRecord.date,
+        status: todayRecord.status,
         activeBreakType: 'none',
         latitude: coords.latitude,
         longitude: coords.longitude,
         accuracy: coords.accuracy,
+        locationTimestamp: coords.timestamp,
+        isMock: coords.isMock,
         ...(type === 'official' ? { breakEnd: now.toISOString() } : { casualBreakEnd: now.toISOString() })
       };
       const res = await updateAttendance.mutateAsync(payload);

@@ -190,13 +190,11 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
     { value: 'freelancer', label: 'Freelancer' },
   ].filter(opt => opt.value === 'all' || (roleCounts[opt.value] || 0) > 0);
 
-  // Role Options based on current user role
+  // Role Options (only valid employee roles; Company Admin / Owner excluded)
   const roleOptions = [
     { value: 'staff', label: 'Staff' },
     { value: 'intern', label: 'Intern' },
     { value: 'freelancer', label: 'Freelancer' },
-    { value: 'owner', label: 'Owner' },
-    { value: 'admin', label: 'Admin' },
   ];
 
   const computeAge = (dateOfBirth) => {
@@ -349,9 +347,8 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
 
     if (!editingUser) {
       const loginId = formData.principalId.trim();
-      const username = formData.username.trim();
-      if (!loginId || !username) {
-        toast.error('Staff ID and username are required');
+      if (!loginId) {
+        toast.error('Staff ID is required');
         return;
       }
     }
@@ -394,7 +391,7 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
     try {
       const user = {
         userId: editingUser ? (editingUser.userId || editingUser.id) : createPrincipalFromInput(formData.principalId),
-        username: formData.username,
+        ...(editingUser && formData.username?.trim() ? { username: formData.username.trim() } : {}),
         password: formData.password || undefined,
         aadhaar: aadhaarDigits,
         firstName: formData.firstName,
@@ -429,15 +426,34 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
     }
   };
 
-  const handleDelete = async (id) => {
-    if (confirm('Are you sure you want to delete this user?')) {
-      try {
-        await deleteUser.mutateAsync(id);
-        toast.success('User deleted successfully');
-      } catch (error) {
-        toast.error('Failed to delete user');
-        console.error(error);
-      }
+  const [removeTarget, setRemoveTarget] = useState(null);
+  const [removeReasonPreset, setRemoveReasonPreset] = useState('Employment terminated');
+  const [removeCustomReason, setRemoveCustomReason] = useState('');
+
+  const handleOpenRemoveDialog = (targetUser) => {
+    setRemoveTarget(targetUser);
+    setRemoveReasonPreset('Employment terminated');
+    setRemoveCustomReason('');
+  };
+
+  const handleConfirmRemove = async () => {
+    if (!removeTarget) return;
+    const finalReason =
+      removeReasonPreset === 'Other administrative reason'
+        ? removeCustomReason.trim()
+        : removeCustomReason.trim() || removeReasonPreset;
+    if (finalReason.length < 3) {
+      toast.error('Please enter a valid removal reason (minimum 3 characters).');
+      return;
+    }
+    try {
+      const uid = removeTarget.userId || removeTarget.id;
+      await deleteUser.mutateAsync({ id: uid, reason: finalReason });
+      toast.success(`Removed "${removeTarget.name || uid}" successfully`);
+      setRemoveTarget(null);
+    } catch (error) {
+      toast.error(error?.message || 'Failed to remove employee');
+      console.error(error);
     }
   };
 
@@ -547,19 +563,21 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
                 )}
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className={`space-y-2 ${editingUser ? 'md:col-span-2' : ''}`}>
-                  <Label htmlFor="username">Username *</Label>
-                  <Input
-                    id="username"
-                    tabIndex={3}
-                    value={formData.username}
-                    onChange={(e) => setFormData({ ...formData, username: e.target.value })}
-                    required
-                  />
-                </div>
+                {editingUser && (
+                  <div className="space-y-2 md:col-span-2">
+                    <Label htmlFor="username">Username</Label>
+                    <Input
+                      id="username"
+                      tabIndex={3}
+                      value={formData.username}
+                      onChange={(e) => setFormData({ ...formData, username: e.target.value })}
+                      disabled
+                    />
+                  </div>
+                )}
                 {!editingUser && (
-                  <div className="space-y-2">
-                    <Label htmlFor="password">Password *</Label>
+                  <div className="space-y-2 md:col-span-2">
+                    <Label htmlFor="password">Password <span className="text-red-500">*</span></Label>
                     <Input
                       id="password"
                       tabIndex={4}
@@ -596,21 +614,23 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label htmlFor="department">Department</Label>
+                  <Label htmlFor="department">Department <span className="text-red-500">*</span></Label>
                   <Input
                     id="department"
                     tabIndex={7}
                     value={formData.department}
                     onChange={(e) => setFormData({ ...formData, department: e.target.value })}
+                    required
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="designation">Designation</Label>
+                  <Label htmlFor="designation">Designation <span className="text-red-500">*</span></Label>
                   <Input
                     id="designation"
                     tabIndex={8}
                     value={formData.designation}
                     onChange={(e) => setFormData({ ...formData, designation: e.target.value })}
+                    required
                   />
                 </div>
               </div>
@@ -634,13 +654,14 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="joiningDate">Joining Date</Label>
+                  <Label htmlFor="joiningDate">Joining Date <span className="text-red-500">*</span></Label>
                   <Input
                     id="joiningDate"
                     tabIndex={10}
                     type="date"
                     value={formData.joiningDate}
                     onChange={(e) => setFormData({ ...formData, joiningDate: e.target.value })}
+                    required
                   />
                 </div>
                 <div className="space-y-2">
@@ -702,7 +723,7 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label htmlFor="role">Role</Label>
+                  <Label htmlFor="role">Role Permission <span className="text-red-500">*</span></Label>
                   <Select
                     value={formData.role}
                     onValueChange={(value) => setFormData({ ...formData, role: value })}
@@ -720,13 +741,14 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="salary">Salary</Label>
+                  <Label htmlFor="salary">Base Salary <span className="text-red-500">*</span></Label>
                   <Input
                     id="salary"
                     tabIndex={15}
                     type="number"
                     value={formData.salary}
                     onChange={(e) => setFormData({ ...formData, salary: e.target.value })}
+                    required
                   />
                 </div>
               </div>
@@ -927,9 +949,9 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
                             <Button 
                               variant="ghost" 
                               size="icon" 
-                              onClick={() => handleDelete(user.userId || user.id)} 
-                              title="Delete User"
-                              aria-label="Delete User"
+                              onClick={() => handleOpenRemoveDialog(user)} 
+                              title="Remove Employee"
+                              aria-label="Remove Employee"
                               className="h-8 w-8 text-[#64748B] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 rounded-lg"
                             >
                               <Trash2 className="h-4 w-4" />
@@ -1064,9 +1086,9 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
                             <Button
                               variant="ghost"
                               size="icon"
-                              onClick={() => handleDelete(user.userId || user.id)}
-                              title="Delete User"
-                              aria-label="Delete User"
+                              onClick={() => handleOpenRemoveDialog(user)}
+                              title="Remove Employee"
+                              aria-label="Remove Employee"
                               className="hover:bg-rose-500/10 text-[#64748B] hover:text-rose-600 dark:hover:text-rose-400 rounded-lg h-7 w-7 transition-colors"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -1110,6 +1132,68 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
           selectedYear={selectedYear}
         />
       )}
+
+      {/* Mandatory Reason Employee Removal Dialog */}
+      <Dialog open={!!removeTarget} onOpenChange={(open) => { if (!open) setRemoveTarget(null); }}>
+        <DialogContent className="sm:max-w-[460px] max-h-[90dvh] overflow-y-auto rounded-2xl border-rose-200 dark:border-rose-800 bg-white dark:bg-[#15232D]">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-rose-600 flex items-center gap-2">
+              <Trash2 className="w-4 h-4" />
+              <span>Remove Employee</span>
+            </DialogTitle>
+          </DialogHeader>
+          {removeTarget && (
+            <div className="space-y-4 text-xs">
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 space-y-1">
+                <p><span className="font-semibold">Employee:</span> {removeTarget.name || removeTarget.username}</p>
+                <p><span className="font-semibold">Employee ID:</span> {removeTarget.userId || removeTarget.id}</p>
+                <p><span className="font-semibold">Designation / Dept:</span> {[removeTarget.designation, removeTarget.department].filter(Boolean).join(' · ') || '—'}</p>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Removal Reason <span className="text-rose-500">*</span></Label>
+                <Select value={removeReasonPreset} onValueChange={setRemoveReasonPreset}>
+                  <SelectTrigger className="h-9 rounded-xl text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Employment terminated">Employment terminated</SelectItem>
+                    <SelectItem value="Employee resignation">Employee resignation</SelectItem>
+                    <SelectItem value="Duplicate employee account">Duplicate employee account</SelectItem>
+                    <SelectItem value="Account created incorrectly">Account created incorrectly</SelectItem>
+                    <SelectItem value="Other administrative reason">Other administrative reason</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">
+                  {removeReasonPreset === 'Other administrative reason' ? 'Custom Reason (Required) *' : 'Additional Details (Optional)'}
+                </Label>
+                <Textarea
+                  value={removeCustomReason}
+                  onChange={(e) => setRemoveCustomReason(e.target.value)}
+                  placeholder="Enter reason for employee removal..."
+                  rows={3}
+                  className="text-xs rounded-xl"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
+                <Button type="button" variant="outline" size="sm" onClick={() => setRemoveTarget(null)} className="rounded-xl h-9 text-xs">
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleConfirmRemove}
+                  disabled={deleteUser.isPending}
+                  className="rounded-xl h-9 text-xs bg-rose-600 hover:bg-rose-700 text-white"
+                >
+                  {deleteUser.isPending ? 'Removing...' : 'Confirm Employee Removal'}
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

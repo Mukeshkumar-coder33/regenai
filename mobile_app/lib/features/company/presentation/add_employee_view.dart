@@ -1,7 +1,9 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:permission_handler/permission_handler.dart';
 import '../../../app/app_config.dart';
 import '../../../core/theme/celadon_colors.dart';
 import '../../../core/widgets/brand_logo.dart';
@@ -652,13 +654,26 @@ class _AddEmployeeViewState extends State<AddEmployeeView> {
 
   Future<void> _pickImageFromSource(ImageSource source) async {
     try {
+      if (!kIsWeb && source == ImageSource.camera) {
+        final camStatus = await Permission.camera.request();
+        if (!camStatus.isGranted) {
+          if (mounted) {
+            _showError(
+              camStatus.isPermanentlyDenied
+                  ? 'Camera permission is permanently denied. Please enable Camera in App Settings.'
+                  : 'Camera permission is required to capture a photo.',
+            );
+          }
+          return;
+        }
+      }
       final picker = ImagePicker();
       final XFile? file = await picker.pickImage(
         source: source,
         maxWidth: 1080,
         maxHeight: 1080,
         imageQuality: 85,
-        preferredCameraDevice: CameraDevice.front,
+        preferredCameraDevice: CameraDevice.rear,
       );
       if (file != null) {
         final bytes = await file.readAsBytes();

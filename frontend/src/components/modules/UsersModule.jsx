@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { useGetAllUsers, useCreateUser, useUpdateUser, useDeleteUser } from '../../hooks/useQueries';
 import { authFetch, cn, hasUserRole, getUserRoleKey } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -9,7 +9,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Plus, Pencil, Trash2, Camera, KeyRound, Filter, Users, Calendar, Eye } from 'lucide-react';
+import { Plus, Pencil, Trash2, Camera, KeyRound, Filter, Users, Calendar, Eye, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { useIsMobile } from '../../hooks/use-mobile';
 import { useScrollPagination } from '../../hooks/useScrollPagination';
@@ -40,6 +40,10 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraError, setCameraError] = useState('');
+  const videoRef = useRef(null);
+  const cameraStreamRef = useRef(null);
   const [formData, setFormData] = useState({
     principalId: '',
     username: '',
@@ -342,6 +346,60 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
     }
   };
 
+  const stopCameraStream = () => {
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach((t) => t.stop());
+      cameraStreamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+  };
+
+  const openCameraCapture = async () => {
+    setCameraError('');
+    setCameraOpen(true);
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Camera is not supported in this browser.');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 720 } },
+        audio: false,
+      });
+      cameraStreamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+      }
+    } catch (err) {
+      setCameraError(err?.message || 'Unable to access camera. Please allow camera permissions.');
+    }
+  };
+
+  const captureCameraPhoto = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth) {
+      toast.error('Camera feed not ready yet');
+      return;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+    setFormData((prev) => ({ ...prev, avatar: dataUrl }));
+    setPreviewUrl(dataUrl);
+    stopCameraStream();
+    setCameraOpen(false);
+    toast.success('Photo captured and attached');
+  };
+
+  useEffect(() => {
+    if (!cameraOpen) stopCameraStream();
+    return () => stopCameraStream();
+  }, [cameraOpen]);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
 
@@ -490,7 +548,7 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
               <span>{isOwner ? 'Add Employee' : 'Add User'}</span>
             </Button>
           </DialogTrigger>
-          <DialogContent className="max-h-[85vh] w-[95vw] max-w-xl overflow-y-auto md:max-h-[80vh] md:max-w-2xl border border-[#DFE8EC] dark:border-[#2A3D48] bg-white dark:bg-[#15232D] text-foreground rounded-2xl shadow-xl p-4 sm:p-6">
+          <DialogContent className="max-h-[90dvh] w-[95vw] max-w-xl overflow-y-auto md:max-w-2xl border border-[#DFE8EC] dark:border-[#2A3D48] bg-white dark:bg-[#15232D] text-foreground rounded-2xl shadow-xl p-5 sm:p-6">
             <DialogHeader>
               <DialogTitle className="text-base md:text-lg font-medium text-[#172B3A] dark:text-[#E8F0F4]">
                 {editingUser ? (isOwner ? 'Edit Employee' : 'Edit User Profile') : (isOwner ? 'Add New Employee' : 'Add New User')}
@@ -509,13 +567,6 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
                       </div>
                     )}
                   </div>
-                  <Label
-                    htmlFor="avatar-upload"
-                    className="absolute bottom-0 right-0 p-1 bg-primary text-primary-foreground rounded-full cursor-pointer hover:bg-primary/90 transition-colors shadow-sm"
-                  >
-                    <Plus className="h-4 w-4" />
-                    <span className="sr-only">Upload avatar</span>
-                  </Label>
                   <Input
                     id="avatar-upload"
                     type="file"
@@ -524,7 +575,26 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
                     onChange={handleImageUpload}
                   />
                 </div>
-                <span className="text-[11px] font-medium text-destructive mt-1">Profile Photo *</span>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Label
+                    htmlFor="avatar-upload"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-muted/60 hover:bg-muted text-xs font-medium cursor-pointer transition-colors"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>Choose from Gallery</span>
+                  </Label>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={openCameraCapture}
+                    className="h-7 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5"
+                  >
+                    <Camera className="h-3.5 w-3.5" />
+                    <span>Take Photo with Camera</span>
+                  </Button>
+                </div>
+                <span className="text-[11px] font-medium text-destructive">Profile Photo *</span>
               </div>
               {!editingUser && (
                 <div className="space-y-2">
@@ -1132,6 +1202,45 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
           selectedYear={selectedYear}
         />
       )}
+
+      {/* Webcam Photo Capture Dialog */}
+      <Dialog open={cameraOpen} onOpenChange={(open) => { setCameraOpen(open); if (!open) stopCameraStream(); }}>
+        <DialogContent className="sm:max-w-md rounded-2xl bg-white dark:bg-[#15232D] border-[#DFE8EC] dark:border-[#2A3D48]">
+          <DialogHeader>
+            <DialogTitle className="text-base font-semibold flex items-center gap-2">
+              <Camera className="h-4 w-4 text-primary" />
+              <span>Take Profile Photo</span>
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            {cameraError ? (
+              <div className="p-4 rounded-xl bg-destructive/10 border border-destructive/20 text-xs text-destructive text-center">
+                {cameraError}
+              </div>
+            ) : (
+              <div className="relative aspect-square w-full max-w-[320px] mx-auto rounded-2xl overflow-hidden bg-black border border-border">
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setCameraOpen(false)}>
+                Cancel
+              </Button>
+              {!cameraError && (
+                <Button type="button" onClick={captureCameraPhoto} className="bg-[#0D9488] hover:bg-[#0F766E] text-white">
+                  Capture &amp; Upload
+                </Button>
+              )}
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Mandatory Reason Employee Removal Dialog */}
       <Dialog open={!!removeTarget} onOpenChange={(open) => { if (!open) setRemoveTarget(null); }}>

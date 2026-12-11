@@ -57,7 +57,7 @@ function DialogContent({
             <DialogPrimitive.Content
                 data-slot="dialog-content"
                 className={cn(
-                    'bg-background data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] max-h-[92svh] overflow-y-auto translate-x-[-50%] translate-y-[-50%] gap-4 rounded-xl border p-4 sm:p-6 shadow-2xl duration-200',
+                    'bg-background data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] z-50 flex flex-col w-[calc(100vw-1.5rem)] sm:w-full max-w-[calc(100vw-1.5rem)] max-h-[90dvh] overflow-y-auto overflow-x-hidden translate-x-[-50%] translate-y-[-50%] gap-4 rounded-2xl border border-border/80 p-5 sm:p-6 shadow-2xl duration-200',
                     !hasCustomMaxWidth && 'sm:max-w-lg',
                     responsiveMaxWidth,
                     className
@@ -83,7 +83,7 @@ function DialogHeader({ className, ...props }) {
     return (
         <div
             data-slot="dialog-header"
-            className={cn('flex flex-col gap-2 text-center sm:text-left', className)}
+            className={cn('flex flex-col gap-1.5 pr-8 text-center sm:text-left', className)}
             {...props}
         />
     );

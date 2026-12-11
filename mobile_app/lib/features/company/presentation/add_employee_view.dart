@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../../app/app_config.dart';
@@ -652,7 +653,126 @@ class _AddEmployeeViewState extends State<AddEmployeeView> {
     );
   }
 
+  Future<void> _captureWebCameraPhoto() async {
+    rtc.MediaStream? stream;
+    final renderer = rtc.RTCVideoRenderer();
+    var rendererInitialized = false;
+    try {
+      await renderer.initialize();
+      rendererInitialized = true;
+      stream = await rtc.navigator.mediaDevices.getUserMedia({
+        'audio': false,
+        'video': {
+          'facingMode': 'user',
+          'width': {'ideal': 720},
+          'height': {'ideal': 720},
+        },
+      });
+      renderer.srcObject = stream;
+
+      if (!mounted) return;
+      final Uint8List? capturedBytes = await showDialog<Uint8List?>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) {
+          bool capturing = false;
+          return StatefulBuilder(
+            builder: (ctx, setDialogState) => AlertDialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              title: const Row(
+                children: [
+                  Icon(Icons.camera_alt_rounded, color: CeladonColors.primary, size: 22),
+                  SizedBox(width: 8),
+                  Text('Take Profile Photo', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                ],
+              ),
+              content: SizedBox(
+                width: 280,
+                height: 280,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: Container(
+                    color: Colors.black,
+                    child: rtc.RTCVideoView(
+                      renderer,
+                      mirror: true,
+                      objectFit: rtc.RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+                    ),
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: capturing ? null : () => Navigator.pop(ctx, null),
+                  child: const Text('Cancel'),
+                ),
+                ElevatedButton.icon(
+                  onPressed: capturing
+                      ? null
+                      : () async {
+                          setDialogState(() => capturing = true);
+                          try {
+                            final track = stream?.getVideoTracks().firstOrNull;
+                            if (track == null) {
+                              if (ctx.mounted) Navigator.pop(ctx, null);
+                              return;
+                            }
+                            final buf = await track.captureFrame();
+                            if (ctx.mounted) Navigator.pop(ctx, buf.asUint8List());
+                          } catch (e) {
+                            setDialogState(() => capturing = false);
+                            if (mounted) _showError('Failed to capture photo: $e');
+                          }
+                        },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: CeladonColors.primary,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  icon: const Icon(Icons.camera_rounded, size: 18),
+                  label: Text(capturing ? 'Capturing...' : 'Capture & Upload'),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+
+      if (capturedBytes != null && capturedBytes.isNotEmpty && mounted) {
+        setState(() {
+          _customAvatarUrl = 'data:image/png;base64,${base64Encode(capturedBytes)}';
+          _hasUploadedProfilePic = true;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: CeladonColors.primary,
+            content: Text('✓ Camera photo captured and uploaded successfully!'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        _showError('Unable to open camera: $e');
+      }
+    } finally {
+      if (stream != null) {
+        for (final t in stream.getTracks()) {
+          await t.stop();
+        }
+        await stream.dispose();
+      }
+      if (rendererInitialized) {
+        renderer.srcObject = null;
+        await renderer.dispose();
+      }
+    }
+  }
+
   Future<void> _pickImageFromSource(ImageSource source) async {
+    if (kIsWeb && source == ImageSource.camera) {
+      await _captureWebCameraPhoto();
+      return;
+    }
     try {
       if (!kIsWeb && source == ImageSource.camera) {
         final camStatus = await Permission.camera.request();

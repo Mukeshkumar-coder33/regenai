@@ -753,16 +753,21 @@ export default function AttendanceModule({ userProfile }) {
   const todayStr = format(currentTime, 'yyyy-MM-dd');
   const todayRecord = useMemo(() => {
     const source = combinedAttendanceList;
-    return source.find(r => {
+    const matches = source.filter(r => {
       const matchesMe = matchesEmployee(r, userProfile) || (staffIdStr && toIdText(r.userId) === staffIdStr);
       if (!matchesMe) return false;
       const aDate = normalizeAttendanceDate(r);
       return aDate === todayStr || (typeof r.date === 'string' && r.date.startsWith(todayStr));
     });
-  }, [combinedAttendanceList, userProfile, staffIdStr, matchesEmployee, normalizeAttendanceDate, todayStr, toIdText]);
-  const isCheckedIn = !!todayRecord;
-  const isCheckedOut = todayRecord && !!getCheckOutTime(todayRecord);
-  const isTodayLate = todayRecord && isLateStatus(todayRecord.status);
+    return matches.find(r => !!getCheckInTime(r) && String(r.status || '').toLowerCase() !== 'absent') || matches[0] || null;
+  }, [combinedAttendanceList, userProfile, staffIdStr, matchesEmployee, normalizeAttendanceDate, todayStr, toIdText, getCheckInTime]);
+  const isCheckedIn = Boolean(
+    todayRecord &&
+    getCheckInTime(todayRecord) &&
+    String(todayRecord.status || '').toLowerCase() !== 'absent'
+  );
+  const isCheckedOut = Boolean(isCheckedIn && todayRecord && getCheckOutTime(todayRecord));
+  const isTodayLate = Boolean(isCheckedIn && todayRecord && isLateStatus(todayRecord.status));
 
   const [isCheckingIn, setIsCheckingIn] = useState(false);
   const [isCheckingOut, setIsCheckingOut] = useState(false);

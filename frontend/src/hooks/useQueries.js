@@ -591,8 +591,9 @@ export function useEditMessage() {
 // ─── Direct Message (Private Chat) Queries ──────────────────────
 export function useGetMyConversations() {
   const { actor } = useActor();
+  const portalScope = getQueryPortalScope();
   return useQuery({
-    queryKey: ['dm-conversations'],
+    queryKey: ['dm-conversations', portalScope],
     queryFn: async () => {
       if (!actor) return [];
       return actor.getMyConversations();
@@ -699,8 +700,9 @@ export function useDeleteDirectMessage() {
 
 export function useGetMessengerContacts(q = '', options = {}) {
   const { actor, isFetching } = useActor();
+  const portalScope = getQueryPortalScope();
   return useQuery({
-    queryKey: ['dm-contacts', q],
+    queryKey: ['dm-contacts', portalScope, q],
     queryFn: async () => {
       if (!actor) return [];
       return actor.getMessengerContacts(q);

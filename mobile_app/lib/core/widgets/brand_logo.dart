@@ -25,14 +25,7 @@ class BrandLogo extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        gradient: backgroundColor != null
-            ? null
-            : const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: CeladonColors.primaryGradient,
-              ),
-        color: backgroundColor,
+        color: showBackground ? (backgroundColor ?? Colors.transparent) : Colors.transparent,
         borderRadius: BorderRadius.circular(borderRadius),
         boxShadow: const [
           BoxShadow(
@@ -42,31 +35,14 @@ class BrandLogo extends StatelessWidget {
           ),
         ],
       ),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Text(
-            'R',
-            style: TextStyle(
-              fontSize: size * 0.54,
-              fontWeight: FontWeight.w800,
-              color: Colors.white,
-              fontFamily: 'serif',
-              letterSpacing: -0.5,
-            ),
-          ),
-          Positioned(
-            bottom: size * 0.22,
-            child: Container(
-              width: size * 0.36,
-              height: (size * 0.04).clamp(1.5, 3.0),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.85),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          ),
-        ],
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(borderRadius),
+        child: Image.asset(
+          'assets/images/logo.png',
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+        ),
       ),
     );
   }

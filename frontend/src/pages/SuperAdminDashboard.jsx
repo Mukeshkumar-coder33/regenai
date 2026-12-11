@@ -93,10 +93,17 @@ export const getInitialSaTab = () => {
 };
 
 function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
-  const { theme, setTheme } = useTheme();
-  const isDark = theme === 'dark';
+  const { theme, resolvedTheme, setTheme } = useTheme();
+  const isDark = (resolvedTheme || theme || 'dark') === 'dark';
   const [loginForm, setLoginForm] = useState({ id: '', password: '' });
   const [showSaPassword, setShowSaPassword] = useState(false);
+  const [isRestoringSession, setIsRestoringSession] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return Boolean(
+      (localStorage.getItem('sa_auth_token') || localStorage.getItem('auth_token')) &&
+      (localStorage.getItem('active_sa_id') || localStorage.getItem('current_user'))
+    );
+  });
   const [activeTab, setActiveTab] = useState(getInitialSaTab);
   const [selectedCompanyIdForDetail, setSelectedCompanyIdForDetail] = useState(null);
   const [sidebarHovered, setSidebarHovered] = useState(false);
@@ -195,7 +202,10 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
     const restoreSession = async () => {
       const token = localStorage.getItem('sa_auth_token') || localStorage.getItem('auth_token');
       const saId = localStorage.getItem('active_sa_id') || localStorage.getItem('current_user');
-      if (!token || !saId) return;
+      if (!token || !saId) {
+        setIsRestoringSession(false);
+        return;
+      }
       localStorage.setItem('auth_token', token);
       localStorage.setItem('sa_auth_token', token);
       localStorage.setItem('active_sa_id', saId);
@@ -207,7 +217,7 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
         }
         if (!resp.ok) throw new Error('Token invalid');
         const dbUser = await resp.json();
-        if (dbUser.role !== 'param' && dbUser.role !== 'admin') throw new Error('Not an admin');
+        if (dbUser.role !== 'param') throw new Error('Not a Super Admin');
         setProfileData({
           userId: dbUser.userId,
           name: dbUser.name || dbUser.username || '',
@@ -224,6 +234,8 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
         // Token expired or invalid — clear and show login
         localStorage.removeItem('sa_auth_token');
         localStorage.removeItem('active_sa_id');
+      } finally {
+        setIsRestoringSession(false);
       }
     };
     restoreSession();
@@ -294,7 +306,7 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
         throw new Error(err.message || 'Verification failed');
       }
       const user = await resp.json();
-      if (user.role === 'param' || user.role === 'admin') {
+      if (user.role === 'param') {
         // Store JWT token for superadmin session
         if (user.token) {
           localStorage.setItem('sa_auth_token', user.token);
@@ -334,6 +346,17 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
        toast.error(error.message || 'Invalid Super Admin credentials');
     }
   };
+
+  if (isRestoringSession && !isAuthenticated) {
+    return (
+      <div className="flex h-screen w-full items-center justify-center bg-[#03141a] text-[#E2F1EC]">
+        <div className="text-center space-y-4 px-6">
+          <div className="h-12 w-12 animate-spin rounded-full border-4 border-[#10B981] border-t-transparent mx-auto" />
+          <p className="text-sm font-medium text-[#E2F1EC]">Loading...</p>
+        </div>
+      </div>
+    );
+  }
 
   if (!isAuthenticated) {
     return (
@@ -427,7 +450,7 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
                 <Input 
                   id="saAdminId"
                   name="adminId"
-                  placeholder="Enter Admin ID" 
+                  placeholder="admin@krishub.in" 
                   className="h-11 bg-[#0f272e] border-[#1b3d45] text-white placeholder:text-[#50726d] rounded-xl focus-visible:ring-1 focus-visible:ring-[#10B981] focus-visible:border-[#10B981]"
                   value={loginForm.id}
                   onChange={(e) => setLoginForm({ ...loginForm, id: e.target.value })}
@@ -553,8 +576,10 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
           <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'dashboard'} icon={Home} label="Home" onClick={() => navigateToTab('dashboard')} />
           <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'companies'} icon={Building2} label="Companies" onClick={() => navigateToTab('companies')} />
           <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'payments'} icon={CreditCard} label="Payments" onClick={() => navigateToTab('payments')} />
+          <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'subscriptions'} icon={ShieldCheck} label="Subscriptions" onClick={() => navigateToTab('subscriptions')} />
           <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'reports'} icon={FileSpreadsheet} label="Reports" onClick={() => navigateToTab('reports')} />
           <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'analytics'} icon={TrendingUp} label="Analytics" onClick={() => navigateToTab('analytics')} />
+          <SidebarItem isSidebarExpanded={isSidebarExpanded} active={activeTab === 'support'} icon={MessageSquare} label="Messenger" onClick={() => navigateToTab('support')} />
           <div className="pt-3 mt-3 border-t border-[#D5E5D7] dark:border-[#203A42] space-y-1.5">
             <SidebarItem
               isSidebarExpanded={isSidebarExpanded}
@@ -631,10 +656,16 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
                       <SidebarItem active={activeTab === 'payments'} icon={CreditCard} label="Payments" onClick={() => navigateToTab('payments')} />
                     </SheetClose>
                     <SheetClose asChild>
+                      <SidebarItem active={activeTab === 'subscriptions'} icon={ShieldCheck} label="Subscriptions" onClick={() => navigateToTab('subscriptions')} />
+                    </SheetClose>
+                    <SheetClose asChild>
                       <SidebarItem active={activeTab === 'reports'} icon={FileSpreadsheet} label="Reports" onClick={() => navigateToTab('reports')} />
                     </SheetClose>
                     <SheetClose asChild>
                       <SidebarItem active={activeTab === 'analytics'} icon={TrendingUp} label="Analytics" onClick={() => navigateToTab('analytics')} />
+                    </SheetClose>
+                    <SheetClose asChild>
+                      <SidebarItem active={activeTab === 'support'} icon={MessageSquare} label="Messenger" onClick={() => navigateToTab('support')} />
                     </SheetClose>
                     <div className="pt-3 mt-3 border-t border-[#D5E5D7] dark:border-[#203A42] space-y-1.5">
                       <SheetClose asChild>
@@ -689,9 +720,14 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
                     icon: Calendar,
                   },
                   payments: {
-                    title: 'Payments & Subscription Plans',
-                    subtitle: 'Subscription revenue, company payment records, and plan pricing management.',
+                    title: 'Payments & Revenue',
+                    subtitle: 'Subscription revenue and company payment records.',
                     icon: CreditCard,
+                  },
+                  subscriptions: {
+                    title: 'Subscription Plans',
+                    subtitle: 'Manage and edit subscription plan pricing, durations, and limits.',
+                    icon: ShieldCheck,
                   },
                   reports: {
                     title: 'Financial & Subscription Reports',
@@ -864,9 +900,9 @@ function SuperAdminContent({ isAuthenticated, setIsAuthenticated }) {
               <CalendarModule userProfile={profileData} portalType="superadmin" initialUsers={dbUsers} selectedYear={selectedYear} />
             </div>
           )}
-          {activeTab === 'payments' && <SuperAdminPaymentsModule />}
+          {activeTab === 'payments' && <SuperAdminPaymentsModule initialSubTab="ledger" />}
           {activeTab === 'reports' && <SuperAdminReportsModule />}
-          {activeTab === 'subscriptions' && <SuperAdminSubscriptionModule />}
+          {activeTab === 'subscriptions' && <SuperAdminPaymentsModule initialSubTab="plans" />}
           {activeTab === 'analytics' && <SuperAdminAnalyticsModule />}
           {activeTab === 'support' && <SuperAdminSupportModule userProfile={profileData} />}
           {activeTab === 'system' && <TabSystem />}
@@ -1254,10 +1290,12 @@ function TabDashboard({
       // 5. Today's active session for currently logged-in SuperAdmin
       const isToday = (idx === currentDayOfWeek);
       if (isToday) {
-        const currentSa = localStorage.getItem('active_sa_id') || localStorage.getItem('current_user') || 'Vyshwa';
-        activeUserIds.add(currentSa);
-        const u = dbUsers.find(x => x.userId === currentSa);
-        activeUserNames.add(u?.name || u?.username || currentSa);
+        const currentSa = localStorage.getItem('active_sa_id') || localStorage.getItem('current_user') || '';
+        if (currentSa) {
+          activeUserIds.add(currentSa);
+          const u = dbUsers.find(x => x.userId === currentSa);
+          activeUserNames.add(u?.name || u?.username || currentSa);
+        }
       }
 
       return {
@@ -2981,6 +3019,7 @@ function TabUsers({ dbUsers = [], dbCompanies = [], searchTerm = '', onRefresh, 
   const [removeAction, setRemoveAction] = useState('detach');
   const [removeTargetCompanyId, setRemoveTargetCompanyId] = useState('');
   const [removeConfirmInput, setRemoveConfirmInput] = useState('');
+  const [removeOtpCode, setRemoveOtpCode] = useState('');
   const [removeSaving, setRemoveSaving] = useState(false);
 
   const openEditModal = (group) => {
@@ -3097,12 +3136,18 @@ function TabUsers({ dbUsers = [], dbCompanies = [], searchTerm = '', onRefresh, 
     setRemoveAction(group.employees?.length > 0 ? 'detach' : 'detach');
     setRemoveTargetCompanyId(availableTargets[0]?._id ? String(availableTargets[0]._id) : '');
     setRemoveConfirmInput('');
+    setRemoveOtpCode('');
     setRemoveModalOpen(true);
   };
 
   const handleConfirmRemove = async () => {
     if (removeConfirmInput.trim().toLowerCase() !== selectedGroupForManage?.name?.trim().toLowerCase()) {
       toast.error(`Please type "${selectedGroupForManage?.name}" to confirm removal`);
+      return;
+    }
+    const cleanOtp = removeOtpCode.trim();
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      toast.error('Please enter a valid 6-digit Authenticator OTP code');
       return;
     }
 
@@ -3114,7 +3159,7 @@ function TabUsers({ dbUsers = [], dbCompanies = [], searchTerm = '', onRefresh, 
       const payload = {
         employeeAction: removeAction,
         targetCompanyId: removeAction === 'reassign' ? removeTargetCompanyId : null,
-        otpCode: '123456'
+        otpCode: cleanOtp
       };
 
       const resp = await authFetch(`/api/company/${targetId}`, {
@@ -4277,6 +4322,22 @@ function TabUsers({ dbUsers = [], dbCompanies = [], searchTerm = '', onRefresh, 
                 />
               </div>
 
+              {/* Server-Side TOTP Verification Code */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-muted-foreground block">
+                  Authenticator 6-Digit OTP Code
+                </label>
+                <Input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={removeOtpCode}
+                  onChange={(e) => setRemoveOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="Enter 6-digit authenticator code"
+                  className="h-10 bg-background/80 border-border/80 rounded-lg text-foreground text-sm tracking-widest font-mono focus:border-rose-500"
+                />
+              </div>
+
               <div className="flex justify-end gap-2.5 pt-4 border-t border-border/80 mt-6">
                 <Button 
                   type="button" 
@@ -4291,7 +4352,8 @@ function TabUsers({ dbUsers = [], dbCompanies = [], searchTerm = '', onRefresh, 
                   onClick={handleConfirmRemove}
                   disabled={
                     removeSaving || 
-                    removeConfirmInput.trim().toLowerCase() !== selectedGroupForManage?.name?.trim().toLowerCase()
+                    removeConfirmInput.trim().toLowerCase() !== selectedGroupForManage?.name?.trim().toLowerCase() ||
+                    !/^\d{6}$/.test(removeOtpCode.trim())
                   }
                   className="h-10 px-5 bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs rounded-lg shadow-sm shadow-rose-600/20 transition-all flex items-center gap-2"
                 >
@@ -5001,8 +5063,8 @@ function TabAnalytics({ dbCompanies = [], dbUsers = [], dbAttendance = [], dbTas
       // If today, count currently active SuperAdmin session
       const isToday = (idx === currentDayOfWeek);
       if (isToday) {
-        const currentSa = localStorage.getItem('active_sa_id') || localStorage.getItem('current_user') || 'Vyshwa';
-        activeUsers.add(currentSa);
+        const currentSa = localStorage.getItem('active_sa_id') || localStorage.getItem('current_user') || '';
+        if (currentSa) activeUsers.add(currentSa);
       }
 
       // Platform intensity score (weighted activity sum)

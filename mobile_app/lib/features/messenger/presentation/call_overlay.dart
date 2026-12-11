@@ -5,6 +5,7 @@ import '../../../core/theme/celadon_colors.dart';
 import '../../dashboard/presentation/dashboard_navigation.dart';
 import '../data/call_notification_service.dart';
 import '../data/communication_diagnostics.dart';
+import '../data/fcm_push_service.dart';
 import '../data/messenger_socket_service.dart';
 import '../data/messenger_sound_service.dart';
 import '../data/webrtc_call_manager.dart';
@@ -133,14 +134,21 @@ class _CallOverlayState extends State<CallOverlay> {
       if (isForegroundResumed) {
         MessengerSoundService.instance.playMessageReceivedTone();
       } else {
-        CallNotificationService.instance.showMessageNotification(
-          id: id,
-          senderId: effectiveSenderId,
-          senderName: title,
-          preview: body.isNotEmpty ? body : 'You have a new update',
-          conversationId: convId,
-          notificationType: type,
-        );
+        // When FCM is active with a registered token, the OS already displays
+        // the background notification from FCM; avoid showing a second Socket.IO tray alert.
+        final fcmReady =
+            FcmPushService.instance.isFirebaseAvailable &&
+            (FcmPushService.instance.currentToken?.isNotEmpty ?? false);
+        if (!fcmReady) {
+          CallNotificationService.instance.showMessageNotification(
+            id: id,
+            senderId: effectiveSenderId,
+            senderName: title,
+            preview: body.isNotEmpty ? body : 'You have a new update',
+            conversationId: convId,
+            notificationType: type,
+          );
+        }
       }
     }
 

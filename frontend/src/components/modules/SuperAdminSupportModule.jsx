@@ -8,7 +8,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import {
   Search, Building2, Users, Phone, Video, MessageSquare, Megaphone,
-  Paperclip, X, Send, Loader2, ShieldCheck, Mic, Square, Trash2
+  Paperclip, X, Send, Loader2, ShieldCheck, Mic, Square, Trash2, ChevronUp, ChevronDown
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -24,6 +24,7 @@ import PrivateChatModule from './PrivateChatModule';
 
 export default function SuperAdminSupportModule({ userProfile }) {
   const [search, setSearch] = useState('');
+  const [showDirectory, setShowDirectory] = useState(true);
   const [broadcastOpen, setBroadcastOpen] = useState(false);
   const [audienceMode, setAudienceMode] = useState('all'); // 'all' | 'selected'
   const [ownerOnly, setOwnerOnly] = useState(false);
@@ -270,159 +271,194 @@ export default function SuperAdminSupportModule({ userProfile }) {
 
   return (
     <div className="space-y-4">
-      <Card className="border-border/70 shadow-xs">
-        <CardHeader className="pb-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
-            <CardTitle className="flex items-center gap-2 text-lg">
-              <ShieldCheck className="h-5 w-5 text-emerald-600" />
-              REGEN-SUPPORT Center
-            </CardTitle>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              All messages sent here appear to recipients as REGEN-SUPPORT in isolated company conversations.
-            </p>
+      <Card className="border-[#D5E5D7] dark:border-[#203A42] bg-card shadow-xs rounded-2xl overflow-hidden">
+        <CardHeader className="py-3.5 px-4 sm:px-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 bg-gradient-to-r from-[#087B55]/[0.06] via-transparent to-transparent dark:from-[#142E35]/60">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[#087B55]/10 dark:bg-[#142E35] text-[#087B55] dark:text-[#45CFC0] border border-[#087B55]/20 dark:border-[#203A42] flex items-center justify-center shrink-0">
+              <ShieldCheck className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <CardTitle className="text-base sm:text-lg font-bold tracking-tight">
+                  REGEN-SUPPORT Messenger
+                </CardTitle>
+                <Badge variant="secondary" className="text-[11px] font-semibold bg-[#087B55]/10 text-[#087B55] dark:bg-[#142E35] dark:text-[#45CFC0] border-0">
+                  {companies.length} {companies.length === 1 ? 'Company' : 'Companies'}
+                </Badge>
+              </div>
+              <p className="text-xs text-muted-foreground mt-0.5 truncate">
+                All messages and broadcasts appear to recipients as REGEN-SUPPORT in isolated conversations.
+              </p>
+            </div>
           </div>
-          <Button
-            size="sm"
-            className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white shrink-0"
-            onClick={() => setBroadcastOpen(true)}
-          >
-            <Megaphone className="h-4 w-4" />
-            Broadcast Composer
-          </Button>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-9 gap-1.5 rounded-xl border-[#D5E5D7] dark:border-[#203A42] text-xs font-semibold"
+              onClick={() => setShowDirectory((prev) => !prev)}
+            >
+              <Building2 className="h-3.5 w-3.5 text-[#087B55] dark:text-[#45CFC0]" />
+              {showDirectory ? 'Hide Directory' : 'Show Directory'}
+              {showDirectory ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            </Button>
+            <Button
+              size="sm"
+              className="h-9 gap-1.5 rounded-xl bg-[#087B55] hover:bg-[#075B43] text-white font-semibold shadow-xs"
+              onClick={() => setBroadcastOpen(true)}
+            >
+              <Megaphone className="h-4 w-4" />
+              Broadcast Composer
+            </Button>
+          </div>
         </CardHeader>
 
-        <CardContent className="space-y-3">
-          <div className="relative">
-            <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search companies, owners, phone, email, or city..."
-              className="pl-9 h-9 text-sm"
-            />
-          </div>
-
-          {isLoading ? (
-            <div className="py-6 text-center text-xs text-muted-foreground">Loading registered companies...</div>
-          ) : isError ? (
-            <div className="py-5 px-4 rounded-xl border border-destructive/30 bg-destructive/5 flex items-center justify-between gap-3">
-              <span className="text-xs text-destructive font-medium">
-                {error?.message || 'Failed to load company directory'}
-              </span>
-              <Button size="sm" variant="outline" onClick={() => refetch()}>
-                Retry
-              </Button>
-            </div>
-          ) : companies.length === 0 ? (
-            <div className="py-6 text-center text-xs text-muted-foreground">No matching companies found.</div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 max-h-80 overflow-y-auto pr-1">
-              {companies.map((comp) => (
-                <div
-                  key={comp.companyId}
-                  className="rounded-xl border border-border/80 bg-card p-3 flex flex-col justify-between gap-2.5 hover:border-emerald-500/40 transition-colors"
+        {showDirectory && (
+          <CardContent className="pt-3 pb-4 px-4 sm:px-6 space-y-3 border-t border-border/50">
+            <div className="relative">
+              <Search className="h-4 w-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search companies, owners, phone, email, or city..."
+                className="pl-10 pr-9 h-9.5 text-sm rounded-xl bg-background border-[#D5E5D7] dark:border-[#203A42]"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  aria-label="Clear search"
                 >
-                  <div className="flex items-start gap-2.5">
-                    <Avatar className="h-10 w-10 border shrink-0">
-                      {comp.companyLogo ? (
-                        <AvatarImage src={resolveMediaUrl(comp.companyLogo)} alt={comp.companyName} />
-                      ) : null}
-                      <AvatarFallback className="bg-emerald-500/10 text-emerald-700 text-xs font-bold">
-                        {comp.companyName.slice(0, 2).toUpperCase()}
-                      </AvatarFallback>
-                    </Avatar>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-semibold text-sm truncate">{comp.companyName}</span>
-                        <Badge variant="outline" className="text-[10px] shrink-0 gap-1">
-                          <Users className="h-2.5 w-2.5" />
-                          {comp.employeeCount}
-                        </Badge>
-                      </div>
-                      <div className="text-xs text-muted-foreground truncate mt-0.5 flex items-center gap-1.5">
-                        {comp.owner ? (
-                          <>
-                            <span
-                              className={`h-2 w-2 rounded-full shrink-0 ${
-                                comp.owner.online ? 'bg-emerald-500' : 'bg-slate-300'
-                              }`}
-                            />
-                            <span className="truncate">Owner: {comp.owner.name}</span>
-                          </>
-                        ) : (
-                          <span>No active owner</span>
-                        )}
-                      </div>
-                      <div className="text-[11px] text-muted-foreground truncate">
-                        {[comp.owner?.phone || comp.companyPhone, comp.owner?.email || comp.companyEmail]
-                          .filter(Boolean)
-                          .join(' • ')}
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            {isLoading ? (
+              <div className="py-6 text-center text-xs text-muted-foreground">Loading registered companies...</div>
+            ) : isError ? (
+              <div className="py-4 px-4 rounded-xl border border-destructive/30 bg-destructive/5 flex items-center justify-between gap-3">
+                <span className="text-xs text-destructive font-medium">
+                  {error?.message || 'Failed to load company directory'}
+                </span>
+                <Button size="sm" variant="outline" onClick={() => refetch()}>
+                  Retry
+                </Button>
+              </div>
+            ) : companies.length === 0 ? (
+              <div className="py-6 text-center text-xs text-muted-foreground">No matching companies found.</div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 max-h-64 overflow-y-auto pr-1">
+                {companies.map((comp) => (
+                  <div
+                    key={comp.companyId}
+                    className="rounded-xl border border-[#D5E5D7]/80 dark:border-[#203A42] bg-background/60 dark:bg-[#0B1B22]/60 p-3 flex flex-col justify-between gap-2.5 hover:border-[#087B55]/50 hover:shadow-xs transition-all"
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <Avatar className="h-10 w-10 border border-border shrink-0">
+                        {comp.companyLogo ? (
+                          <AvatarImage src={resolveMediaUrl(comp.companyLogo)} alt={comp.companyName} />
+                        ) : null}
+                        <AvatarFallback className="bg-[#087B55]/10 text-[#087B55] dark:bg-[#142E35] dark:text-[#45CFC0] text-xs font-bold">
+                          {comp.companyName.slice(0, 2).toUpperCase()}
+                        </AvatarFallback>
+                      </Avatar>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="font-semibold text-sm truncate">{comp.companyName}</span>
+                          <Badge variant="outline" className="text-[10px] shrink-0 gap-1 rounded-md">
+                            <Users className="h-2.5 w-2.5" />
+                            {comp.employeeCount}
+                          </Badge>
+                        </div>
+                        <div className="text-xs text-muted-foreground truncate mt-0.5 flex items-center gap-1.5">
+                          {comp.owner ? (
+                            <>
+                              <span
+                                className={`h-2 w-2 rounded-full shrink-0 ${
+                                  comp.owner.online ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
+                                }`}
+                              />
+                              <span className="truncate">Owner: {comp.owner.name}</span>
+                            </>
+                          ) : (
+                            <span>No active owner</span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground truncate">
+                          {[comp.owner?.phone || comp.companyPhone, comp.owner?.email || comp.companyEmail]
+                            .filter(Boolean)
+                            .join(' • ')}
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-border/50">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 px-2 text-xs gap-1 flex-1"
-                      onClick={() => handleOpenOwnerChat(comp)}
-                      disabled={!comp.owner}
-                    >
-                      <MessageSquare className="h-3 w-3" />
-                      Owner
-                      {comp.ownerUnreadCount > 0 && (
-                        <Badge className="h-4 px-1 text-[10px] bg-emerald-600">{comp.ownerUnreadCount}</Badge>
-                      )}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 px-2 text-xs gap-1 flex-1"
-                      onClick={() => handleOpenCompanySupport(comp)}
-                    >
-                      <Building2 className="h-3 w-3" />
-                      Company
-                      {comp.supportUnreadCount > 0 && (
-                        <Badge className="h-4 px-1 text-[10px] bg-emerald-600">{comp.supportUnreadCount}</Badge>
-                      )}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 w-7 p-0"
-                      title="Voice Call Owner"
-                      disabled={!comp.owner}
-                      onClick={() => handleCallOwner(comp, 'voice')}
-                    >
-                      <Phone className="h-3.5 w-3.5 text-emerald-700" />
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 w-7 p-0"
-                      title="Video Call Owner"
-                      disabled={!comp.owner}
-                      onClick={() => handleCallOwner(comp, 'video')}
-                    >
-                      <Video className="h-3.5 w-3.5 text-emerald-700" />
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 px-1.5 text-[11px] gap-1"
-                      title="Group Video Call Company"
-                      onClick={() => handleCompanyGroupCall(comp, 'video')}
-                    >
-                      <Users className="h-3 w-3 text-emerald-700" />
-                      Call
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-border/50">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7.5 px-2 text-xs gap-1 flex-1 rounded-lg"
+                        onClick={() => handleOpenOwnerChat(comp)}
+                        disabled={!comp.owner}
+                      >
+                        <MessageSquare className="h-3 w-3" />
+                        Owner
+                        {comp.ownerUnreadCount > 0 && (
+                          <Badge className="h-4 px-1 text-[10px] bg-[#087B55] text-white">{comp.ownerUnreadCount}</Badge>
+                        )}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7.5 px-2 text-xs gap-1 flex-1 rounded-lg"
+                        onClick={() => handleOpenCompanySupport(comp)}
+                      >
+                        <Building2 className="h-3 w-3" />
+                        Company
+                        {comp.supportUnreadCount > 0 && (
+                          <Badge className="h-4 px-1 text-[10px] bg-[#087B55] text-white">{comp.supportUnreadCount}</Badge>
+                        )}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7.5 w-7.5 p-0 rounded-lg"
+                        title="Voice Call Owner"
+                        disabled={!comp.owner}
+                        onClick={() => handleCallOwner(comp, 'voice')}
+                      >
+                        <Phone className="h-3.5 w-3.5 text-[#087B55] dark:text-[#45CFC0]" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7.5 w-7.5 p-0 rounded-lg"
+                        title="Video Call Owner"
+                        disabled={!comp.owner}
+                        onClick={() => handleCallOwner(comp, 'video')}
+                      >
+                        <Video className="h-3.5 w-3.5 text-[#087B55] dark:text-[#45CFC0]" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7.5 px-1.5 text-[11px] gap-1 rounded-lg"
+                        title="Group Video Call Company"
+                        onClick={() => handleCompanyGroupCall(comp, 'video')}
+                      >
+                        <Users className="h-3 w-3 text-[#087B55] dark:text-[#45CFC0]" />
+                        Call
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        )}
       </Card>
 
       <PrivateChatModule userProfile={userProfile} />

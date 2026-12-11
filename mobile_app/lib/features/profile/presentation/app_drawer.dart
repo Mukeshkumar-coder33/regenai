@@ -321,27 +321,40 @@ class AppDrawer extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: operations.map((item) {
-                        final bool isSelected = currentPageId != null
-                            ? currentPageId == item.id
-                            : (item.id == 'tasks' && currentTabIndex == 1) ||
-                              (item.id == 'calendar' && currentTabIndex == 2);
+                      children: [
+                        ...operations.map((item) {
+                          final bool isSelected = currentPageId != null
+                              ? currentPageId == item.id
+                              : (item.id == 'tasks' && currentTabIndex == 1) ||
+                                (item.id == 'calendar' && currentTabIndex == 2);
 
-                        return _buildDrawerMenuItem(
-                          icon: item.icon,
-                          title: item.label,
-                          subtitle: item.subtitle,
-                          isSelected: isSelected,
-                          onTap: () {
-                            Navigator.of(context).pop();
-                            if (onNavigateToPage != null) {
-                              onNavigateToPage!(item.id);
-                            } else {
-                              _routeById(context, item.id);
-                            }
-                          },
-                        );
-                      }).toList(),
+                          return _buildDrawerMenuItem(
+                            icon: item.icon,
+                            title: item.label,
+                            subtitle: item.subtitle,
+                            isSelected: isSelected,
+                            onTap: () {
+                              Navigator.of(context).pop();
+                              if (onNavigateToPage != null) {
+                                onNavigateToPage!(item.id);
+                              } else {
+                                _routeById(context, item.id);
+                              }
+                            },
+                          );
+                        }),
+                        if (!user.isSuperAdmin && user.canSwitchToSuperAdmin)
+                          _buildDrawerMenuItem(
+                            icon: Icons.swap_horiz_rounded,
+                            title: 'Switch to Super Admin',
+                            subtitle: 'Open Super Admin console',
+                            isSelected: false,
+                            onTap: () {
+                              Navigator.of(context).pop();
+                              onNavigateToPage?.call('switch_superadmin');
+                            },
+                          ),
+                      ],
                     ),
                   ),
                 ),

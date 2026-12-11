@@ -11,7 +11,7 @@ import { syncMongoUserToPg, removeReGenAppAccess, REGEN_APP_ID } from '../auth-i
 import { query } from '../auth-integration/pgClient.js';
 import { executeEmployeeRemoval } from '../services/deletionCascadeService.js';
 
-const DEFAULT_PASSWORD = '1234';
+const DEFAULT_PASSWORD = (process.env.DEFAULT_PASSWORD || '').trim();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -163,8 +163,11 @@ export const createUser = async (req, res) => {
 
     const pwdRaw = body.password !== undefined ? String(body.password || '').trim() : '';
     const pwd = pwdRaw || DEFAULT_PASSWORD;
+    if (!pwd || pwd.length < 6) {
+      return res.status(400).json({ message: 'Initial password of at least 6 characters is required' });
+    }
     body.password = await bcrypt.hash(pwd, 10);
-    body.mustChangePassword = pwd === DEFAULT_PASSWORD;
+    body.mustChangePassword = Boolean(DEFAULT_PASSWORD && pwd === DEFAULT_PASSWORD);
     if (body.joiningDate !== undefined) {
       body.joiningDate = body.joiningDate ? normalizeIsoDate(body.joiningDate) : '';
     }
@@ -305,6 +308,7 @@ export const getCurrentUser = async (req, res) => {
           username: sa.username,
           name: sa.name,
           role: 'param',
+          canSwitchToSuperAdmin: true,
           companyId: null,
           company: 'ReGen Central',
           avatar: sa.avatar || '',
@@ -330,6 +334,19 @@ export const getCurrentUser = async (req, res) => {
       obj.company = user.companyId.name;
       obj.companyId = user.companyId._id;
     }
+    try {
+      const { default: SuperAdmin } = await import('../models/SuperAdmin.js');
+      const saExists = await SuperAdmin.exists({
+        $or: [
+          ...(user.userId ? [{ adminId: user.userId }, { username: user.userId }] : []),
+          ...(user.username ? [{ adminId: user.username }, { username: user.username }] : []),
+        ],
+        status: { $ne: 'inactive' },
+      });
+      obj.canSwitchToSuperAdmin = Boolean(saExists);
+    } catch {
+      obj.canSwitchToSuperAdmin = false;
+    }
     res.status(200).json(obj);
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -351,6 +368,7 @@ export const getUser = async (req, res) => {
           username: sa.username,
           name: sa.name,
           role: 'param',
+          canSwitchToSuperAdmin: true,
           companyId: null,
           company: 'ReGen Central',
           avatar: sa.avatar || '',
@@ -380,6 +398,19 @@ export const getUser = async (req, res) => {
     if (user.companyId && typeof user.companyId === 'object' && user.companyId.name) {
       obj.company = user.companyId.name;
       obj.companyId = user.companyId._id;
+    }
+    try {
+      const { default: SuperAdmin } = await import('../models/SuperAdmin.js');
+      const saExists = await SuperAdmin.exists({
+        $or: [
+          ...(user.userId ? [{ adminId: user.userId }, { username: user.userId }] : []),
+          ...(user.username ? [{ adminId: user.username }, { username: user.username }] : []),
+        ],
+        status: { $ne: 'inactive' },
+      });
+      obj.canSwitchToSuperAdmin = Boolean(saExists);
+    } catch {
+      obj.canSwitchToSuperAdmin = false;
     }
     res.status(200).json(obj);
   } catch (error) {
@@ -413,6 +444,7 @@ export const updateUser = async (req, res) => {
           username: sa.username,
           name: sa.name,
           role: 'param',
+          canSwitchToSuperAdmin: true,
           companyId: null,
           company: 'ReGen Central',
           avatar: sa.avatar,
@@ -576,7 +608,7 @@ export const updateUser = async (req, res) => {
 
     if (passwordChanged && rawPassword) {
       body.password = await bcrypt.hash(rawPassword, 10);
-      body.mustChangePassword = rawPassword === DEFAULT_PASSWORD;
+      body.mustChangePassword = Boolean(DEFAULT_PASSWORD && rawPassword === DEFAULT_PASSWORD);
     }
 
     // Username validation & case-insensitive uniqueness check

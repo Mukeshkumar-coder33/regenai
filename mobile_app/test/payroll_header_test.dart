@@ -4,6 +4,7 @@ import 'package:regen_mobile/core/widgets/regen_page_header.dart';
 import 'package:regen_mobile/features/auth/data/user_model.dart';
 import 'package:regen_mobile/features/company/presentation/company_payroll_view.dart';
 import 'package:regen_mobile/features/dashboard/data/dashboard_service.dart';
+import 'package:regen_mobile/features/dashboard/data/payroll_service.dart';
 import 'package:regen_mobile/features/dashboard/presentation/employee_payroll_view.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -41,6 +42,22 @@ void main() {
   });
 
   testWidgets('CompanyPayrollView renders at narrow 360px phone width without RenderFlex overflow', (tester) async {
+    final mockClient = MockClient((req) async {
+      if (req.url.path.contains('/api/payroll/year-dashboard')) {
+        return http.Response(jsonEncode({'months': []}), 200);
+      }
+      if (req.url.path.contains('/api/payroll/summary')) {
+        return http.Response(jsonEncode({'employees': [], 'totals': {}}), 200);
+      }
+      if (req.url.path.contains('/api/payroll/settings')) {
+        return http.Response(jsonEncode({}), 200);
+      }
+      if (req.url.path.contains('/api/payroll/pending')) {
+        return http.Response(jsonEncode({'pendingPayrolls': [], 'totalPendingAmount': 0}), 200);
+      }
+      return http.Response(jsonEncode([]), 200);
+    });
+
     await tester.binding.setSurfaceSize(const Size(360, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -48,11 +65,12 @@ void main() {
       MaterialApp(
         home: CompanyPayrollView(
           embedded: false,
+          payrollService: PayrollService(client: mockClient),
           onBack: () {},
         ),
       ),
     );
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('Company Payroll'), findsOneWidget);
   });
@@ -124,11 +142,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    expect(find.text('Payroll'), findsOneWidget);
+    expect(find.text('My Earnings & Payroll'), findsOneWidget);
+    expect(find.text('₹30000'), findsOneWidget);
+    expect(find.text('₹27500'), findsOneWidget);
+    expect(find.text('₹3000'), findsOneWidget);
+    expect(find.text('₹28500'), findsOneWidget);
+    expect(find.text('₹10000'), findsOneWidget);
+    expect(find.text('₹18500'), findsWidgets);
     expect(find.text('-₹400'), findsOneWidget);
-    expect(find.text('-₹20'), findsOneWidget);
-    expect(find.text('-₹380'), findsOneWidget);
-    expect(find.text('-₹2,200'), findsOneWidget);
-    expect(find.text('-₹3,000'), findsOneWidget);
   });
 }

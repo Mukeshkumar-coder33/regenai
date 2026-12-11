@@ -132,13 +132,19 @@ export const runBirthdayReminderJob = async () => {
     for (const idx of upsertedIndices) {
       const doc = toInsert[idx];
       if (!doc) continue;
-      emitToUser(doc.userId, 'notification:new', doc);
+      emitToCompanyUser(doc.userId, 'notification:new', doc);
       sendFcmPushToUsers({
         userIds: [doc.userId],
+        targetRole: 'user',
         title: doc.title,
         body: doc.message,
         channelId: 'regen_messages_v2',
-        data: { notificationId: doc.id, type: 'general' },
+        data: {
+          notificationId: doc.id,
+          type: 'general',
+          targetRole: 'user',
+          targetUserId: String(doc.userId || ''),
+        },
       }).catch(() => {});
     }
   }
@@ -563,6 +569,7 @@ export const createAndSendNotification = async (payload) => {
           callerName: isMissed ? (doc.senderName || '') : '',
           callId: doc.callId || '',
           meetingId: doc.meetingId || '',
+          targetRole: doc.targetRole || '',
           targetUserId: String(doc.userId || ''),
           companyId: doc.companyId ? String(doc.companyId) : '',
         },
@@ -578,8 +585,12 @@ export const createAndSendNotification = async (payload) => {
   }
 };
 
-export const runBirthdayReminders = async (_req, res) => {
+export const runBirthdayReminders = async (req, res) => {
   try {
+    const callerRole = String(req.user?.role || '').toLowerCase();
+    if (!['param', 'owner', 'admin', 'superadmin'].includes(callerRole)) {
+      return res.status(403).json({ message: 'Forbidden: insufficient permissions' });
+    }
     const result = await runBirthdayReminderJob();
     res.status(200).json(result);
   } catch (error) {
@@ -599,50 +610,55 @@ export const clearAllNotifications = async (req, res) => {
     if (authId) userIds.add(String(authId));
     if (authStaffId) userIds.add(String(authStaffId));
 
-    let userCompId = req.companyId;
+    const isParamCaller = String(req.user?.role || '').toLowerCase() === 'param';
+    let userCompId = isParamCaller ? null : req.companyId;
     let isOwnerOrAdmin = false;
 
-    try {
-      const isOid = mongoose.isValidObjectId(targetUserId);
-      const u = await User.findOne({
-        $or: [
-          { userId: targetUserId },
-          { StaffId: targetUserId },
-          { username: targetUserId },
-          ...(isOid ? [{ _id: targetUserId }] : [])
-        ]
-      }).select('userId StaffId username _id role companyId').lean();
-
-      if (u) {
-        if (u.userId) userIds.add(String(u.userId));
-        if (u.StaffId) userIds.add(String(u.StaffId));
-        if (u.username) userIds.add(String(u.username));
-        if (u._id) userIds.add(String(u._id));
-        if (u.companyId) userCompId = u.companyId;
-        if (u.role === 'owner' || u.role === 'admin' || u.role === 'superadmin') {
-          isOwnerOrAdmin = true;
-        }
-      }
-    } catch (_) {}
-
-    if (!userCompId || !isOwnerOrAdmin) {
+    if (!isParamCaller) {
       try {
-        const comp = await Company.findOne({
+        const isOid = mongoose.isValidObjectId(targetUserId);
+        const u = await User.findOne({
           $or: [
-            { ownerId: targetUserId },
-            ...(mongoose.isValidObjectId(targetUserId) ? [{ _id: targetUserId }] : [])
+            { userId: targetUserId },
+            { StaffId: targetUserId },
+            { username: targetUserId },
+            ...(isOid ? [{ _id: targetUserId }] : [])
           ]
-        }).lean();
-        if (comp) {
-          userCompId = comp._id;
-          isOwnerOrAdmin = true;
-          if (comp.ownerId) userIds.add(String(comp.ownerId));
+        }).select('userId StaffId username _id role companyId').lean();
+
+        if (u) {
+          if (u.userId) userIds.add(String(u.userId));
+          if (u.StaffId) userIds.add(String(u.StaffId));
+          if (u.username) userIds.add(String(u.username));
+          if (u._id) userIds.add(String(u._id));
+          if (u.companyId) userCompId = u.companyId;
+          if (u.role === 'owner' || u.role === 'admin' || u.role === 'superadmin') {
+            isOwnerOrAdmin = true;
+          }
         }
       } catch (_) {}
+
+      if (!userCompId || !isOwnerOrAdmin) {
+        try {
+          const comp = await Company.findOne({
+            $or: [
+              { ownerId: targetUserId },
+              ...(mongoose.isValidObjectId(targetUserId) ? [{ _id: targetUserId }] : [])
+            ]
+          }).lean();
+          if (comp) {
+            userCompId = comp._id;
+            isOwnerOrAdmin = true;
+            if (comp.ownerId) userIds.add(String(comp.ownerId));
+          }
+        } catch (_) {}
+      }
     }
 
     let filter;
-    if (isOwnerOrAdmin && userCompId) {
+    if (isParamCaller) {
+      filter = { userId: { $in: Array.from(userIds) }, $or: [{ companyId: null }, { companyId: { $exists: false } }] };
+    } else if (isOwnerOrAdmin && userCompId) {
       filter = {
         $or: [
           { userId: { $in: Array.from(userIds) } },
@@ -657,7 +673,11 @@ export const clearAllNotifications = async (req, res) => {
     const result = await Notification.deleteMany(filter);
 
     userIds.forEach(uid => {
-      emitToUser(uid, 'notification:clear_all', { userId: uid });
+      if (isParamCaller) {
+        emitToSuperAdmin(uid, 'notification:clear_all', { userId: uid });
+      } else {
+        emitToCompanyUser(uid, 'notification:clear_all', { userId: uid }, { targetRole: 'user' });
+      }
     });
 
     res.status(200).json({ message: 'All notifications cleared successfully', deletedCount: result.deletedCount });

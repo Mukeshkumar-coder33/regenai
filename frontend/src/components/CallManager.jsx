@@ -219,8 +219,11 @@ export default function CallManager({ userProfile }) {
   // User initiates an outgoing call
   const startCall = useCallback(async ({ recipientId, recipientName, mediaType = 'voice' }) => {
     const socket = getSocket();
-    if (!socket) {
-      toast.error('Network connection not ready');
+    if (!socket || !socket.connected) {
+      if (socket && !socket.connected) {
+        socket.connect();
+      }
+      toast.error('Call connection not ready. Please try again in a moment.');
       return;
     }
 
@@ -280,12 +283,24 @@ export default function CallManager({ userProfile }) {
       });
       setCallState('calling');
 
-      // Emit initiate event over socket
+      // Emit initiate event over socket with server acknowledgement handling
       socket.emit('call:initiate', {
         callId,
         recipientId,
         mediaType: effectiveMediaType,
         offer,
+      }, (ack) => {
+        if (ack && ack.ok === false) {
+          stopRingtone();
+          cleanupCall();
+          if (ack.reason === 'busy') {
+            toast.info('Recipient is currently on another call');
+          } else if (ack.reason === 'unauthorized') {
+            toast.error('You are not authorized to call this recipient');
+          } else {
+            toast.error(ack.message || 'Unable to place call');
+          }
+        }
       });
 
       // Play outgoing ring sound
@@ -333,7 +348,13 @@ export default function CallManager({ userProfile }) {
     }
     const socket = getSocket();
     const dataToUse = customCallData || callDataRef.current;
-    if (!socket || !dataToUse) return;
+    if (!socket || !socket.connected || !dataToUse) {
+      if (socket && !socket.connected) socket.connect();
+      if (!socket || !socket.connected) {
+        toast.error('Call connection lost. Reconnecting...');
+      }
+      return;
+    }
 
     stopRingtone();
     setMediaError(null);
@@ -706,8 +727,46 @@ export default function CallManager({ userProfile }) {
     };
 
     const handleCallEnded = () => {
+      stopRingtone();
       toast.info('Call ended');
       cleanupCall();
+    };
+
+    const handleCallCancelled = (data) => {
+      if (callDataRef.current?.callId && data?.callId && callDataRef.current.callId !== data.callId) {
+        return;
+      }
+      stopRingtone();
+      if (callStateRef.current === 'incoming') {
+        toast.info('Call cancelled');
+      }
+      cleanupCall();
+    };
+
+    const handleCallState = async (data) => {
+      if (!data?.callId || (callDataRef.current?.callId && callDataRef.current.callId !== data.callId)) {
+        return;
+      }
+      const st = String(data.state || '').toLowerCase();
+      if (['cancelled', 'rejected', 'ended', 'missed', 'failed'].includes(st)) {
+        stopRingtone();
+        cleanupCall();
+        return;
+      }
+      if (st === 'accepted') {
+        const socket = getSocket();
+        if (callStateRef.current === 'incoming' && data.acceptedBySocketId && socket?.id && data.acceptedBySocketId !== socket.id) {
+          stopRingtone();
+          cleanupCall();
+        } else if (callStateRef.current === 'calling' && data.answer && peerConnectionRef.current && !peerConnectionRef.current.currentRemoteDescription) {
+          await handleCallAccepted(data);
+        }
+      }
+    };
+
+    const handleMeetingError = (data) => {
+      toast.error(data?.message || 'Unable to start group call');
+      leaveMeeting();
     };
 
     // Team Meeting Handlers
@@ -822,6 +881,8 @@ export default function CallManager({ userProfile }) {
           attachedSocket.off('call:incoming', handleIncomingCall);
           attachedSocket.off('call:accepted', handleCallAccepted);
           attachedSocket.off('call:rejected', handleCallRejected);
+          attachedSocket.off('call:cancelled', handleCallCancelled);
+          attachedSocket.off('call:state', handleCallState);
           attachedSocket.off('call:signal', handleCallSignal);
           attachedSocket.off('call:ended', handleCallEnded);
           attachedSocket.off('meeting:started', handleMeetingStarted);
@@ -829,11 +890,14 @@ export default function CallManager({ userProfile }) {
           attachedSocket.off('meeting:existing-users', handleMeetingExistingUsers);
           attachedSocket.off('meeting:signal', handleMeetingSignal);
           attachedSocket.off('meeting:user-left', handleMeetingUserLeft);
+          attachedSocket.off('meeting:error', handleMeetingError);
         }
         attachedSocket = socket;
         socket.on('call:incoming', handleIncomingCall);
         socket.on('call:accepted', handleCallAccepted);
         socket.on('call:rejected', handleCallRejected);
+        socket.on('call:cancelled', handleCallCancelled);
+        socket.on('call:state', handleCallState);
         socket.on('call:signal', handleCallSignal);
         socket.on('call:ended', handleCallEnded);
         socket.on('meeting:started', handleMeetingStarted);
@@ -841,6 +905,7 @@ export default function CallManager({ userProfile }) {
         socket.on('meeting:existing-users', handleMeetingExistingUsers);
         socket.on('meeting:signal', handleMeetingSignal);
         socket.on('meeting:user-left', handleMeetingUserLeft);
+        socket.on('meeting:error', handleMeetingError);
       }
     };
 
@@ -853,6 +918,8 @@ export default function CallManager({ userProfile }) {
         attachedSocket.off('call:incoming', handleIncomingCall);
         attachedSocket.off('call:accepted', handleCallAccepted);
         attachedSocket.off('call:rejected', handleCallRejected);
+        attachedSocket.off('call:cancelled', handleCallCancelled);
+        attachedSocket.off('call:state', handleCallState);
         attachedSocket.off('call:signal', handleCallSignal);
         attachedSocket.off('call:ended', handleCallEnded);
         attachedSocket.off('meeting:started', handleMeetingStarted);
@@ -860,6 +927,7 @@ export default function CallManager({ userProfile }) {
         attachedSocket.off('meeting:existing-users', handleMeetingExistingUsers);
         attachedSocket.off('meeting:signal', handleMeetingSignal);
         attachedSocket.off('meeting:user-left', handleMeetingUserLeft);
+        attachedSocket.off('meeting:error', handleMeetingError);
       }
     };
   }, [cleanupCall, createMeetingPeer, myId, startRingtone, stopRingtone]);

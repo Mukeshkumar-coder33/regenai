@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
 import '../../../app/app_config.dart';
 import '../../../core/storage/session_storage.dart';
+import '../../messenger/data/fcm_push_service.dart';
 import 'user_model.dart';
 
 /// Custom Exception for Authentication Failures
@@ -338,8 +340,9 @@ class AuthService {
 
       if (response.statusCode == 200) {
         final body = jsonDecode(response.body) as Map<String, dynamic>;
-        final user = UserModel.fromJson(body);
+        final user = UserModel.fromJson(body).copyWith(canSwitchToSuperAdminFlag: true);
         await SessionStorage.saveSession(user);
+        unawaited(FcmPushService.instance.initializeForUser(user));
         return user;
       }
 
@@ -376,8 +379,9 @@ class AuthService {
 
       if (response.statusCode == 200) {
         final body = jsonDecode(response.body) as Map<String, dynamic>;
-        final user = UserModel.fromJson(body);
+        final user = UserModel.fromJson(body).copyWith(canSwitchToSuperAdminFlag: true);
         await SessionStorage.saveSession(user);
+        unawaited(FcmPushService.instance.initializeForUser(user));
         return user;
       }
 

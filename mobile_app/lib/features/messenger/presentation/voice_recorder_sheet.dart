@@ -610,7 +610,7 @@ class _VoiceMessagePlayerState extends State<VoiceMessagePlayer> {
         if (mounted) setState(() => _isPlaying = true);
       }
     } catch (e) {
-      print('[ReGenVoice] play error: $e url=${widget.audioUrl}');
+      debugPrint('[ReGenVoice] play error: $e');
       if (mounted) {
         setState(() {
           _isPlaying = false;

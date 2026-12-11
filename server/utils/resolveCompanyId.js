@@ -32,9 +32,15 @@ export async function resolveCompanyId(req, body) {
   // 3. If caller is Super Admin (param), associate with their inbuild company
   if (req.user?.role === 'param') {
     const { default: Company } = await import('../models/Company.js');
-    const saUsername = process.env.SUPER_ADMIN_USERNAME || 'Vyshwa';
-    const saCompany = await Company.findOne({ ownerId: saUsername }).select('_id').lean();
-    if (saCompany?._id) return saCompany._id;
+    const { default: SuperAdmin } = await import('../models/SuperAdmin.js');
+    const sa = await SuperAdmin.findOne({
+      $or: [{ adminId: req.user?.userId }, { username: req.user?.username }]
+    }).select('adminId username').lean();
+    const ownerCandidates = [req.user?.userId, req.user?.username, sa?.adminId, sa?.username].filter(Boolean);
+    if (ownerCandidates.length > 0) {
+      const saCompany = await Company.findOne({ ownerId: { $in: ownerCandidates } }).select('_id').lean();
+      if (saCompany?._id) return saCompany._id;
+    }
   }
 
   // 4. Nothing found – return null (record stays global / SuperAdmin-only)

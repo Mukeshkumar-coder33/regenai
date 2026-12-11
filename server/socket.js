@@ -114,41 +114,49 @@ export function getSocketDiagnostics() {
 /**
  * Resolve all socket room aliases for a given user identifier (User or SuperAdmin).
  */
-async function resolveUserRooms(identifier) {
+async function resolveUserRooms(identifier, options = {}) {
   const rooms = new Set();
   if (!identifier) return rooms;
   const strId = String(identifier).trim();
-  rooms.add(`user:${strId}`);
+  const targetRole = String(options?.targetRole || '').trim().toLowerCase();
+  const prefix = targetRole === 'param' ? 'sa:' : targetRole === 'user' ? 'usr:' : 'user:';
+  rooms.add(`${prefix}${strId}`);
   try {
     const isOid = mongoose.isValidObjectId(strId);
+    const queryUser = targetRole !== 'param';
+    const querySa = targetRole !== 'user';
     const [u, sa] = await Promise.all([
-      User.findOne({
-        $or: [
-          { userId: strId },
-          { StaffId: strId },
-          { username: strId },
-          ...(isOid ? [{ _id: new mongoose.Types.ObjectId(strId) }] : []),
-        ],
-      }).select('_id userId StaffId username companyId').lean(),
-      SuperAdmin.findOne({
-        $or: [
-          { adminId: strId },
-          { username: strId },
-          ...(isOid ? [{ _id: new mongoose.Types.ObjectId(strId) }] : []),
-        ],
-      }).select('_id adminId username').lean(),
+      queryUser
+        ? User.findOne({
+            $or: [
+              { userId: strId },
+              { StaffId: strId },
+              { username: strId },
+              ...(isOid ? [{ _id: new mongoose.Types.ObjectId(strId) }] : []),
+            ],
+          }).select('_id userId StaffId username companyId').lean()
+        : Promise.resolve(null),
+      querySa
+        ? SuperAdmin.findOne({
+            $or: [
+              { adminId: strId },
+              { username: strId },
+              ...(isOid ? [{ _id: new mongoose.Types.ObjectId(strId) }] : []),
+            ],
+          }).select('_id adminId username').lean()
+        : Promise.resolve(null),
     ]);
 
     if (u) {
-      if (u.userId) rooms.add(`user:${u.userId}`);
-      if (u.StaffId) rooms.add(`user:${u.StaffId}`);
-      if (u._id) rooms.add(`user:${u._id.toString()}`);
-      if (u.username) rooms.add(`user:${u.username}`);
+      if (u.userId) rooms.add(`${prefix}${u.userId}`);
+      if (u.StaffId) rooms.add(`${prefix}${u.StaffId}`);
+      if (u._id) rooms.add(`${prefix}${u._id.toString()}`);
+      if (u.username) rooms.add(`${prefix}${u.username}`);
     }
     if (sa) {
-      if (sa.adminId) rooms.add(`user:${sa.adminId}`);
-      if (sa._id) rooms.add(`user:${sa._id.toString()}`);
-      if (sa.username) rooms.add(`user:${sa.username}`);
+      if (sa.adminId) rooms.add(`${prefix}${sa.adminId}`);
+      if (sa._id) rooms.add(`${prefix}${sa._id.toString()}`);
+      if (sa.username) rooms.add(`${prefix}${sa.username}`);
     }
   } catch (_) {}
   return rooms;
@@ -425,8 +433,10 @@ async function transitionCallSession(callId, toState, updates = {}) {
           correlationId: dbCall.correlationId,
           callerId: dbCall.callerId,
           callerName: dbCall.callerName,
+          callerRole: dbCall.callerRole || '',
           recipientId: dbCall.recipientId,
           recipientName: dbCall.recipientName,
+          recipientRole: dbCall.recipientRole || '',
           companyId: dbCall.companyId,
           mediaType: dbCall.mediaType,
           offer: dbCall.offer,
@@ -505,8 +515,8 @@ function scheduleCallTimeout(callId) {
       ).catch(() => {});
 
       const [callerRooms, recipientRooms] = await Promise.all([
-        resolveUserRooms(call.callerId),
-        resolveUserRooms(call.recipientId),
+        resolveUserRooms(call.callerId, call.callerRole ? { targetRole: call.callerRole } : {}),
+        resolveUserRooms(call.recipientId, call.recipientRole ? { targetRole: call.recipientRole } : {}),
       ]);
       const allRooms = new Set([...callerRooms, ...recipientRooms]);
 
@@ -533,7 +543,8 @@ function scheduleCallTimeout(callId) {
 
       await Promise.all([
         sendFcmPushToUsers({
-          userIds: Array.from(recipientRooms).map((r) => r.replace(/^user:/, '')),
+          userIds: Array.from(recipientRooms).map((r) => r.replace(/^(user|sa|usr):/, '')),
+          targetRole: call.recipientRole || undefined,
           dataOnly: true,
           highPriority: true,
           correlationId: call.correlationId,
@@ -581,7 +592,8 @@ function scheduleCallTimeout(callId) {
       void recordDirectCallHistoryMessage(call, 'missed', allRooms);
 
       await sendFcmPushToUsers({
-        userIds: Array.from(recipientRooms).map((r) => r.replace(/^user:/, '')),
+        userIds: Array.from(recipientRooms).map((r) => r.replace(/^(user|sa|usr):/, '')),
+        targetRole: call.recipientRole || undefined,
         title: missedNotifData.title,
         body: missedNotifData.message,
         channelId: 'regen_missed_calls_v2',
@@ -663,7 +675,9 @@ export function initSocketIO(httpServer) {
         return next(new Error('Session expired'));
       }
 
-      socket.userRooms = await resolveUserRooms(actor.userId);
+      socket.userRooms = await resolveUserRooms(actor.userId, {
+        targetRole: actor.isSuperAdmin ? 'param' : 'user',
+      });
 
       socket.user = {
         userId: actor.userId,
@@ -700,9 +714,19 @@ export function initSocketIO(httpServer) {
       socket.join('global');
     }
 
-    // Join all pre-resolved user identifier alias rooms synchronously before registering listeners
-    const myRooms = socket.userRooms instanceof Set ? socket.userRooms : new Set([`user:${userId}`]);
-    myRooms.forEach((room) => socket.join(room));
+    // Join role-isolated rooms ONLY:
+    // - SuperAdmin (`param`) joins ONLY `sa:<id>` (never `user:<id>` or `usr:<id>`)
+    // - Company users join `usr:<id>` + legacy `user:<id>` for backward compatibility
+    const isParamRole = String(role || '').toLowerCase() === 'param';
+    const myRooms = socket.userRooms instanceof Set
+      ? socket.userRooms
+      : new Set([`${isParamRole ? 'sa:' : 'usr:'}${userId}`]);
+    myRooms.forEach((room) => {
+      socket.join(room);
+      if (!isParamRole && room.startsWith('usr:')) {
+        socket.join(`user:${room.slice(4)}`);
+      }
+    });
 
     // Join company room (strictly validated from DB via socket.user.companyId)
     if (companyId) {
@@ -749,9 +773,10 @@ export function initSocketIO(httpServer) {
     // Helper: push any pending incoming calls targeting this user on connect/reconnect/sync
     const syncPendingCallsToSocket = async () => {
       try {
-        const aliasUserIds = Array.from(myRooms).map((r) => r.replace(/^user:/, ''));
+        const aliasUserIds = Array.from(myRooms).map((r) => r.replace(/^(user|sa|usr):/, ''));
         const pendingCalls = await CallSession.find({
           recipientId: { $in: aliasUserIds },
+          recipientRole: isParamRole ? 'param' : { $in: ['user', '', null] },
           state: { $in: ['initiated', 'ringing'] },
           expiresAt: { $gt: new Date() },
         }).sort({ initiatedAt: -1 }).lean();
@@ -889,7 +914,7 @@ export function initSocketIO(httpServer) {
         }
 
         const targetActor = await resolveMessengerActor(targetId);
-        const authCheck = canCommunicate(socket.user, targetActor);
+        const authCheck = canCommunicate(socket.user, targetActor, { allowEmployeeSupportCall: true });
         if (!authCheck.allowed) {
           logCommEvent('call:unauthorized', { callId, correlationId, callerId: userId, targetId, reason: authCheck.reason });
           socket.emit('call:rejected', {
@@ -902,7 +927,10 @@ export function initSocketIO(httpServer) {
           return;
         }
 
-        // Busy check: if recipient already has an active accepted or live ringing call, fail fast with busy
+        const callerRole = socket.user?.isSuperAdmin ? 'param' : 'user';
+        const targetRole = targetActor.isSuperAdmin ? 'param' : 'user';
+
+        // Busy check: if recipient (with matching role identity) already has an active accepted or live ringing call, fail fast with busy
         const busyCall = await CallSession.findOne({
           $or: [
             { state: 'accepted', expiresAt: { $gt: new Date(Date.now() - 3600000) } },
@@ -911,17 +939,19 @@ export function initSocketIO(httpServer) {
           $and: [
             {
               $or: [
-                { callerId: targetActor.userId },
-                { recipientId: targetActor.userId },
+                { callerId: targetActor.userId, callerRole: { $in: [targetRole, ''] } },
+                { recipientId: targetActor.userId, recipientRole: { $in: [targetRole, ''] } },
               ],
             },
           ],
         }).lean();
 
-        const callerName = socket.user?.name || socket.user?.username || 'Someone';
+        const callerName = socket.user?.isSuperAdmin
+          ? 'REGEN-SUPPORT'
+          : (socket.user?.name || socket.user?.username || 'Someone');
         const callMediaType = mediaType === 'video' ? 'video' : 'voice';
         const notifType = callMediaType === 'video' ? 'video_call' : 'voice_call';
-        const targetRooms = await resolveUserRooms(targetActor.userId);
+        const targetRooms = await resolveUserRooms(targetActor.userId, { targetRole });
         const recipientSocketCount = Array.from(targetRooms).reduce((cnt, roomName) => {
           const room = io?.sockets?.adapter?.rooms?.get(roomName);
           return cnt + (room ? room.size : 0);
@@ -948,8 +978,10 @@ export function initSocketIO(httpServer) {
           correlationId,
           callerId: userId,
           callerName,
+          callerRole,
           recipientId: targetActor.userId,
           recipientName: targetActor.name || targetActor.username || '',
+          recipientRole: targetRole,
           companyId: socket.user.companyId || targetActor.companyId || null,
           mediaType: callMediaType,
           offer,
@@ -967,8 +999,10 @@ export function initSocketIO(httpServer) {
           correlationId,
           callerId: userId,
           callerName,
+          callerRole,
           recipientId: targetActor.userId,
           recipientName: callRecord.recipientName,
+          recipientRole: targetRole,
           companyId: callRecord.companyId,
           mediaType: callMediaType,
           state: initialState,
@@ -991,6 +1025,7 @@ export function initSocketIO(httpServer) {
             id: notifId,
             companyId: callRecord.companyId,
             userId: targetActor.userId,
+            targetRole,
             title: callMediaType === 'video' ? 'Incoming Video Call' : 'Incoming Voice Call',
             message: `${callerName} is calling you...`,
             type: notifType,
@@ -998,7 +1033,7 @@ export function initSocketIO(httpServer) {
             senderName: callerName,
             callId,
             actionStatus: 'pending',
-            metadata: { mediaType: callMediaType, callerName, callerId: userId, correlationId },
+            metadata: { mediaType: callMediaType, callerName, callerId: userId, correlationId, targetRole },
             createdAt: new Date().toISOString(),
             read: false,
           });
@@ -1029,9 +1064,11 @@ export function initSocketIO(httpServer) {
         broadcastToRooms(targetRooms, 'call:incoming', incomingPayload);
 
         // Always dispatch FCM high-priority wakeup fallback (receiver deduplicates by callId if socket already delivered)
-        const targetIds = Array.from(targetRooms).map((r) => r.replace(/^user:/, ''));
+        const targetIds = Array.from(targetRooms).map((r) => r.replace(/^(user:|sa:|usr:)/, ''));
         sendFcmPushToUsers({
           userIds: targetIds,
+          excludeUserIds: [userId],
+          targetRole,
           title: callMediaType === 'video' ? 'Incoming Video Call' : 'Incoming Voice Call',
           body: `${callerName} is calling you...`,
           channelId: 'regen_incoming_calls_v4',
@@ -1047,6 +1084,8 @@ export function initSocketIO(httpServer) {
             callerId: userId,
             callerName,
             mediaType: callMediaType,
+            targetRole,
+            targetUserId: targetActor.userId,
             sentAt: String(now),
           },
         }).then((pushRes) => {
@@ -1077,7 +1116,7 @@ export function initSocketIO(httpServer) {
         if (!callId) return;
         const res = await transitionCallSession(callId, 'ringing');
         if (!res.ok || !res.call) return;
-        const callerRooms = await resolveUserRooms(res.call.callerId);
+        const callerRooms = await resolveUserRooms(res.call.callerId, res.call.callerRole ? { targetRole: res.call.callerRole } : {});
         broadcastToRooms(callerRooms, 'call:state', {
           callId,
           correlationId: res.call.correlationId,
@@ -1209,9 +1248,10 @@ export function initSocketIO(httpServer) {
         ).catch(() => {});
 
         const authCallerId = existingDb.callerId || callerId;
+        const receiverRole = socket.user?.isSuperAdmin ? 'param' : 'user';
         const [callerRooms, receiverRooms] = await Promise.all([
-          resolveUserRooms(authCallerId),
-          resolveUserRooms(userId),
+          resolveUserRooms(authCallerId, res.call.callerRole ? { targetRole: res.call.callerRole } : {}),
+          resolveUserRooms(userId, { targetRole: receiverRole }),
         ]);
         const acceptedByDeviceId = String(deviceId || '');
 
@@ -1247,7 +1287,8 @@ export function initSocketIO(httpServer) {
 
         // Cancel background incoming call notifications on other receiver devices
         sendFcmPushToUsers({
-          userIds: Array.from(receiverRooms).map((r) => r.replace(/^user:/, '')),
+          userIds: Array.from(receiverRooms).map((r) => r.replace(/^(user:|sa:|usr:)/, '')),
+          targetRole: receiverRole,
           dataOnly: true,
           highPriority: true,
           ttlSeconds: 15,
@@ -1256,6 +1297,7 @@ export function initSocketIO(httpServer) {
             type: 'call_cancelled',
             callId,
             reason: 'accepted_elsewhere',
+            targetRole: receiverRole,
             acceptedBySocketId: socket.id,
             acceptedByDeviceId,
           },
@@ -1290,9 +1332,10 @@ export function initSocketIO(httpServer) {
           { $set: { actionStatus: 'rejected', read: true } }
         ).catch(() => {});
 
+        const receiverRole = isParamRole ? 'param' : 'user';
         const [callerRooms, receiverRooms] = await Promise.all([
-          resolveUserRooms(callerId),
-          resolveUserRooms(userId),
+          resolveUserRooms(callerId, res.call.callerRole ? { targetRole: res.call.callerRole } : {}),
+          resolveUserRooms(userId, { targetRole: receiverRole }),
         ]);
         const allRooms = new Set([...callerRooms, ...receiverRooms]);
 
@@ -1310,7 +1353,8 @@ export function initSocketIO(httpServer) {
         });
 
         sendFcmPushToUsers({
-          userIds: Array.from(receiverRooms).map((r) => r.replace(/^user:/, '')),
+          userIds: Array.from(receiverRooms).map((r) => r.replace(/^(user|sa|usr):/, '')),
+          targetRole: receiverRole,
           dataOnly: true,
           highPriority: true,
           ttlSeconds: 15,
@@ -1352,10 +1396,12 @@ export function initSocketIO(httpServer) {
         }
 
         const targetActor = await resolveMessengerActor(targetId);
-        const authCheck = canCommunicate(socket.user, targetActor);
+        const authCheck = canCommunicate(socket.user, targetActor, { allowEmployeeSupportCall: true });
         if (!authCheck.allowed) return;
 
-        const targetRooms = await resolveUserRooms(targetActor.userId);
+        const targetRooms = await resolveUserRooms(targetActor.userId, {
+          targetRole: targetActor.isSuperAdmin ? 'param' : 'user',
+        });
         broadcastToRooms(targetRooms, 'call:signal', {
           senderId: userId,
           signal,
@@ -1387,9 +1433,13 @@ export function initSocketIO(httpServer) {
         ).catch(() => {});
 
         const otherPartyId = normalizeId(targetUserId) || (existingCall.callerId === userId ? existingCall.recipientId : existingCall.callerId);
+        const myTargetRole = isParamRole ? 'param' : 'user';
+        const otherTargetRole = existingCall.callerId === userId
+          ? (existingCall.recipientRole || '')
+          : (existingCall.callerRole || '');
         const [otherRooms, myUserRooms] = await Promise.all([
-          otherPartyId ? resolveUserRooms(otherPartyId) : Promise.resolve(new Set()),
-          resolveUserRooms(userId),
+          otherPartyId ? resolveUserRooms(otherPartyId, otherTargetRole ? { targetRole: otherTargetRole } : {}) : Promise.resolve(new Set()),
+          resolveUserRooms(userId, { targetRole: myTargetRole }),
         ]);
         const allRooms = new Set([...otherRooms, ...myUserRooms]);
 
@@ -1421,10 +1471,11 @@ export function initSocketIO(httpServer) {
         if (wasPending && otherPartyId) {
           const callerName = socket.user?.name || socket.user?.username || 'Someone';
           const mediaType = existingCall?.mediaType || 'voice';
-          const recipientIds = Array.from(otherRooms).map((r) => r.replace(/^user:/, ''));
+          const recipientIds = Array.from(otherRooms).map((r) => r.replace(/^(user|sa|usr):/, ''));
 
           await sendFcmPushToUsers({
             userIds: recipientIds,
+            targetRole: otherTargetRole || undefined,
             dataOnly: true,
             highPriority: true,
             ttlSeconds: 20,
@@ -1458,6 +1509,7 @@ export function initSocketIO(httpServer) {
 
           await sendFcmPushToUsers({
             userIds: recipientIds,
+            targetRole: otherTargetRole || undefined,
             title: missedNotifData.title,
             body: missedNotifData.message,
             channelId: 'regen_missed_calls_v2',
@@ -1484,15 +1536,17 @@ export function initSocketIO(httpServer) {
     socket.on('meeting:start', async (data) => {
       const correlationId = createCorrelationId('mtg');
       try {
-        const { meetingId, title, mediaType, conversationId, participantIds } = data || {};
+        const { meetingId, title, mediaType, conversationId, participantIds, companyId: reqCompanyId } = data || {};
         if (!meetingId) return;
 
-        const hostName = socket.user?.name || socket.user?.username || 'Team Lead';
+        const hostName = socket.user?.isSuperAdmin
+          ? 'REGEN-SUPPORT'
+          : (socket.user?.name || socket.user?.username || 'Team Lead');
         const effectiveMediaType = mediaType === 'voice' ? 'voice' : 'video';
         const allowedUserIds = new Set([userId]);
         let invitedActors = [];
         let meetingScope = socket.user.isSuperAdmin ? 'superadmin_owners' : 'company';
-        let meetingCompanyId = socket.user.companyId || null;
+        let meetingCompanyId = socket.user.companyId || (socket.user.isSuperAdmin && reqCompanyId ? String(reqCompanyId) : null);
 
         if (conversationId && mongoose.isValidObjectId(conversationId)) {
           const convo = await Conversation.findById(conversationId).lean();
@@ -1503,9 +1557,14 @@ export function initSocketIO(httpServer) {
           }
           meetingScope = convo.scope || meetingScope;
           meetingCompanyId = convo.companyId ? convo.companyId.toString() : meetingCompanyId;
-          for (const pid of convo.participants || []) {
-            const pNorm = normalizeId(pid);
-            if (!pNorm) continue;
+          const basePids = new Set((convo.participants || []).map(normalizeId).filter(Boolean));
+          if (convo.scope === 'company_support' && convo.companyId) {
+            const compUsers = await User.find({ companyId: convo.companyId, status: { $ne: 'inactive' } }).select('userId').lean();
+            for (const cu of compUsers) {
+              if (cu.userId) basePids.add(cu.userId);
+            }
+          }
+          for (const pNorm of basePids) {
             allowedUserIds.add(pNorm);
             if (pNorm !== userId) {
               const target = await resolveMessengerActor(pNorm);
@@ -1517,7 +1576,7 @@ export function initSocketIO(httpServer) {
             const pid = normalizeId(rawPid);
             if (!pid || pid === userId) continue;
             const target = await resolveMessengerActor(pid);
-            const authCheck = canCommunicate(socket.user, target);
+            const authCheck = canCommunicate(socket.user, target, { allowEmployeeSupportCall: true });
             if (authCheck.allowed) {
               allowedUserIds.add(target.userId);
               invitedActors.push(target);
@@ -1587,11 +1646,13 @@ export function initSocketIO(httpServer) {
 
         const pushRecipientIds = [];
         for (const m of invitedActors) {
+          const mRole = m.isSuperAdmin ? 'param' : 'user';
           pushRecipientIds.push(m.userId);
           const notif = new Notification({
             id: `meeting-notif-${meetingId}-${m.userId}`,
             companyId: meetingCompanyId || m.companyId || null,
             userId: m.userId,
+            targetRole: mRole,
             title: effectiveMediaType === 'voice' ? 'Group Voice Call Started' : 'Team Meeting Started',
             message: `${hostName} started ${meetingTitle}`,
             type: 'team_meeting',
@@ -1606,39 +1667,50 @@ export function initSocketIO(httpServer) {
               hostName,
               hostId: userId,
               conversationId: conversationId || null,
+              targetRole: mRole,
             },
             createdAt: new Date().toISOString(),
             read: false,
           });
           await notif.save().catch(() => {});
-          const targetRooms = await resolveUserRooms(m.userId);
+          const targetRooms = await resolveUserRooms(m.userId, { targetRole: mRole });
           broadcastToRooms(targetRooms, 'notification:new', notif);
           broadcastToRooms(targetRooms, 'meeting:started', meetingPayload);
         }
 
         if (pushRecipientIds.length > 0) {
-          sendFcmPushToUsers({
-            userIds: pushRecipientIds,
-            title: meetingTitle,
-            body: `${hostName} started a ${effectiveMediaType === 'voice' ? 'group voice call' : 'team video call'}`,
-            channelId: 'regen_incoming_calls_v4',
-            highPriority: true,
-            dataOnly: true,
-            ttlSeconds: 45,
-            collapseKey: `call_${meetingId}`,
-            correlationId,
-            data: {
-              type: 'team_meeting',
-              meetingId,
-              callId: meetingId,
-              callerId: userId,
-              callerName: hostName,
+          const saPushIds = invitedActors.filter((m) => m.isSuperAdmin).map((m) => m.userId);
+          const usrPushIds = invitedActors.filter((m) => !m.isSuperAdmin).map((m) => m.userId);
+          const dispatchMeetingPush = (ids, roleTag) => {
+            if (!ids.length) return;
+            sendFcmPushToUsers({
+              userIds: ids,
+              excludeUserIds: [userId],
+              targetRole: roleTag,
               title: meetingTitle,
-              mediaType: effectiveMediaType,
-              conversationId: conversationId || '',
-              sentAt: String(Date.now()),
-            },
-          }).catch(() => {});
+              body: `${hostName} started a ${effectiveMediaType === 'voice' ? 'group voice call' : 'team video call'}`,
+              channelId: 'regen_incoming_calls_v4',
+              highPriority: true,
+              dataOnly: true,
+              ttlSeconds: 45,
+              collapseKey: `call_${meetingId}`,
+              correlationId,
+              data: {
+                type: 'team_meeting',
+                meetingId,
+                callId: meetingId,
+                callerId: userId,
+                callerName: hostName,
+                title: meetingTitle,
+                mediaType: effectiveMediaType,
+                conversationId: conversationId || '',
+                targetRole: roleTag,
+                sentAt: String(Date.now()),
+              },
+            }).catch(() => {});
+          };
+          dispatchMeetingPush(saPushIds, 'param');
+          dispatchMeetingPush(usrPushIds, 'user');
         }
 
         if (!conversationId && (!Array.isArray(participantIds) || participantIds.length === 0) && meetingCompanyId) {
@@ -1748,7 +1820,7 @@ export function initSocketIO(httpServer) {
         if (!socket.rooms.has(`meeting:${meetingId}`)) return;
 
         const targetActor = await resolveMessengerActor(targetId);
-        const authCheck = canCommunicate(socket.user, targetActor);
+        const authCheck = canCommunicate(socket.user, targetActor, { allowEmployeeSupportCall: true });
         if (!authCheck.allowed) return;
 
         const targetRooms = await resolveUserRooms(targetActor.userId);
@@ -1920,16 +1992,41 @@ export async function emitToUser(userId, event, payload = {}) {
   broadcastToRooms(targetRooms, event, payload);
 }
 
+export async function emitToSuperAdmin(userId, event, payload = {}) {
+  if (!io || !userId) return;
+  const targetRooms = await resolveUserRooms(userId, { targetRole: 'param' });
+  broadcastToRooms(targetRooms, event, payload);
+}
+
+export async function emitToCompanyUser(userId, event, payload = {}) {
+  if (!io || !userId) return;
+  const targetRooms = await resolveUserRooms(userId, { targetRole: 'user' });
+  broadcastToRooms(targetRooms, event, payload);
+}
+
 /**
  * Emit once across all participant user-alias rooms AND an optional conversation room
  * using Socket.IO's multi-room chain so multi-room sockets receive only ONE packet.
  */
-export async function emitToParticipantsAndRoom(participants, roomName, event, payload = {}) {
+export async function emitToParticipantsAndRoom(participants, roomName, event, payload = {}, options = {}) {
   if (!io) return;
   const roomSet = new Set();
   if (roomName) roomSet.add(roomName);
+  if (Array.isArray(options?.superAdminIds) || Array.isArray(options?.companyUserIds)) {
+    const saIds = Array.from(new Set((options.superAdminIds || []).map(normalizeId).filter(Boolean)));
+    const usrIds = Array.from(new Set((options.companyUserIds || []).map(normalizeId).filter(Boolean)));
+    const [saRoomSets, usrRoomSets] = await Promise.all([
+      Promise.all(saIds.map((id) => resolveUserRooms(id, { targetRole: 'param' }))),
+      Promise.all(usrIds.map((id) => resolveUserRooms(id, { targetRole: 'user' }))),
+    ]);
+    for (const rSet of [...saRoomSets, ...usrRoomSets]) {
+      for (const r of rSet) roomSet.add(r);
+    }
+    broadcastToRooms(roomSet, event, payload);
+    return;
+  }
   const unique = Array.from(new Set((participants || []).map(normalizeId).filter(Boolean)));
-  const perUserRooms = await Promise.all(unique.map((pid) => resolveUserRooms(pid)));
+  const perUserRooms = await Promise.all(unique.map((pid) => resolveUserRooms(pid, { targetRole: 'user' })));
   for (const rSet of perUserRooms) {
     for (const r of rSet) roomSet.add(r);
   }

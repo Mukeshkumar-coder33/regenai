@@ -101,10 +101,10 @@ export default function NotificationsModule({ userProfile, onNavigate }) {
       );
     } else if (type.includes('task') || title.includes('task') || message.includes('task') || type.includes('schedule')) {
       if (onNavigate) onNavigate('schedules');
-    } else if (type.includes('attendance') || type.includes('leave') || title.includes('attendance') || title.includes('leave') || message.includes('leave')) {
+    } else if (type.includes('leave') || title.includes('leave') || message.includes('leave')) {
+      if (onNavigate) onNavigate('leave');
+    } else if (type.includes('attendance') || title.includes('attendance')) {
       if (onNavigate) onNavigate('attendance');
-    } else if (type.includes('scrum') || title.includes('scrum') || message.includes('scrum')) {
-      if (onNavigate) onNavigate('scrum');
     } else if (type.includes('pay') || type.includes('salary') || title.includes('payment') || title.includes('salary')) {
       if (onNavigate) onNavigate('payments');
     } else if (type.includes('birthday') || title.includes('birthday') || message.includes('birthday') || type.includes('user')) {

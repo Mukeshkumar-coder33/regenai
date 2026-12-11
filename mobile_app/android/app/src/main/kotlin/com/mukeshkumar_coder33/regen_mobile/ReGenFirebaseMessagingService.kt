@@ -24,6 +24,17 @@ class ReGenFirebaseMessagingService : FlutterFirebaseMessagingService() {
                     return
                 }
 
+                // Enforce Super Admin vs Company role isolation on native call pushes
+                val targetRole = data["targetRole"]?.trim()?.lowercase().orEmpty()
+                val currentRole = CallNotificationHelper.getAuthRole(applicationContext).lowercase()
+                if (targetRole.isNotEmpty() && currentRole.isNotEmpty()) {
+                    val isMismatch = (targetRole == "param" && currentRole != "param") ||
+                        (targetRole == "user" && currentRole == "param")
+                    if (isMismatch) {
+                        return
+                    }
+                }
+
                 // When app is backgrounded or terminated, post the native call notification immediately
                 // without waiting for a headless FlutterEngine to boot.
                 if (!CallNotificationHelper.isAppInForeground(applicationContext)) {

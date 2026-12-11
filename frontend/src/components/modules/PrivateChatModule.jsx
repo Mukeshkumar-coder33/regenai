@@ -13,6 +13,7 @@ import {
 } from '../../hooks/useQueries';
 import { useActor } from '../../hooks/useActor';
 import { useCustomAuth } from '../../hooks/useCustomAuth';
+import { getSocket } from '../../hooks/useSocket';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
@@ -45,7 +46,8 @@ export default function PrivateChatModule({ userProfile }) {
   const { identity } = useCustomAuth();
   const { actor } = useActor();
   const { data: users = EMPTY_ARRAY, isLoading: usersLoading } = useGetAllUsers();
-  const { data: messengerContacts = EMPTY_ARRAY } = useGetMessengerContacts();
+  const { data: messengerContacts = EMPTY_ARRAY, isLoading: contactsLoading } = useGetMessengerContacts();
+  const isSuperAdmin = userProfile?.role === 'param';
   const { data: conversations = EMPTY_ARRAY, isLoading: convosLoading, refetch: refetchConvos } = useGetMyConversations();
   const getOrCreate = useGetOrCreateConversation();
   const sendDM = useSendDirectMessage();
@@ -335,7 +337,7 @@ export default function PrivateChatModule({ userProfile }) {
       });
       toast.success('Voice message sent');
     } catch (err) {
-      toast.error('Failed to send voice message');
+      toast.error(err?.message || 'Failed to send voice message');
     } finally {
       if (recordedVoiceModal.audioUrl) URL.revokeObjectURL(recordedVoiceModal.audioUrl);
       setRecordedVoiceModal(null);
@@ -366,7 +368,7 @@ export default function PrivateChatModule({ userProfile }) {
       toast.success('Video message sent');
     } catch (err) {
       console.error(err);
-      toast.error('Failed to send video message');
+      toast.error(err?.message || 'Failed to send video message');
     }
   };
 
@@ -481,6 +483,12 @@ export default function PrivateChatModule({ userProfile }) {
     return null;
   }, [getConvoPeerId, toIdText, userProfile]);
 
+  // Active conversation object (declared before decrypt effect that references it)
+  const activeConvo = useMemo(() =>
+    conversations.find(c => c._id === activeConvoId),
+    [conversations, activeConvoId]
+  );
+
   // Decrypt messages when sharedKey changes
   const [decryptedMessages, setDecryptedMessages] = useState(EMPTY_ARRAY);
   useEffect(() => {
@@ -535,15 +543,34 @@ export default function PrivateChatModule({ userProfile }) {
 
   const messages = decryptedMessages;
 
-  // Active conversation object
-  const activeConvo = useMemo(() =>
-    conversations.find(c => c._id === activeConvoId),
-    [conversations, activeConvoId]
-  );
-
   // Resolve peer user from a conversation
   const getPeer = useCallback((convo) => {
     if (!convo) return null;
+    if (convo.isGroup) {
+      return {
+        userId: convo._id,
+        username: convo.name || 'Group Chat',
+        name: convo.name || 'Group Chat',
+        isGroup: true,
+        designation: `${(convo.participants || []).length} members`,
+      };
+    }
+    if (!isSuperAdmin && (
+      convo.scope === 'company_support' ||
+      convo.scope === 'superadmin_owners' ||
+      convo.otherUser?.isSupport ||
+      convo.otherUser?.name === 'REGEN-SUPPORT'
+    )) {
+      return {
+        userId: 'regen-support',
+        username: 'regen-support',
+        name: 'REGEN-SUPPORT',
+        isSupport: true,
+        role: 'param',
+        designation: 'Official ReGen Support',
+        avatar: convo.otherUser?.avatar || '',
+      };
+    }
     if (convo.scope === 'company_support' && convo.otherUser) {
       return convo.otherUser;
     }
@@ -555,7 +582,7 @@ export default function PrivateChatModule({ userProfile }) {
       convo.otherUser ||
       { userId: peerId, name: peerId }
     );
-  }, [users, messengerContacts, myId, getConvoPeerId, toIdText]);
+  }, [users, messengerContacts, myId, getConvoPeerId, toIdText, isSuperAdmin]);
 
   const normalizeAvatar = (avatar) => {
     if (!avatar) return '';
@@ -680,13 +707,43 @@ export default function PrivateChatModule({ userProfile }) {
     bottomRef.current?.scrollIntoView({ block: 'end' });
   }, [messages]);
 
-  // Mark as read when opening conversation (once per activeConvoId)
+  // Mark as read when opening conversation & join/leave Socket.IO DM room (matches Flutter MessengerSocketService)
   useEffect(() => {
-    if (activeConvoId && markedReadRef.current !== activeConvoId) {
+    if (!activeConvoId) return;
+    if (markedReadRef.current !== activeConvoId) {
       markedReadRef.current = activeConvoId;
       markRead.mutate(activeConvoId);
     }
-  }, [activeConvoId]);
+    const joinRoom = () => {
+      const s = getSocket();
+      if (s && s.connected) {
+        s.emit('dm:join-conversation', { conversationId: activeConvoId });
+      }
+    };
+    joinRoom();
+    const onDmChange = (payload) => {
+      const p = Array.isArray(payload) ? payload[0] : payload;
+      if (!p || !p.conversationId || String(p.conversationId) === String(activeConvoId)) {
+        refetchMessages();
+      }
+      refetchConvos();
+    };
+    const socket = getSocket();
+    if (socket) {
+      socket.on('connect', joinRoom);
+      socket.on('dm:change', onDmChange);
+    }
+    return () => {
+      const s = getSocket();
+      if (s) {
+        s.off('connect', joinRoom);
+        s.off('dm:change', onDmChange);
+        if (s.connected) {
+          s.emit('dm:leave-conversation', { conversationId: activeConvoId });
+        }
+      }
+    };
+  }, [activeConvoId, refetchMessages, refetchConvos]);
 
   // ─── Open conversation with a user ─────────────────────────────
   const openChat = useCallback(async (userId) => {
@@ -696,7 +753,16 @@ export default function PrivateChatModule({ userProfile }) {
 
       // 1. Instant open if conversation already exists in cached list
       const existing = Array.isArray(conversations)
-        ? conversations.find(c => getConvoPeerId(c, myId) === targetId)
+        ? conversations.find(c => {
+            if (targetId === 'regen-support' && !isSuperAdmin) {
+              return !c.isGroup && (
+                c.scope === 'superadmin_owners' ||
+                c.otherUser?.isSupport ||
+                getConvoPeerId(c, myId) === 'regen-support'
+              );
+            }
+            return !c.isGroup && getConvoPeerId(c, myId) === targetId;
+          })
         : null;
       if (existing) {
         setActiveConvoId(existing._id);
@@ -764,11 +830,20 @@ export default function PrivateChatModule({ userProfile }) {
           reader.onerror = reject;
           reader.readAsDataURL(f);
         });
-        attachments.push({ name: f.name, type: f.type, size: f.size, data: dataUrl });
+        attachments.push({
+          name: f.name,
+          type: f.type || 'application/octet-stream',
+          size: f.size,
+          data: dataUrl,
+        });
+      }
+
+      if (!content.trim() && attachments.length === 0) {
+        return;
       }
 
       let payload = {
-        senderName: userProfile.name || userProfile.username,
+        senderName: userProfile?.name || userProfile?.username || 'Me',
         content: content.trim() || (attachments.length > 0 ? '[attachment]' : ''),
         attachments,
         encrypted: false,
@@ -776,17 +851,21 @@ export default function PrivateChatModule({ userProfile }) {
 
       // Encrypt if E2E is ready
       if (e2eReady && sharedKey && content.trim()) {
-        const { ciphertext, iv } = await encryptMessage(sharedKey, content.trim());
-        payload.content = ciphertext;
-        payload.iv = iv;
-        payload.encrypted = true;
+        try {
+          const { ciphertext, iv } = await encryptMessage(sharedKey, content.trim());
+          payload.content = ciphertext;
+          payload.iv = iv;
+          payload.encrypted = true;
+        } catch (encErr) {
+          console.warn('[PrivateChat] E2E encrypt skipped, sending standard message:', encErr);
+        }
       }
 
       await sendDM.mutateAsync({ conversationId: activeConvoId, message: payload });
       setContent('');
       setFiles([]);
     } catch (error) {
-      toast.error('Failed to send message');
+      toast.error(error?.message || 'Failed to send message');
       console.error(error);
     }
   };
@@ -929,14 +1008,16 @@ export default function PrivateChatModule({ userProfile }) {
     }
   }, [currentMatchIndex, searchMatches]);
 
-  // Contact list — all authorized company users + ReGen Support (for owners) excluding self
+  // Contact list — all authorized company users + ReGen Support (for non-SA) or owners (for SA)
   const contactList = useMemo(() => {
-    const sourceContacts = messengerContacts.length > 0 ? messengerContacts : users;
+    const sourceContacts = isSuperAdmin
+      ? messengerContacts
+      : (messengerContacts.length > 0 ? messengerContacts : users);
     const myCompanyId = String(userProfile?.companyId?._id || userProfile?.companyId || '');
     let filtered = sourceContacts.filter(u => {
       const uid = toIdText(u.userId || u.id || u._id);
-      if (uid && uid === myId) return false;
-      if (messengerContacts.length === 0 && myCompanyId) {
+      if (uid && uid === myId && !u.isSupport && uid !== 'regen-support') return false;
+      if (!isSuperAdmin && messengerContacts.length === 0 && myCompanyId) {
         const uCoId = String(u.companyId?._id || u.companyId || '');
         if (uCoId && uCoId !== myCompanyId) return false;
       }
@@ -952,7 +1033,7 @@ export default function PrivateChatModule({ userProfile }) {
     });
 
     return filtered.sort((a, b) => (a.name || a.username || '').localeCompare(b.name || b.username || ''));
-  }, [messengerContacts, users, myId, contactSearch, toIdText, userProfile]);
+  }, [messengerContacts, users, myId, contactSearch, toIdText, userProfile, isSuperAdmin]);
 
   // Conversation list with peer info
   const convoList = useMemo(() => {
@@ -1156,17 +1237,20 @@ export default function PrivateChatModule({ userProfile }) {
               {/* 2. All Company Employees Listed Below */}
               <div>
                 <div className="px-4 py-2.5 bg-muted/50 text-xs sm:text-sm font-bold text-muted-foreground flex items-center justify-between sticky top-0 z-10 backdrop-blur-xs border-b border-border/40">
-                  <span className="flex items-center gap-2"><Users className="h-4 w-4 text-primary" /> Company Team Members</span>
+                  <span className="flex items-center gap-2">
+                    <Users className="h-4 w-4 text-primary" />
+                    {isSuperAdmin ? 'Company Owners & Contacts' : 'Company Team & Support'}
+                  </span>
                   <Badge variant="outline" className="text-xs h-5 px-2 font-mono font-semibold">{contactList.length}</Badge>
                 </div>
-                {usersLoading ? (
+                {(contactsLoading || (!isSuperAdmin && messengerContacts.length === 0 && usersLoading)) ? (
                   <div className="py-8 text-center text-xs text-muted-foreground flex flex-col items-center justify-center gap-2">
                     <div className="w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-                    <span>Loading company members...</span>
+                    <span>Loading contacts...</span>
                   </div>
                 ) : contactList.length === 0 ? (
                   <div className="py-8 text-center text-xs text-muted-foreground">
-                    <p>No colleagues found in your company</p>
+                    <p>{isSuperAdmin ? 'No company contacts available' : 'No colleagues found in your company'}</p>
                   </div>
                 ) : (
                   contactList.map(u => {
@@ -1174,7 +1258,16 @@ export default function PrivateChatModule({ userProfile }) {
                     const avatar = normalizeAvatar(u.avatar);
                     const uInitials = (u.name || u.username || '?').slice(0, 2).toUpperCase();
                     const existingConvo = Array.isArray(conversations)
-                      ? conversations.find(c => getConvoPeerId(c, myId) === uid)
+                      ? conversations.find(c => {
+                          if (uid === 'regen-support' && !isSuperAdmin) {
+                            return !c.isGroup && (
+                              c.scope === 'superadmin_owners' ||
+                              c.otherUser?.isSupport ||
+                              getConvoPeerId(c, myId) === uid
+                            );
+                          }
+                          return !c.isGroup && getConvoPeerId(c, myId) === uid;
+                        })
                       : null;
                     const isSelected = activeConvoId && existingConvo && activeConvoId === existingConvo._id;
 

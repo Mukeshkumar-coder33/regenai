@@ -40,6 +40,11 @@ object CallNotificationHelper {
             .apply()
     }
 
+    fun getAuthRole(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS_NATIVE_CALLS, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_AUTH_ROLE, "")?.trim().orEmpty()
+    }
+
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

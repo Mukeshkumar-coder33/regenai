@@ -13,6 +13,7 @@
   Excluded from backup: all ReGen authentication tokens, session data, and server config.
 -->
 <full-backup-content>
-    <!-- Exclude the entire SharedPreferences file that holds auth tokens -->
+    <!-- Exclude the entire SharedPreferences files that hold auth tokens -->
     <exclude domain="sharedpref" path="FlutterSharedPreferences.xml" />
+    <exclude domain="sharedpref" path="regen_native_calls.xml" />
 </full-backup-content>

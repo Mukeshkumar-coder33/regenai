@@ -133,7 +133,9 @@ export const getOrCreateConversation = async (req, res) => {
 
     const recipientId = normalizeId(req.body?.recipientId);
     if (!recipientId) return res.status(400).json({ message: 'recipientId is required' });
-    if (recipientId === actor.userId) return res.status(400).json({ message: 'Cannot create conversation with yourself' });
+    if (recipientId === actor.userId && recipientId.toLowerCase() !== 'regen-support') {
+      return res.status(400).json({ message: 'Cannot create conversation with yourself' });
+    }
 
     const target = await resolveMessengerActor(recipientId);
     const authCheck = canCommunicate(actor, target);
@@ -776,7 +778,7 @@ export const sendDirectMessage = async (req, res) => {
       ? actor.isSuperAdmin
         ? { superAdminIds: [myId], companyUserIds: recipients }
         : { superAdminIds: supportSaIds, companyUserIds: [myId] }
-      : {};
+      : { companyUserIds: emitTargets };
     await emitToParticipantsAndRoom(
       emitTargets,
       `dm:${convo._id.toString()}`,
@@ -796,7 +798,7 @@ export const sendDirectMessage = async (req, res) => {
       isSupportConvo && actor.isSuperAdmin ? REGEN_SUPPORT_NAME : senderDisplay;
     const notifTargetRole = isSupportConvo
       ? (actor.isSuperAdmin ? 'user' : 'param')
-      : '';
+      : 'user';
 
     // Notify ONLY inactive participants (suppresses redundant sound/vibration/notification when actively in conversation)
     for (const recipientId of inactiveRecipients) {

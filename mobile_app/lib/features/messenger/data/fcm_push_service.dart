@@ -24,6 +24,31 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 
     final data = message.data;
     final type = (data['type'] ?? '').toString();
+
+    // Enforce strict role/identity isolation in background isolate so
+    // Super Admin never receives Company Owner pushes (and vice versa).
+    try {
+      final sessionUser = await SessionStorage.getUserSession();
+      if (sessionUser != null) {
+        final targetRole = (data['targetRole'] ?? '').toString().trim().toLowerCase();
+        final activeIsParam = sessionUser.role.trim().toLowerCase() == 'param';
+        if ((targetRole == 'param' && !activeIsParam) ||
+            (targetRole == 'user' && activeIsParam)) {
+          return;
+        }
+        final targetUid = (data['targetUserId'] ?? '').toString().trim().toLowerCase();
+        if (targetUid.isNotEmpty) {
+          final selfIds = <String>{
+            sessionUser.userId.trim().toLowerCase(),
+            sessionUser.id.trim().toLowerCase(),
+            sessionUser.username.trim().toLowerCase(),
+          }..remove('');
+          if (selfIds.isNotEmpty && !selfIds.contains(targetUid)) {
+            return;
+          }
+        }
+      }
+    } catch (_) {}
     final callId = (data['callId'] ?? data['meetingId'] ?? '').toString();
     final callerName = (data['callerName'] ?? data['title'] ?? 'Someone').toString();
     final callerId = (data['callerId'] ?? data['senderId'] ?? '').toString();
@@ -242,16 +267,18 @@ class FcmPushService {
 
   Future<void> _syncTokenToBackend(UserModel user, String token) async {
     final uid = user.userId.isNotEmpty ? user.userId : user.id;
+    final roleKey = '${user.role.trim().toLowerCase()}:$uid';
     await AppConfig.ensureReadyForRequest();
     final ok = await CallNotificationService.instance.registerExternalPushToken(
       user: user,
       token: token,
     );
     if (ok) {
-      _registeredUserId = uid;
+      _registeredUserId = roleKey;
     }
     CommunicationDiagnostics.instance.log('fcm:token_register', {
       'userId': uid,
+      'role': user.role,
       'success': ok,
       'server': AppConfig.activeBaseUrl,
     });
@@ -262,7 +289,8 @@ class FcmPushService {
     final user = _activeUser;
     if (user == null || user.token.isEmpty) return;
     final uid = user.userId.isNotEmpty ? user.userId : user.id;
-    if (_currentToken != null && _currentToken!.isNotEmpty && _registeredUserId != uid) {
+    final roleKey = '${user.role.trim().toLowerCase()}:$uid';
+    if (_currentToken != null && _currentToken!.isNotEmpty && _registeredUserId != roleKey) {
       await _syncTokenToBackend(user, _currentToken!);
     }
   }
@@ -270,6 +298,16 @@ class FcmPushService {
   bool _matchesActiveUser(Map<String, dynamic> data) {
     final active = _activeUser;
     if (active == null) return false;
+    final targetRole = (data['targetRole'] ?? '').toString().trim().toLowerCase();
+    final activeIsParam = active.role.trim().toLowerCase() == 'param';
+    if ((targetRole == 'param' && !activeIsParam) ||
+        (targetRole == 'user' && activeIsParam)) {
+      CommunicationDiagnostics.instance.log('fcm:dropped_cross_role_foreground', {
+        'targetRole': targetRole,
+        'activeRole': active.role,
+      });
+      return false;
+    }
     final targetUid = (data['targetUserId'] ?? '').toString().trim().toLowerCase();
     if (targetUid.isNotEmpty) {
       final candidates = <String>{

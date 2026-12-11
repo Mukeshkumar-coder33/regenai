@@ -6,7 +6,7 @@ const superAdminSchema = new mongoose.Schema({
   password: { type: String, select: false },
   name: { type: String, default: 'Super Admin' },
   role: { type: String, default: 'param' },
-  email: { type: String, default: 'info@krishub.in' },
+  email: { type: String, default: 'admin@krishub.in' },
   phone: { type: String, default: '9092024444' },
   designation: { type: String, default: 'Platform Administrator' },
   department: { type: String, default: 'Central Administration' },

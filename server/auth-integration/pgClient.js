@@ -1,11 +1,17 @@
 import pg from 'pg';
 const { Pool } = pg;
 
-const connectionString = process.env.AUTH_DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/auth_service';
-
 let pool = null;
 
+function getConnectionString() {
+  return (process.env.AUTH_DATABASE_URL || '').trim();
+}
+
 export function getPgPool() {
+  const connectionString = getConnectionString();
+  if (!connectionString) {
+    return null;
+  }
   if (!pool) {
     pool = new Pool({
       connectionString,
@@ -26,6 +32,9 @@ export function getPgPool() {
  */
 export async function query(text, params = []) {
   const p = getPgPool();
+  if (!p) {
+    throw new Error('AUTH_DATABASE_URL is not configured');
+  }
   try {
     return await p.query(text, params);
   } catch (error) {
@@ -40,6 +49,7 @@ export async function query(text, params = []) {
 export async function isPgConnected() {
   try {
     const p = getPgPool();
+    if (!p) return false;
     const client = await p.connect();
     await client.query('SELECT 1');
     client.release();

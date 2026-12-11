@@ -23,8 +23,20 @@ export const maintenanceCheck = async (req, res, next) => {
         return next();
       }
       // Allow Super Admin login attempt through so they can authenticate and manage
-      if (req.path === '/api/auth/login' && req.body?.identifier?.toLowerCase() === (process.env.SUPER_ADMIN_USERNAME || 'vyshwa').toLowerCase()) {
-        return next();
+      if (req.path === '/api/auth/login' && req.body?.identifier) {
+        const ident = String(req.body.identifier).trim().toLowerCase();
+        const envSaEmail = (process.env.SUPER_ADMIN_EMAIL || 'admin@krishub.in').trim().toLowerCase();
+        const envSaUser = (process.env.SUPER_ADMIN_USERNAME || '').trim().toLowerCase();
+        if (ident === envSaEmail || (envSaUser && ident === envSaUser)) {
+          return next();
+        }
+        try {
+          const { default: SuperAdmin } = await import('../models/SuperAdmin.js');
+          const saExists = await SuperAdmin.exists({
+            $or: [{ email: ident }, { username: req.body.identifier.trim() }, { adminId: req.body.identifier.trim() }]
+          });
+          if (saExists) return next();
+        } catch {}
       }
       return res.status(503).json({ 
         message: 'Local Authentication Server is not running or reachable. Start the local authentication server on port 3004.',

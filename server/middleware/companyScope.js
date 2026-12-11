@@ -33,9 +33,7 @@ export const companyScope = async (req, res, next) => {
       }
       // Super Admin operating inside EMS company view: scope to Super Admin's owned company
       const { default: Company } = await import('../models/Company.js');
-      const saCompany = await Company.findOne({
-        $or: [{ ownerId: decoded.userId }, { name: 'krish Tech Computer' }]
-      }).lean();
+      const saCompany = await Company.findOne({ ownerId: decoded.userId }).lean();
       if (saCompany) {
         req.companyId = saCompany._id;
       }

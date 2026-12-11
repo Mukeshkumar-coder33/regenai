@@ -632,6 +632,23 @@ export default function MessengerModule({ userProfile }) {
     return () => window.removeEventListener('open-conversation', onOpenConvo);
   }, []);
 
+  // Join team channel room when Team mode is active (matches Flutter MessengerSocketService)
+  useEffect(() => {
+    if (chatMode !== 'team') return;
+    const joinTeam = () => {
+      const s = getSocket();
+      if (s && s.connected) {
+        s.emit('team:join-channel', {});
+      }
+    };
+    joinTeam();
+    const s = getSocket();
+    s?.on('connect', joinTeam);
+    return () => {
+      getSocket()?.off('connect', joinTeam);
+    };
+  }, [chatMode]);
+
   return (
     <div className="space-y-4">
       {/* 1. Page Header with Mode Selector */}

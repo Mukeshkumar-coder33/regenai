@@ -1583,8 +1583,11 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
   }
 
   AttendanceModel? _getEmployeeAttendanceOnDate(UserModel emp, String dateStr) {
-    final uid = (emp.userId.isNotEmpty ? emp.userId : emp.id).toLowerCase();
-    final uname = emp.username.toLowerCase();
+    final candidates = <String>{
+      emp.userId.trim().toLowerCase(),
+      emp.id.trim().toLowerCase(),
+      emp.username.trim().toLowerCase(),
+    }..remove('');
     final targetDate = DateTime.tryParse(dateStr);
     for (final att in _attendance) {
       bool dateMatches = att.date == dateStr || att.date.startsWith(dateStr);
@@ -1598,8 +1601,8 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
         }
       }
       if (!dateMatches) continue;
-      final aUid = att.userId.toLowerCase();
-      if (aUid == uid || aUid == uname) return att;
+      final aUid = att.userId.trim().toLowerCase();
+      if (candidates.contains(aUid)) return att;
     }
     return null;
   }
@@ -3657,9 +3660,8 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
     final leaveEmployees = <UserModel>[];
     final absentEmployees = <UserModel>[];
 
-    // Only past dates (or today after checkOutTime cutoff) classify unapproved absence as Absent.
-    final bool shouldCheckAbsent =
-        !isFutureDate && !isLeaveOrOff && !_isTodayBeforeWorkCutoff(dateObj);
+    // Past working days and today (working day) classify unapproved missing check-in as Absent/Not checked in.
+    final bool shouldCheckAbsent = !isFutureDate && !isLeaveOrOff;
 
     for (final emp in employees) {
       final att = _getEmployeeAttendanceOnDate(emp, dateStr);
@@ -4558,14 +4560,19 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
           final att = _getEmployeeAttendanceOnDate(emp, dateStr);
           final empName = emp.name.isNotEmpty ? emp.name : emp.username;
 
-          String timingInfo = 'No check-in record';
+          final parsedTargetDate = DateTime.tryParse(dateStr);
+          final isBeforeCutoffToday = parsedTargetDate != null &&
+              _isTodayBeforeWorkCutoff(parsedTargetDate);
+          String timingInfo = isBeforeCutoffToday
+              ? 'Not checked in yet'
+              : 'No check-in record';
           if (att != null) {
             final st = att.status.toLowerCase();
-            if (st == 'present') {
+            if (st == 'late' || _selectedTrendStatusTab == 'late') {
+              timingInfo = 'In: ${att.checkIn ?? "--"} (Late arrival)';
+            } else if (st == 'present') {
               timingInfo =
                   'In: ${att.checkIn ?? "--"} • Out: ${att.checkOut ?? "--"}';
-            } else if (st == 'late') {
-              timingInfo = 'In: ${att.checkIn ?? "--"} (Late arrival)';
             } else if (st == 'half_day') {
               timingInfo = 'Half Day shift';
             }
@@ -9080,27 +9087,30 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                SwitchListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  title: const Text(
-                                    'Carry Forward Unused Paid Leave',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 14,
-                                      color: CeladonColors.textPrimary,
+                                Material(
+                                  type: MaterialType.transparency,
+                                  child: SwitchListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    title: const Text(
+                                      'Carry Forward Unused Paid Leave',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 14,
+                                        color: CeladonColors.textPrimary,
+                                      ),
                                     ),
-                                  ),
-                                  subtitle: const Text(
-                                    'Unused monthly Casual & Sick leave carries forward up to the combined cap',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: CeladonColors.textMuted,
+                                    subtitle: const Text(
+                                      'Unused monthly Casual & Sick leave carries forward up to the combined cap',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: CeladonColors.textMuted,
+                                      ),
                                     ),
-                                  ),
-                                  activeThumbColor: CeladonColors.primary,
-                                  value: carryForwardEnabled,
-                                  onChanged: (val) => setSheetState(
-                                    () => carryForwardEnabled = val,
+                                    activeThumbColor: CeladonColors.primary,
+                                    value: carryForwardEnabled,
+                                    onChanged: (val) => setSheetState(
+                                      () => carryForwardEnabled = val,
+                                    ),
                                   ),
                                 ),
                                 if (carryForwardEnabled) ...[
@@ -9369,26 +9379,29 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(
-              'Enable $title',
-              style: const TextStyle(
-                fontWeight: FontWeight.w800,
-                color: CeladonColors.textPrimary,
-                fontSize: 14.5,
+          Material(
+            type: MaterialType.transparency,
+            child: SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                'Enable $title',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  color: CeladonColors.textPrimary,
+                  fontSize: 14.5,
+                ),
               ),
-            ),
-            subtitle: Text(
-              'Allow employees to request $title (paid within approved balance)',
-              style: const TextStyle(
-                fontSize: 11,
-                color: CeladonColors.textMuted,
+              subtitle: Text(
+                'Allow employees to request $title (paid within approved balance)',
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: CeladonColors.textMuted,
+                ),
               ),
+              activeThumbColor: CeladonColors.primary,
+              value: enabled,
+              onChanged: onToggle,
             ),
-            activeThumbColor: CeladonColors.primary,
-            value: enabled,
-            onChanged: onToggle,
           ),
           if (enabled) ...[
             const Divider(height: 16, color: CeladonColors.border),

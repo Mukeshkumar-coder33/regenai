@@ -233,6 +233,12 @@ class _DashboardScreenState extends State<DashboardScreen>
       _handleSwitchToCompany();
       return;
     }
+    if (!_currentUser.isSuperAdmin &&
+        _currentUser.canSwitchToSuperAdmin &&
+        pageId == 'switch_superadmin') {
+      _handleSwitchToSuperAdmin();
+      return;
+    }
     if (_currentUser.isSuperAdmin &&
         const {'tasks', 'calendar', 'attendance', 'team', 'help'}.contains(pageId)) {
       pageId = 'home';
@@ -283,6 +289,35 @@ class _DashboardScreenState extends State<DashboardScreen>
         SnackBar(
           backgroundColor: CeladonColors.error,
           content: Text('Failed to switch to Company: $e'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _handleSwitchToSuperAdmin() async {
+    try {
+      final updatedUser = await AuthService().switchToSuperAdmin();
+      if (!mounted) return;
+      setState(() {
+        _currentUser = updatedUser;
+        _currentTabIndex = 0;
+        _overridePageId = null;
+        _bottomNavSlots = List<String>.from(_defaultSlotIds);
+      });
+      _loadRoleBottomNavSlots();
+      _initRealtimeCommunication(updatedUser);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: CeladonColors.primary,
+          content: Text('Switched to Super Admin Console'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: CeladonColors.error,
+          content: Text('Failed to switch to Super Admin: $e'),
         ),
       );
     }

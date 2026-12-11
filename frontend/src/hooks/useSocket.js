@@ -83,6 +83,7 @@ function setupEventListeners(socket) {
   }
   socket.off('company:blocked');
   socket.off('connect');
+  socket.off('connect_error');
   socket.off('disconnect');
 
   // Register real-time query invalidation listeners
@@ -106,18 +107,12 @@ function setupEventListeners(socket) {
   }
 
   socket.on('notification:new', (notif) => {
-    if (currentQueryClient) {
-      currentQueryClient.invalidateQueries({ queryKey: ['notifications'] });
-    }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('app-notification-new', { detail: notif }));
     }
   });
 
   socket.on('meeting:started', (data) => {
-    if (currentQueryClient) {
-      currentQueryClient.invalidateQueries({ queryKey: ['notifications'] });
-    }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('meeting:started', { detail: data }));
     }

@@ -1115,10 +1115,9 @@ class _MessengerViewState extends State<MessengerView>
           userId: _myUserId,
         );
         if (shared == null) {
-          print('[ReGenE2E] deriveSharedKey returned null for conv=${conv.conversationId} myId=$_myUserId');
+          debugPrint('[ReGenE2E] deriveSharedKey returned null for conv=${conv.conversationId}');
         } else {
-          final sb = await shared.extractBytes();
-          print('[ReGenE2E] setup ok conv=${conv.conversationId} myId=$_myUserId pubKeys=${conv.publicKeys.keys.toList()} myPub=${activeLocalPub?.substring(0, activeLocalPub.length > 32 ? 32 : activeLocalPub.length)} peerPub=${peerPub.substring(0, peerPub.length > 32 ? 32 : peerPub.length)} shared=${sb.take(4).toList()}');
+          debugPrint('[ReGenE2E] setup ok conv=${conv.conversationId}');
         }
         if (mounted) {
           setState(() {
@@ -1131,7 +1130,7 @@ class _MessengerViewState extends State<MessengerView>
           }
         }
       } else if (mounted) {
-        print('[ReGenE2E] peerPub missing for conv=${conv.conversationId} keys=${conv.publicKeys.keys.toList()}');
+        debugPrint('[ReGenE2E] peerPub missing for conv=${conv.conversationId}');
         setState(() {
           _activeSharedKey = null;
           _e2eActive = false;
@@ -1220,7 +1219,7 @@ class _MessengerViewState extends State<MessengerView>
       }
 
       if (plain == '🔒 Unable to decrypt') {
-        print('[ReGenE2E] decrypt failed msgId=${m.id} sender=${m.senderId} ivLen=${m.iv.length} contentLen=${m.content.length}');
+        debugPrint('[ReGenE2E] decrypt failed msgId=${m.id}');
         out.add(m.copyWith(decryptedContent: '🔒 Encrypted message'));
       } else {
         out.add(m.copyWith(decryptedContent: plain));

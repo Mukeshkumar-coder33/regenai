@@ -6,12 +6,12 @@ import {
   Users, Calendar, ClipboardList, MessageSquare, FileText, DollarSign, Building2, 
   LogOut, Home, Clock, Settings, Bell, Menu, ShieldCheck, User, Search,
   Phone, PhoneCall, PhoneOff, Video, Mic, Check, CheckCheck, FileBarChart,
-  PanelLeftClose, PanelLeftOpen, Trash2, TrendingUp, CreditCard
+  PanelLeftClose, PanelLeftOpen, Trash2, TrendingUp, CreditCard, Palmtree
 } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import DashboardHome from '../components/modules/DashboardHome';
 import { useIsMobile } from '../hooks/use-mobile';
-import { cn, hasUserRole, getUserRoleKey } from '@/lib/utils';
+import { cn, hasUserRole, getUserRoleKey, authFetch } from '@/lib/utils';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -43,7 +43,7 @@ const UsersModule = lazy(() => import('../components/modules/UsersModule'));
 const AttendanceModule = lazy(() => import('../components/modules/AttendanceModule'));
 const SchedulesModule = lazy(() => import('../components/modules/SchedulesModule'));
 const MessengerModule = lazy(() => import('../components/modules/MessengerModule'));
-const ScrumModule = lazy(() => import('../components/modules/ScrumModule'));
+const LeaveModule = lazy(() => import('../components/modules/LeaveModule'));
 const CalendarModule = lazy(() => import('../components/modules/CalendarModule'));
 const PaymentsModule = lazy(() => import('../components/modules/PaymentsModule'));
 const SalesModule = lazy(() => import('../components/modules/SalesModule'));
@@ -96,7 +96,7 @@ export default function Dashboard({ userProfile }) {
   const { data: companyInfo } = useGetCompanyInfo();
   const { data: salesSettings } = useGetSalesSettings();
   const salesEnabled = salesSettings?.enabled === true;
-  const companyDisplayName = companyInfo?.name || userProfile?.companyName || userProfile?.tenantName || 'krish Tech Computer';
+  const companyDisplayName = companyInfo?.name || userProfile?.companyName || userProfile?.tenantName || 'Company Workspace';
 
   const isCompanyLogin = Boolean(
     userProfile?.role === 'owner' ||
@@ -388,10 +388,10 @@ export default function Dashboard({ userProfile }) {
       );
     } else if (type.includes('task') || title.includes('task') || message.includes('task') || type.includes('schedule')) {
       setActiveModule('schedules');
-    } else if (type.includes('attendance') || type.includes('leave') || title.includes('attendance') || title.includes('leave') || message.includes('leave')) {
+    } else if (type.includes('leave') || title.includes('leave') || message.includes('leave')) {
+      setActiveModule('leave');
+    } else if (type.includes('attendance') || title.includes('attendance')) {
       setActiveModule('attendance');
-    } else if (type.includes('scrum') || title.includes('scrum') || message.includes('scrum')) {
-      setActiveModule('scrum');
     } else if (type.includes('pay') || type.includes('salary') || title.includes('payment') || title.includes('salary') || type.includes('bonus') || title.includes('bonus') || type.includes('deduction') || title.includes('deduction')) {
       setActiveModule('payments');
     } else if (type.includes('birthday') || title.includes('birthday') || message.includes('birthday') || type.includes('user')) {
@@ -463,9 +463,8 @@ export default function Dashboard({ userProfile }) {
 
   const isSuperAdminUser = Boolean(
     userProfile?.role === 'param' ||
-    (typeof window !== 'undefined' && !!localStorage.getItem('sa_auth_token')) ||
-    userProfile?.username?.toLowerCase() === 'vyshwa' ||
-    userProfile?.userId?.toLowerCase() === 'vyshwa'
+    userProfile?.canSwitchToSuperAdmin === true ||
+    (typeof window !== 'undefined' && !!localStorage.getItem('sa_auth_token'))
   );
 
   const handleSwitchToSuperAdmin = async () => {
@@ -494,7 +493,7 @@ export default function Dashboard({ userProfile }) {
     { id: 'attendance', label: 'Attendance', icon: Clock, show: true },
     { id: 'schedules', label: 'Schedules', icon: ClipboardList, show: true },
     { id: 'messenger', label: 'Messenger', icon: MessageSquare, show: true },
-    { id: 'scrum', label: 'Scrum', icon: FileText, show: true },
+    { id: 'leave', label: 'Leave', icon: Palmtree, show: true },
     { id: 'calendar', label: 'Calendar', icon: Calendar, show: true },
     { id: 'payments', label: 'Payments', icon: DollarSign, show: true },
     { id: 'sales', label: 'Sales', icon: TrendingUp, show: salesEnabled },
@@ -517,8 +516,8 @@ export default function Dashboard({ userProfile }) {
         return <SchedulesModule userProfile={userProfile} />;
       case 'messenger':
         return <MessengerModule userProfile={userProfile} />;
-      case 'scrum':
-        return <ScrumModule userProfile={userProfile} />;
+      case 'leave':
+        return <LeaveModule userProfile={userProfile} />;
       case 'calendar':
         return <CalendarModule userProfile={userProfile} selectedYear={selectedYear} />;
       case 'payments':

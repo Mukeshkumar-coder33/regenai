@@ -460,7 +460,7 @@ class _EmployeePayrollViewState extends State<EmployeePayrollView> {
                     physics: const NeverScrollableScrollPhysics(),
                     mainAxisSpacing: 8,
                     crossAxisSpacing: 8,
-                    childAspectRatio: 2.35,
+                    childAspectRatio: 1.95,
                     children: [
                       _statTile('Monthly Salary', _formatInr(p['baseSalary'])),
                       _statTile('Earned So Far', _formatInr(p['earnedSalary'] ?? p['baseSalary'])),
@@ -709,7 +709,7 @@ class _EmployeePayrollViewState extends State<EmployeePayrollView> {
 
   Widget _statTile(String label, String value, {Color? valueColor}) {
     return Container(
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
@@ -718,10 +718,15 @@ class _EmployeePayrollViewState extends State<EmployeePayrollView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Text(label, style: const TextStyle(fontSize: 11, color: CeladonColors.textMuted, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 3),
-          Text(value, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: valueColor ?? CeladonColors.textPrimary)),
+          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: CeladonColors.textMuted, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(value, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: valueColor ?? CeladonColors.textPrimary)),
+          ),
         ],
       ),
     );

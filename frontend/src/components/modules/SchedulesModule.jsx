@@ -94,7 +94,11 @@ export default function SchedulesModule({ userProfile }) {
 
   const isAdmin = hasUserRole(userProfile, 'admin');
   const isOwner = hasUserRole(userProfile, 'owner') || hasUserRole(userProfile, 'param');
-  const isStaff = hasUserRole(userProfile, 'staff') || hasUserRole(userProfile, 'intern') || hasUserRole(userProfile, 'freelancer');
+  const isStaff =
+    hasUserRole(userProfile, 'staff') ||
+    hasUserRole(userProfile, 'intern') ||
+    hasUserRole(userProfile, 'freelancer') ||
+    hasUserRole(userProfile, 'employee');
   const canManage = isAdmin || isOwner;
 
   const currentUserId = userProfile.id || null;
@@ -110,7 +114,21 @@ export default function SchedulesModule({ userProfile }) {
     const nm = user.name || user.username || '';
     return `${nm} - ${idTxt}`.trim();
   };
-  const isAssignedToMe = (task) => toIdText(task.assignee) === toIdText(userProfile.id);
+  const isAssignedToMe = (task) => {
+    const myIds = new Set(
+      [userProfile?.userId, userProfile?.id, userProfile?.username]
+        .map(toIdText)
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean)
+    );
+    if (myIds.size === 0) return false;
+    const primary = toIdText(task?.assignee).trim().toLowerCase();
+    if (primary && myIds.has(primary)) return true;
+    if (Array.isArray(task?.assignedTo)) {
+      return task.assignedTo.some((a) => myIds.has(toIdText(a).trim().toLowerCase()));
+    }
+    return false;
+  };
 
   const toUiStatus = (s, task) => {
     if (task) return getTaskUiStatus(task);
@@ -1156,9 +1174,9 @@ export default function SchedulesModule({ userProfile }) {
             </p>
           </div>
         </div>
-        {canManage && (
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            {activeSegment === 'general' ? (
+        {canManage && activeSegment !== 'overview' && (
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            {activeSegment === 'general' && (
               <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
                 <DialogTrigger asChild>
                   <Button 
@@ -1316,7 +1334,17 @@ export default function SchedulesModule({ userProfile }) {
                   </form>
                 </DialogContent>
               </Dialog>
-            ) : null}
+            )}
+            {activeSegment === 'projects' && (
+              <Button
+                type="button"
+                onClick={() => handleOpenCreateProject()}
+                className="bg-[#087B55] hover:bg-[#075B43] text-white shadow-sm font-medium transition-all px-4 py-2 h-10 rounded-lg flex items-center justify-center gap-2 w-full sm:w-auto shrink-0"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Add Project</span>
+              </Button>
+            )}
           </div>
         )}
       </div>

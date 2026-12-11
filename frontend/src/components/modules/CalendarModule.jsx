@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
-import { useGetAllHolidays, useAddHoliday, useUpdateHoliday, useDeleteHoliday, useGetAllLeaveRequests, useGetUserLeaveRequests, useApplyLeave, useUpdateLeaveRequest, useGetAllUsers, useGetAllEvents, useAddEvent, useUpdateEvent, useDeleteEvent } from '../../hooks/useQueries';
+import { useGetAllHolidays, useAddHoliday, useUpdateHoliday, useDeleteHoliday, useGetAllLeaveRequests, useGetUserLeaveRequests, useApplyLeave, useUpdateLeaveRequest, useGetAllUsers, useGetAllEvents, useAddEvent, useUpdateEvent, useDeleteEvent, useGetCompanyInfo, useGetPayrollSettings, useGetUserAttendance } from '../../hooks/useQueries';
 import { useCustomAuth } from '../../hooks/useCustomAuth';
 import { useIsMobile } from '../../hooks/use-mobile';
 import { Button } from '@/components/ui/button';
@@ -42,6 +42,35 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
     return (usersQuery && usersQuery.length > 0) ? usersQuery : (initialUsers || []);
   }, [usersQuery, initialUsers]);
   const { data: events = [], isLoading: eventsLoading } = useGetAllEvents();
+  const { data: myAttendance = [] } = useGetUserAttendance((userProfile?.userId || userProfile?.id) || null);
+  const { data: companyInfo } = useGetCompanyInfo();
+  const { data: payrollSettings } = useGetPayrollSettings();
+
+  const myAttendanceByDate = useMemo(() => {
+    const map = new Map();
+    for (const att of (myAttendance || [])) {
+      const rawDate = String(att?.date || att?.checkIn || att?.createdAt || '').trim();
+      const iso = rawDate.length >= 10 ? rawDate.slice(0, 10) : '';
+      if (iso) map.set(iso, att);
+    }
+    return map;
+  }, [myAttendance]);
+
+  const weekOffDaysSet = useMemo(() => {
+    const explicitOff = companyInfo?.workPolicy?.weeklyOffDays || payrollSettings?.weeklyOffDays;
+    if (Array.isArray(explicitOff) && explicitOff.length > 0) {
+      return new Set(explicitOff.map(Number).filter((n) => !Number.isNaN(n)));
+    }
+    const wd = Number(payrollSettings?.workingDaysPerWeek ?? companyInfo?.workingDaysPerWeek ?? 6);
+    if (wd <= 5) return new Set([0, 6]); // Sunday & Saturday off
+    if (wd === 6) return new Set([0]); // Sunday off
+    return new Set();
+  }, [companyInfo, payrollSettings]);
+
+  const isWeekOffDate = useMemo(
+    () => (dateObj) => weekOffDaysSet.has(dateObj.getDay()),
+    [weekOffDaysSet]
+  );
   const addHoliday = useAddHoliday();
   const updateHoliday = useUpdateHoliday();
   const deleteHoliday = useDeleteHoliday();
@@ -158,10 +187,14 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
       let d = new Date(l.startDate);
       const end = new Date(l.endDate);
       while (d <= end) {
+        const iso = format(d, 'yyyy-MM-dd');
+        if (isWeekOffDate(d) || holidaySet.has(iso)) {
+          d = addDays(d, 1);
+          continue;
+        }
         const uid = toIdText(l.userId);
         const staff = users.find(u => toIdText(u.userId || u.id) === uid);
         const label = formatUserLabel(staff) || (l.displayId || l.userId);
-        const iso = format(d, 'yyyy-MM-dd');
         const item = {
           id: l.id,
           leave: l,
@@ -185,7 +218,7 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
       }
     }
     return map;
-  }, [isAdmin, leaveRequests, myLeaves, users]);
+  }, [isAdmin, leaveRequests, myLeaves, users, holidaySet, isWeekOffDate]);
 
   const pendingLeaveDays = useMemo(() => {
     const list = (isAdmin ? leaveRequests : myLeaves).filter(l => l.status === 'pending');
@@ -194,10 +227,14 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
       let d = new Date(l.startDate);
       const end = new Date(l.endDate);
       while (d <= end) {
+        const iso = format(d, 'yyyy-MM-dd');
+        if (isWeekOffDate(d) || holidaySet.has(iso)) {
+          d = addDays(d, 1);
+          continue;
+        }
         const uid = toIdText(l.userId);
         const staff = users.find(u => toIdText(u.userId || u.id) === uid);
         const label = formatUserLabel(staff) || (l.displayId || l.userId);
-        const iso = format(d, 'yyyy-MM-dd');
         const item = {
           id: l.id,
           leave: l,
@@ -221,7 +258,7 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
       }
     }
     return map;
-  }, [isAdmin, leaveRequests, myLeaves, users]);
+  }, [isAdmin, leaveRequests, myLeaves, users, holidaySet, isWeekOffDate]);
 
   const birthdayDays = useMemo(() => {
     const map = new Map();
@@ -607,6 +644,13 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
     setIsCellDialogOpen(true);
   };
 
+  useEffect(() => {
+    return () => {
+      setIsCellDialogOpen(false);
+      setSelectedCell(null);
+    };
+  }, []);
+
   const handleHolidaySubmit = async (e) => {
     e.preventDefault();
 
@@ -921,16 +965,34 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
 
                 <div className="grid grid-cols-7 gap-1 sm:gap-1.5 md:gap-2 w-full flex-1">
                 {monthMatrix.flat().map((cell, idx) => {
-                  const isToday = format(cell.date, 'yyyy-MM-dd') === format(new Date(), 'yyyy-MM-dd');
+                  const todayIso = format(new Date(), 'yyyy-MM-dd');
+                  const isToday = cell.iso === todayIso;
                   const hasBirthday = Boolean(cell.birthdayLabel);
                   const hasHoliday = Boolean(cell.isHoliday);
                   const hasEvent = Boolean(cell.hasEvent);
-                  const hasApprovedLeave = Boolean(cell.leaveName);
-                  const hasPendingLeave = Boolean(cell.pendingLeaveName);
-                  const dayOfWeek = cell.date.getDay();
-                  const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+                  const isSunday = isWeekOffDate(cell.date);
+                  const hasApprovedLeave = Boolean(cell.leaveName) && !isSunday && !hasHoliday;
+                  const hasPendingLeave = Boolean(cell.pendingLeaveName) && !isSunday && !hasHoliday;
+                  const myAtt = !isAdmin ? myAttendanceByDate.get(cell.iso) : null;
+                  const joinedIso = String(userProfile?.joiningDate || '').slice(0, 10);
+                  const isAfterJoining = !joinedIso || cell.iso >= joinedIso;
+                  const isExplicitAbsent = !isAdmin && myAtt && String(myAtt.status || '').toLowerCase() === 'absent' && !isSunday && !hasHoliday && !hasApprovedLeave;
+                  const isMissingPastWorkday = !isAdmin && cell.inMonth && isAfterJoining && cell.iso < todayIso && !isSunday && !hasHoliday && !hasApprovedLeave && !myAtt;
+                  const isAbsent = Boolean(isExplicitAbsent || isMissingPastWorkday);
+                  const isLate = !isAdmin && !isAbsent && !isSunday && !hasHoliday && !hasApprovedLeave && myAtt && (() => {
+                    const st = String(myAtt.status || '').toLowerCase();
+                    if (st === 'late') return true;
+                    const ci = myAtt.checkIn || myAtt.checkInTime;
+                    if (!ci || st === 'absent') return false;
+                    const d = new Date(ci);
+                    if (Number.isNaN(d.getTime())) return false;
+                    const [sh, sm] = String(payrollSettings?.checkInTime || '09:30').split(':').map(Number);
+                    const grace = Number(payrollSettings?.graceMinutes || 0);
+                    const cutoff = (Number.isNaN(sh) ? 9 : sh) * 60 + (Number.isNaN(sm) ? 30 : sm) + grace;
+                    return d.getHours() * 60 + d.getMinutes() > cutoff;
+                  })();
 
-                  // Build event badges list
+                  // Build event badges list (Approved Leave takes priority over Holiday/Sunday, matching Flutter app)
                   const events = [];
                   if (hasEvent) {
                     cell.eventsList?.forEach(e => {
@@ -952,6 +1014,15 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
                       className: 'bg-[#FEF9C3] text-[#854D0E] border-[#D4AF37]/60 dark:bg-[#3D310C]/90 dark:text-[#FFD700] dark:border-[#FFD700]/50 shadow-2xs'
                     });
                   }
+                  if (hasApprovedLeave) {
+                    events.push({
+                      type: 'approved',
+                      label: `Leave: ${cell.leaveName}`,
+                      title: `Approved Leave: ${cell.leaveName}`,
+                      icon: '🌴',
+                      className: 'bg-[#D1FAE5] text-[#065F46] border-[#059669]/30 dark:bg-emerald-950/80 dark:text-emerald-200 dark:border-emerald-500/60'
+                    });
+                  }
                   if (hasHoliday) {
                     events.push({
                       type: 'holiday',
@@ -961,13 +1032,22 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
                       className: 'bg-[#DBEAFE] text-[#1E40AF] border-[#2563EB]/30 dark:bg-blue-950/80 dark:text-blue-200 dark:border-blue-500/60'
                     });
                   }
-                  if (hasApprovedLeave) {
+                  if (isAbsent) {
                     events.push({
-                      type: 'approved',
-                      label: `Leave: ${cell.leaveName}`,
-                      title: `Approved Leave: ${cell.leaveName}`,
-                      icon: '🌴',
-                      className: 'bg-[#D1FAE5] text-[#065F46] border-[#059669]/30 dark:bg-emerald-950/80 dark:text-emerald-200 dark:border-emerald-500/60'
+                      type: 'absent',
+                      label: 'Absent',
+                      title: 'Absent',
+                      icon: '❌',
+                      className: 'bg-rose-100 text-rose-700 border-rose-300 dark:bg-rose-950/80 dark:text-rose-200 dark:border-rose-500/60 font-semibold'
+                    });
+                  }
+                  if (isLate) {
+                    events.push({
+                      type: 'late',
+                      label: 'Late',
+                      title: 'Late Arrival',
+                      icon: '⏰',
+                      className: 'bg-amber-100 text-amber-800 border-amber-400 dark:bg-amber-950/80 dark:text-amber-200 dark:border-amber-500/60 font-semibold'
                     });
                   }
                   if (hasPendingLeave) {
@@ -994,12 +1074,14 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
                         "rounded-xl p-1 sm:p-1.5 lg:p-2 min-h-[56px] sm:min-h-[64px] lg:min-h-[70px] xl:min-h-[74px] flex flex-col justify-between overflow-hidden relative cursor-pointer border transition-all text-left group",
                         !cell.inMonth && "opacity-30 bg-muted/10 border-[#DFE8EC]/40 dark:border-[#2A3D48]/40",
                         cell.inMonth && "bg-white dark:bg-[#15232D] border-[#DFE8EC] dark:border-[#2A3D48] hover:border-[#0D9488]/50 hover:shadow-xs",
-                        isWeekend && cell.inMonth && !hasBirthday && "bg-[#F4F8FA]/50 dark:bg-[#1D303B]/30",
+                        isSunday && cell.inMonth && !hasBirthday && !hasApprovedLeave && "bg-[#F4F8FA]/50 dark:bg-[#1D303B]/30",
                         hasBirthday && cell.inMonth && "border-[#D4AF37] dark:border-[#FFD700]/70 bg-gradient-to-b from-[#FFFDF0] to-[#FFF9DB]/80 dark:from-[#242010]/90 dark:to-[#181508] shadow-[0_0_12px_rgba(255,215,0,0.18)] dark:shadow-[0_0_16px_rgba(255,215,0,0.14)]",
                         hasEvent && !hasBirthday && cell.inMonth && "border-orange-400 dark:border-orange-500/70 bg-orange-50/35 dark:bg-[#2C1808]/40 shadow-[0_0_10px_rgba(249,115,22,0.15)]",
-                        hasHoliday && !hasBirthday && !hasEvent && cell.inMonth && "border-blue-300 dark:border-blue-500/50 bg-blue-50/20 dark:bg-blue-950/15",
-                        hasApprovedLeave && !hasBirthday && !hasHoliday && cell.inMonth && "border-emerald-300 dark:border-emerald-500/50 bg-emerald-50/20 dark:bg-emerald-950/15",
-                        hasPendingLeave && !hasBirthday && !hasHoliday && !hasApprovedLeave && cell.inMonth && "border-amber-300 dark:border-amber-500/50 bg-amber-50/20 dark:bg-amber-950/15",
+                        hasApprovedLeave && !hasBirthday && !hasEvent && cell.inMonth && "border-emerald-300 dark:border-emerald-500/50 bg-emerald-50/20 dark:bg-emerald-950/15",
+                        hasHoliday && !hasBirthday && !hasEvent && !hasApprovedLeave && cell.inMonth && "border-blue-300 dark:border-blue-500/50 bg-blue-50/20 dark:bg-blue-950/15",
+                        isAbsent && !hasBirthday && !hasEvent && !hasApprovedLeave && !hasHoliday && cell.inMonth && "border-rose-400 dark:border-rose-500/70 bg-rose-50/45 dark:bg-rose-950/30",
+                        isLate && !hasBirthday && !hasEvent && !hasApprovedLeave && !hasHoliday && !isAbsent && cell.inMonth && "border-amber-400 dark:border-amber-500/70 bg-amber-50/45 dark:bg-amber-950/30",
+                        hasPendingLeave && !hasBirthday && !hasHoliday && !hasApprovedLeave && !isAbsent && !isLate && cell.inMonth && "border-amber-300 dark:border-amber-500/50 bg-amber-50/20 dark:bg-amber-950/15",
                         isToday && "ring-2 ring-[#0D9488] ring-offset-1 ring-offset-background"
                       )}
                     >
@@ -1011,7 +1093,7 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
                             : hasBirthday && cell.inMonth
                             ? "h-5 w-5 sm:h-6 sm:w-6 rounded-md sm:rounded-lg bg-[#FEF9C3] dark:bg-[#78350F]/40 text-[#854D0E] dark:text-[#FFD700] font-black border border-[#D4AF37]/50 shadow-2xs group-hover:scale-105"
                             : cell.inMonth 
-                            ? (isWeekend ? "text-[#64748B] dark:text-[#A6B5C0]" : "text-[#172B3A] dark:text-[#E8F0F4] group-hover:scale-105") 
+                            ? (isSunday ? "text-[#64748B] dark:text-[#A6B5C0]" : "text-[#172B3A] dark:text-[#E8F0F4] group-hover:scale-105") 
                             : "text-muted-foreground/40"
                         )}>
                           {cell.date.getDate()}

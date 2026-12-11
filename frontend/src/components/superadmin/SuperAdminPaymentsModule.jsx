@@ -43,8 +43,11 @@ const DATE_PRESETS = [
   { value: 'custom', label: 'Custom Range' },
 ];
 
-export default function SuperAdminPaymentsModule() {
-  const [subTab, setSubTab] = useState('ledger'); // 'ledger' | 'plans'
+export default function SuperAdminPaymentsModule({ initialSubTab = 'ledger' }) {
+  const [subTab, setSubTab] = useState(initialSubTab); // 'ledger' | 'plans'
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
 
   // Ledger state
   const [data, setData] = useState(null);
@@ -164,33 +167,17 @@ export default function SuperAdminPaymentsModule() {
 
   return (
     <div className="space-y-5 pb-10">
-      {/* Sub-navigation inside Payments */}
+      {/* Standalone Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-xl border border-border bg-card p-1 shadow-xs">
-          <button
-            type="button"
-            onClick={() => setSubTab('ledger')}
-            className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors ${
-              subTab === 'ledger'
-                ? 'bg-[#DDF1E2] text-[#087A57] dark:bg-[#123A3C] dark:text-[#45CFC0]'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <CreditCard className="w-4 h-4" />
-            Revenue & Payments
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('plans')}
-            className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors ${
-              subTab === 'plans'
-                ? 'bg-[#DDF1E2] text-[#087A57] dark:bg-[#123A3C] dark:text-[#45CFC0]'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <Sliders className="w-4 h-4" />
-            Subscription Plans
-          </button>
+        <div className="flex items-center gap-2.5">
+          {subTab === 'ledger' ? (
+            <CreditCard className="w-5 h-5 text-[#087A57] dark:text-[#45CFC0]" />
+          ) : (
+            <Sliders className="w-5 h-5 text-[#087A57] dark:text-[#45CFC0]" />
+          )}
+          <h2 className="text-base font-bold text-foreground">
+            {subTab === 'ledger' ? 'Revenue & Payment Ledger' : 'Subscription Plans'}
+          </h2>
         </div>
 
         <Button

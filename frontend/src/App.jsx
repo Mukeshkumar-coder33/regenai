@@ -15,10 +15,10 @@ const SuperAdminDashboard = lazy(() => import('./pages/SuperAdminDashboard'));
 
 function PageLoader({ message = 'Loading...' }) {
   return (
-    <div className="flex h-screen items-center justify-center bg-background">
-      <div className="text-center">
-        <div className="mb-4 h-12 w-12 animate-spin rounded-full border-4 border-primary border-t-transparent mx-auto" />
-        <p className="text-muted-foreground">{message}</p>
+    <div className="flex h-screen w-full items-center justify-center bg-[#03141a] text-[#E2F1EC]">
+      <div className="text-center space-y-4 px-6">
+        <div className="h-12 w-12 animate-spin rounded-full border-4 border-[#10B981] border-t-transparent mx-auto" />
+        <p className="text-sm font-medium text-[#E2F1EC]">{message}</p>
       </div>
     </div>
   );
@@ -157,12 +157,7 @@ export default function App() {
   if (isInitializing) {
     return (
       <ThemeProvider attribute="class" forcedTheme={!hasToken ? 'dark' : undefined} defaultTheme="system" enableSystem>
-        <div className="flex h-screen items-center justify-center bg-background">
-          <div className="text-center">
-            <div className="mb-4 h-12 w-12 animate-spin rounded-full border-4 border-primary border-t-transparent mx-auto" />
-            <p className="text-muted-foreground">Initializing...</p>
-          </div>
-        </div>
+        <PageLoader message="Initializing..." />
         <Toaster />
       </ThemeProvider>
     );
@@ -197,12 +192,7 @@ export default function App() {
   if (profileLoading || (isAuthenticated && !isFetched)) {
     return (
       <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
-        <div className="flex h-screen items-center justify-center bg-background">
-          <div className="text-center">
-            <div className="mb-4 h-12 w-12 animate-spin rounded-full border-4 border-primary border-t-transparent mx-auto" />
-            <p className="text-muted-foreground">Loading profile...</p>
-          </div>
-        </div>
+        <PageLoader message="Loading workspace..." />
         <Toaster />
       </ThemeProvider>
     );

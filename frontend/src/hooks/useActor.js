@@ -454,7 +454,10 @@ export const createHttpActor = (identity) => {
 
   const getAuthToken = () => {
     try {
-      return localStorage.getItem('auth_token') || localStorage.getItem('sa_auth_token') || '';
+      const isSuperAdminPath = typeof window !== 'undefined' && window.location.pathname.startsWith('/superadmin');
+      return isSuperAdminPath
+        ? (localStorage.getItem('sa_auth_token') || localStorage.getItem('auth_token') || '')
+        : (localStorage.getItem('auth_token') || localStorage.getItem('sa_auth_token') || '');
     } catch {
       return '';
     }
@@ -950,7 +953,7 @@ export const createHttpActor = (identity) => {
     clearAllNotifications: async (userId) => {
         const idStr = typeof userId === 'string' ? userId : (userId?.toText ? userId.toText() : String(userId || ''));
         const url = idStr ? `${API_BASE}/notifications/user/${encodeURIComponent(idStr)}/clear-all` : `${API_BASE}/notifications/clear-all`;
-        return handleResponse(await fetch(url, {
+        return handleResponse(await apiFetch(url, {
             method: 'DELETE',
             headers
         }));

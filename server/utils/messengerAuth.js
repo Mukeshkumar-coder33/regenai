@@ -6,6 +6,7 @@ import Company from '../models/Company.js';
 const OWNER_ADMIN_ROLES = new Set(['owner', 'admin']);
 const EMPLOYEE_ROLES = new Set(['staff', 'intern', 'freelancer', 'employee']);
 export const REGEN_SUPPORT_NAME = 'REGEN-SUPPORT';
+export const REGEN_SUPPORT_ID = 'regen-support';
 
 export function normalizeRole(role) {
   return String(role || '').trim().toLowerCase();
@@ -32,16 +33,21 @@ export async function resolveMessengerActor(identifier, hintRole = null) {
   if (!id) return null;
 
   const normalizedHint = normalizeRole(hintRole);
+  const isSupportAlias = id.toLowerCase() === REGEN_SUPPORT_ID || id.toLowerCase() === 'regen_support';
 
-  // 1. If explicitly SuperAdmin (param), resolve from SuperAdmin collection first
-  if (normalizedHint === 'param') {
-    const sa = await SuperAdmin.findOne({
-      $or: [
-        { adminId: id },
-        { username: id },
-        ...(mongoose.isValidObjectId(id) ? [{ _id: new mongoose.Types.ObjectId(id) }] : [])
-      ]
-    }).lean();
+  // 1. If explicitly SuperAdmin (param) or official regen-support alias, resolve from SuperAdmin collection first
+  if (normalizedHint === 'param' || isSupportAlias) {
+    const saQuery = isSupportAlias
+      ? { status: { $ne: 'inactive' } }
+      : {
+          $or: [
+            { adminId: id },
+            { username: id },
+            { email: id.toLowerCase() },
+            ...(mongoose.isValidObjectId(id) ? [{ _id: new mongoose.Types.ObjectId(id) }] : [])
+          ]
+        };
+    const sa = await SuperAdmin.findOne(saQuery).lean();
     if (sa) {
       return {
         _id: sa._id?.toString() || '',
@@ -188,13 +194,16 @@ export function canCommunicate(actor, target, options = {}) {
     };
   }
 
-  // Company Owner / Admin communicating with Super Admin
+  // Company Owner / Admin / Employee communicating with official ReGen Support
   if (target.isSuperAdmin) {
     if (actor.isOwnerOrAdmin) {
       return { allowed: true, scope: 'superadmin_owners' };
     }
     if (allowEmployeeSupportCall && actor.isEmployee) {
       return { allowed: true, scope: 'company_support' };
+    }
+    if (actor.isEmployee) {
+      return { allowed: true, scope: 'superadmin_owners' };
     }
     return {
       allowed: false,
@@ -298,16 +307,17 @@ export async function getAuthorizedContacts(actor, onlineUserIds = new Set(), op
     : null;
 
   const toContactDto = (doc, isSa = false) => {
-    const uid = isSa ? doc.adminId : doc.userId;
+    const uid = isSa ? REGEN_SUPPORT_ID : doc.userId;
     const compObj = !isSa && doc.companyId && typeof doc.companyId === 'object' ? doc.companyId : null;
     const cid = compObj ? compObj._id?.toString() : (doc.companyId ? doc.companyId.toString() : null);
     const cname = isSa ? REGEN_SUPPORT_NAME : (compObj?.name || doc.company || '');
     return {
-      id: doc._id?.toString() || uid,
+      id: isSa ? REGEN_SUPPORT_ID : (doc._id?.toString() || uid),
       userId: uid,
-      username: doc.username || uid,
+      username: isSa ? REGEN_SUPPORT_ID : (doc.username || uid),
       name: isSa ? REGEN_SUPPORT_NAME : (doc.name || doc.username || uid),
       role: isSa ? 'param' : normalizeRole(doc.role),
+      isSupport: isSa,
       companyId: cid,
       company: cname,
       phone: doc.phone || '',
@@ -367,20 +377,22 @@ export async function getAuthorizedContacts(actor, onlineUserIds = new Set(), op
 
   const contacts = peers.map((u) => toContactDto(u, false));
 
-  // Company owners/admins can also message Super Admin (ReGen Support)
-  if (actor.isOwnerOrAdmin) {
+  // All company owners, admins, and employees can find the official regen-support contact
+  if (!actor.isSuperAdmin) {
+    const matchesSupportQuery =
+      !qRaw ||
+      REGEN_SUPPORT_NAME.toLowerCase().includes(qRaw.toLowerCase()) ||
+      REGEN_SUPPORT_ID.toLowerCase().includes(qRaw.toLowerCase()) ||
+      'support'.includes(qRaw.toLowerCase());
     const saQuery = {
       status: { $ne: 'inactive' },
-      ...(qRaw && !REGEN_SUPPORT_NAME.toLowerCase().includes(qRaw.toLowerCase()) ? searchFilter : {}),
+      ...(qRaw && !matchesSupportQuery ? searchFilter : {}),
     };
     const superAdmins = await SuperAdmin.find(saQuery)
       .select('_id adminId username name role phone email designation department avatar status lastActive')
       .lean();
     for (const sa of superAdmins) {
-      // Avoid duplicate self entry when the SuperAdmin owner account shares the same adminId
-      if (sa.adminId !== actor.userId) {
-        contacts.push(toContactDto(sa, true));
-      }
+      contacts.push(toContactDto(sa, true));
     }
   }
 

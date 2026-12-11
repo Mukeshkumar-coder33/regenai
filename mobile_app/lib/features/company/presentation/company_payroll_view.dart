@@ -17,15 +17,21 @@ import '../../dashboard/data/payroll_service.dart';
 class CompanyPayrollView extends StatefulWidget {
   final VoidCallback? onBack;
   final bool embedded;
+  final PayrollService? payrollService;
 
-  const CompanyPayrollView({super.key, this.onBack, this.embedded = true});
+  const CompanyPayrollView({
+    super.key,
+    this.onBack,
+    this.embedded = true,
+    this.payrollService,
+  });
 
   @override
   State<CompanyPayrollView> createState() => _CompanyPayrollViewState();
 }
 
 class _CompanyPayrollViewState extends State<CompanyPayrollView> {
-  final PayrollService _payrollService = PayrollService();
+  late final PayrollService _payrollService = widget.payrollService ?? PayrollService();
   final TextEditingController _searchCtrl = TextEditingController();
 
   late int _selectedYear;

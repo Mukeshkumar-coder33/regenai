@@ -58,6 +58,7 @@ import Company from './models/Company.js';
 import Task from './models/Task.js';
 import { isTaskExpired } from './controllers/taskController.js';
 import { authenticateUser } from './auth-integration/dualAuthService.js';
+import { closePgPool } from './auth-integration/pgClient.js';
 import { isPgConnected } from './auth-integration/pgClient.js';
 import { syncMongoUserToPg } from './auth-integration/pgSyncService.js';
 import { startDeletionSyncWorker } from './auth-integration/pgDeletionSyncService.js';
@@ -79,8 +80,29 @@ if (fcmBoot.configured) {
 const app = express();
 app.set('trust proxy', 1);
 const PORT = process.env.PORT || 5006;
-const DEFAULT_PASSWORD = process.env.DEFAULT_PASSWORD || '1234';
+const DEFAULT_PASSWORD = (process.env.DEFAULT_PASSWORD || '').trim();
 const SUPER_ADMIN_USERNAME = process.env.SUPER_ADMIN_USERNAME || 'Vyshwa';
+
+async function hasSuperAdminAccess(user) {
+  if (!user) return false;
+  if (String(user.role || '').toLowerCase() === 'param') return true;
+  const uid = String(user.userId || '').trim();
+  const uname = String(user.username || '').trim();
+  if (!uid && !uname) return false;
+  try {
+    const { default: SuperAdmin } = await import('./models/SuperAdmin.js');
+    const exists = await SuperAdmin.exists({
+      $or: [
+        ...(uid ? [{ adminId: uid }, { username: uid }] : []),
+        ...(uname ? [{ adminId: uname }, { username: uname }] : []),
+      ],
+      status: { $ne: 'inactive' },
+    });
+    return Boolean(exists);
+  } catch {
+    return false;
+  }
+}
 
 // === In-Memory System Log Buffer ===
 const MAX_LOG_ENTRIES = 500;
@@ -210,8 +232,9 @@ const upload = multer({
 async function seedSuperAdmin() {
   try {
     const targetUsername = (process.env.SUPER_ADMIN_USERNAME || 'Vyshwa').trim();
-    const targetPassword = (process.env.SUPER_ADMIN_PASSWORD || 'S@@ttv1k@').trim();
-    const pwdHash = await bcrypt.hash(targetPassword, 10);
+    const targetEmail = (process.env.SUPER_ADMIN_EMAIL || 'admin@krishub.in').trim().toLowerCase();
+    const targetPassword = (process.env.SUPER_ADMIN_PASSWORD || '').trim();
+    const pwdHash = targetPassword ? await bcrypt.hash(targetPassword, 10) : null;
 
     // 1. Ensure Super Admin's inbuild company exists
     let saCompany = await Company.findOne({ ownerId: targetUsername });
@@ -246,18 +269,22 @@ async function seedSuperAdmin() {
     }).select('+password');
 
     if (!superAdmin) {
-      superAdmin = await SuperAdmin.create({
-        adminId: targetUsername,
-        username: targetUsername,
-        password: pwdHash,
-        name: targetUsername,
-        role: 'param',
-        email: 'info@krishub.in',
-        phone: '9092024444',
-        avatar: '/assets/profiles/avatar-Vyshwa-1792750287056.png',
-        status: 'active'
-      });
-      pushLog('INFO', `Super Admin sector created with username: ${targetUsername}`);
+      if (!pwdHash) {
+        pushLog('WARN', 'SUPER_ADMIN_PASSWORD not set in environment; skipping SuperAdmin seed creation.');
+      } else {
+        superAdmin = await SuperAdmin.create({
+          adminId: targetUsername,
+          username: targetUsername,
+          password: pwdHash,
+          name: targetUsername,
+          role: 'param',
+          email: targetEmail,
+          phone: '9092024444',
+          avatar: '/assets/profiles/avatar-Vyshwa-1792750287056.png',
+          status: 'active'
+        });
+        pushLog('INFO', `Super Admin sector created with email: ${targetEmail}`);
+      }
     } else {
       let changed = false;
       if (superAdmin.username !== targetUsername || superAdmin.adminId !== targetUsername) {
@@ -265,15 +292,21 @@ async function seedSuperAdmin() {
         superAdmin.adminId = targetUsername;
         changed = true;
       }
-      const isMatch = superAdmin.password ? await bcrypt.compare(targetPassword, superAdmin.password) : false;
-      if (!isMatch) {
-        superAdmin.password = pwdHash;
-        superAdmin.tokenVersion = Number(superAdmin.tokenVersion || 0) + 1;
+      if (!superAdmin.email || superAdmin.email.toLowerCase() === 'info@krishub.in') {
+        superAdmin.email = targetEmail;
         changed = true;
+      }
+      if (targetPassword && pwdHash) {
+        const isMatch = superAdmin.password ? await bcrypt.compare(targetPassword, superAdmin.password) : false;
+        if (!isMatch) {
+          superAdmin.password = pwdHash;
+          superAdmin.tokenVersion = Number(superAdmin.tokenVersion || 0) + 1;
+          changed = true;
+        }
       }
       if (changed) {
         await superAdmin.save();
-        pushLog('INFO', `Super Admin sector synchronized from .env for "${targetUsername}"`);
+        pushLog('INFO', `Super Admin sector synchronized from .env for "${targetEmail}"`);
       }
     }
 
@@ -628,6 +661,7 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
     pushLog('AUTH', `User logged in: ${user.username}`, `role=${user.role}, portal=${portal}, source=${authResult.authSource}`);
 
     const token = authResult.token || signToken(user);
+    const canSwitchToSuperAdmin = await hasSuperAdminAccess(user);
     res.status(200).json({
       _id: user._id,
       userId: user.userId,
@@ -636,6 +670,7 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
       email: user.email || authResult.accountEmail || '',
       emailVerified: Boolean(user.emailVerified || !authResult.requiresEmailVerification),
       role: user.role,
+      canSwitchToSuperAdmin,
       companyId: user.companyId,
       company: user.company,
       avatar: user.avatar,
@@ -680,7 +715,7 @@ app.post('/api/auth/change-password', authLimiter, async (req, res) => {
     if (!ok) return res.status(401).json({ message: 'Invalid current password' });
 
     user.password = await bcrypt.hash(newPassword, 10);
-    user.mustChangePassword = newPassword === DEFAULT_PASSWORD;
+    user.mustChangePassword = Boolean(DEFAULT_PASSWORD && newPassword === DEFAULT_PASSWORD);
     user.tokenVersion = Number(user.tokenVersion || 0) + 1;
     user.resetTokenHash = undefined;
     user.resetTokenExpiresAt = undefined;
@@ -705,10 +740,13 @@ app.post('/api/auth/admin-reset-password', verifyToken, async (req, res) => {
   try {
     const adminId = String(req.user?.userId || '').trim();
     const targetIdentifier = String(req.body?.targetIdentifier || '').trim();
-    const newPassword = String(req.body?.newPassword || '') || DEFAULT_PASSWORD;
+    const newPassword = String(req.body?.newPassword || '').trim() || DEFAULT_PASSWORD;
 
     if (!adminId || !targetIdentifier) {
       return res.status(400).json({ message: 'Admin header and targetIdentifier are required' });
+    }
+    if (!newPassword || newPassword.length < 6) {
+      return res.status(400).json({ message: 'A new password of at least 6 characters is required' });
     }
 
     const admin = await User.findOne({ $or: [{ userId: adminId }, { username: adminId }] });
@@ -729,7 +767,7 @@ app.post('/api/auth/admin-reset-password', verifyToken, async (req, res) => {
     }
 
     target.password = await bcrypt.hash(newPassword, 10);
-    target.mustChangePassword = newPassword === DEFAULT_PASSWORD;
+    target.mustChangePassword = Boolean(DEFAULT_PASSWORD && newPassword === DEFAULT_PASSWORD);
     target.tokenVersion = Number(target.tokenVersion || 0) + 1;
     target.resetTokenHash = undefined;
     target.resetTokenExpiresAt = undefined;
@@ -740,7 +778,7 @@ app.post('/api/auth/admin-reset-password', verifyToken, async (req, res) => {
       console.warn('[AUTH-INTEGRATION] PG sync on admin password reset failed:', err.message);
     });
 
-    res.status(200).json({ message: `Password reset to "${newPassword}" successfully` });
+    res.status(200).json({ message: 'Password reset successfully' });
   } catch (e) {
     res.status(500).json({ message: e.message });
   }
@@ -812,7 +850,7 @@ app.post('/api/auth/reset-password', authLimiter, async (req, res) => {
     if (!user) return res.status(400).json({ message: 'Invalid or expired reset token' });
 
     user.password = await bcrypt.hash(newPassword, 10);
-    user.mustChangePassword = newPassword === DEFAULT_PASSWORD;
+    user.mustChangePassword = Boolean(DEFAULT_PASSWORD && newPassword === DEFAULT_PASSWORD);
     user.tokenVersion = Number(user.tokenVersion || 0) + 1;
     user.resetTokenHash = undefined;
     user.resetTokenExpiresAt = undefined;
@@ -1459,10 +1497,19 @@ app.post('/api/auth/switch-to-ems', async (req, res) => {
       ]
     }).select('+password');
 
-    const targetPassword = (process.env.SUPER_ADMIN_PASSWORD || 'S@@ttv1k@').trim();
-    const ownerPwdHash = await bcrypt.hash(targetPassword, 10);
+    const targetPassword = (process.env.SUPER_ADMIN_PASSWORD || '').trim();
+    const { default: SuperAdmin } = await import('./models/SuperAdmin.js');
+    const saAccount = await SuperAdmin.findOne({
+      $or: [{ adminId: req.user.userId }, { username: req.user.username }]
+    }).select('+password');
+    const ownerPwdHash = targetPassword
+      ? await bcrypt.hash(targetPassword, 10)
+      : (saAccount?.password || '');
 
     if (!companyOwner) {
+      if (!ownerPwdHash) {
+        return res.status(500).json({ message: 'Company owner account could not be initialized without configured credentials' });
+      }
       companyOwner = await User.create({
         userId: targetUsername,
         username: targetUsername,
@@ -1484,7 +1531,6 @@ app.post('/api/auth/switch-to-ems', async (req, res) => {
       }
     }
 
-    const { default: SuperAdmin } = await import('./models/SuperAdmin.js');
     await SuperAdmin.updateOne(
       { $or: [{ adminId: req.user.userId }, { username: req.user.username }] },
       { $inc: { tokenVersion: 1 } }
@@ -1494,6 +1540,7 @@ app.post('/api/auth/switch-to-ems', async (req, res) => {
       userId: companyOwner.userId,
       username: companyOwner.username,
       role: 'owner',
+      canSwitchToSuperAdmin: true,
       companyId: companyOwner.companyId,
       tokenVersion: companyOwner.tokenVersion
     });
@@ -1504,6 +1551,7 @@ app.post('/api/auth/switch-to-ems', async (req, res) => {
       username: companyOwner.username,
       name: companyOwner.name,
       role: 'owner',
+      canSwitchToSuperAdmin: true,
       companyId: companyOwner.companyId,
       company: companyOwner.company,
       avatar: companyOwner.avatar,
@@ -1518,22 +1566,27 @@ app.post('/api/auth/switch-to-ems', async (req, res) => {
 // Switch from Company Owner back to Super Admin console
 app.post('/api/auth/switch-to-superadmin', async (req, res) => {
   try {
-    const targetUsername = (process.env.SUPER_ADMIN_USERNAME || 'Vyshwa').trim();
-    const isSaUser = req.user?.username?.toLowerCase() === targetUsername.toLowerCase() ||
-                     req.user?.userId?.toLowerCase() === targetUsername.toLowerCase() ||
-                     req.user?.role === 'param';
+    const isSaUser = await hasSuperAdminAccess(req.user);
 
     if (!isSaUser) {
       return res.status(403).json({ message: 'Unauthorized to switch to Super Admin console' });
     }
 
+    const targetUsername = (req.user?.username || req.user?.userId || process.env.SUPER_ADMIN_USERNAME || '').trim();
+    const targetEmail = (process.env.SUPER_ADMIN_EMAIL || 'admin@krishub.in').trim().toLowerCase();
     const { default: SuperAdmin } = await import('./models/SuperAdmin.js');
     let sa = await SuperAdmin.findOne({
-      $or: [{ adminId: targetUsername }, { username: targetUsername }]
+      $or: [
+        ...(targetUsername ? [{ adminId: targetUsername }, { username: targetUsername }] : []),
+        { email: targetEmail }
+      ]
     });
 
     if (!sa) {
-      const targetPassword = (process.env.SUPER_ADMIN_PASSWORD || 'S@@ttv1k@').trim();
+      const targetPassword = (process.env.SUPER_ADMIN_PASSWORD || '').trim();
+      if (!targetPassword) {
+        return res.status(500).json({ message: 'Super Admin credentials are not configured on the server' });
+      }
       const pwdHash = await bcrypt.hash(targetPassword, 10);
       sa = await SuperAdmin.create({
         adminId: targetUsername,
@@ -1541,7 +1594,7 @@ app.post('/api/auth/switch-to-superadmin', async (req, res) => {
         password: pwdHash,
         name: targetUsername,
         role: 'param',
-        email: 'info@krishub.in',
+        email: targetEmail,
         phone: '9092024444',
         status: 'active'
       });
@@ -2044,15 +2097,35 @@ server.headersTimeout = 66000;
 initSocketIO(server);
 
 // Graceful shutdown
+let isShuttingDown = false;
 const shutdown = (signal) => {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
   pushLog('SYSTEM', `${signal} received — shutting down gracefully`);
-  server.close(() => {
-    mongoose.connection.close(false).then(() => process.exit(0));
+  server.close(async () => {
+    try {
+      await Promise.allSettled([
+        mongoose.connection.close(false),
+        closePgPool(),
+      ]);
+    } catch (_) {}
+    process.exit(0);
   });
-  setTimeout(() => process.exit(1), 10000); // force exit after 10s
+  setTimeout(() => process.exit(1), 10000).unref(); // force exit after 10s
 };
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('unhandledRejection', (reason) => {
+  const msg = reason instanceof Error ? reason.stack || reason.message : String(reason);
+  pushLog('ERROR', 'Unhandled Promise Rejection', msg);
+  console.error('[unhandledRejection]', msg);
+});
+process.on('uncaughtException', (err) => {
+  const msg = err instanceof Error ? err.stack || err.message : String(err);
+  pushLog('ERROR', 'Uncaught Exception — shutting down', msg);
+  console.error('[uncaughtException]', msg);
+  shutdown('uncaughtException');
+});
 
 server.on('error', (err) => {
   if (err.code === 'EADDRINUSE') {

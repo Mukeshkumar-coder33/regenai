@@ -42,12 +42,34 @@ export async function authenticateUser({ identifier, password, ipAddress = null,
   // ─────────────────────────────────────────────────────────────────────────────
   // 1. SUPER ADMIN / COMPANY OWNER CREDENTIAL CHECK (ENV ENFORCED)
   // ─────────────────────────────────────────────────────────────────────────────
-  const targetSaUsername = (process.env.SUPER_ADMIN_USERNAME || '').trim();
+  const targetSaUsername = (process.env.SUPER_ADMIN_USERNAME || 'Vyshwa').trim();
+  const targetSaEmail = (process.env.SUPER_ADMIN_EMAIL || 'admin@krishub.in').trim().toLowerCase();
   const targetSaPassword = (process.env.SUPER_ADMIN_PASSWORD || '').trim();
+
+  if (portalMode !== 'superadmin' && cleanId.toLowerCase() === targetSaEmail) {
+    const err = new Error('Super Admin must sign in through the Super Admin Portal.');
+    err.statusCode = 403;
+    err.code = 'WRONG_PORTAL_SUPERADMIN';
+    throw err;
+  }
+
+  const { default: SuperAdmin } = await import('../models/SuperAdmin.js');
+  let saPreloaded = null;
+  if (portalMode === 'superadmin') {
+    saPreloaded = await SuperAdmin.findOne({
+      $or: [
+        { email: cleanId.toLowerCase() },
+        { username: cleanId },
+        { adminId: cleanId },
+      ]
+    }).select('+password');
+  }
+
   const isSaIdentifier =
-    Boolean(targetSaUsername && targetSaPassword) &&
     portalMode === 'superadmin' &&
-    cleanId.toLowerCase() === targetSaUsername.toLowerCase();
+    (cleanId.toLowerCase() === targetSaEmail ||
+     (Boolean(targetSaUsername) && cleanId.toLowerCase() === targetSaUsername.toLowerCase()) ||
+     Boolean(saPreloaded));
 
   if (isSaIdentifier) {
     if (portalMode === 'employee') {
@@ -56,7 +78,10 @@ export async function authenticateUser({ identifier, password, ipAddress = null,
       err.code = 'WRONG_PORTAL_COMPANY';
       throw err;
     }
-    if (cleanPwd !== targetSaPassword) {
+
+    const envPwdMatch = Boolean(targetSaPassword) && cleanPwd === targetSaPassword;
+    const dbPwdMatch = saPreloaded?.password ? await bcrypt.compare(cleanPwd, saPreloaded.password) : false;
+    if (!envPwdMatch && !dbPwdMatch) {
       // Old password or wrong password must NEVER work
       const err = new Error('Invalid credentials');
       err.statusCode = 401;
@@ -82,15 +107,13 @@ export async function authenticateUser({ identifier, password, ipAddress = null,
       });
     }
 
-    const { default: SuperAdmin } = await import('../models/SuperAdmin.js');
-
     // ─────────────────────────────────────────────────────────────────────────
     // CASE A: LOGGING IN THROUGH SUPER ADMIN PORTAL
     // Returns isolated SuperAdmin record with role 'param'
     // ─────────────────────────────────────────────────────────────────────────
     if (portal === 'superadmin') {
-      let superAdmin = await SuperAdmin.findOne({
-        $or: [{ username: targetSaUsername }, { adminId: targetSaUsername }]
+      let superAdmin = saPreloaded || await SuperAdmin.findOne({
+        $or: [{ username: targetSaUsername }, { adminId: targetSaUsername }, { email: targetSaEmail }]
       }).select('+password');
 
       const pwdHash = await bcrypt.hash(cleanPwd, 10);
@@ -101,7 +124,7 @@ export async function authenticateUser({ identifier, password, ipAddress = null,
           password: pwdHash,
           name: targetSaUsername,
           role: 'param',
-          email: 'info@krishub.in',
+          email: targetSaEmail,
           phone: '9092024444',
           avatar: '',
           status: 'active'
@@ -111,6 +134,10 @@ export async function authenticateUser({ identifier, password, ipAddress = null,
         if (superAdmin.username !== targetSaUsername || superAdmin.adminId !== targetSaUsername) {
           superAdmin.username = targetSaUsername;
           superAdmin.adminId = targetSaUsername;
+          changed = true;
+        }
+        if (!superAdmin.email || superAdmin.email.toLowerCase() === 'info@krishub.in') {
+          superAdmin.email = targetSaEmail;
           changed = true;
         }
         const isHashMatch = superAdmin.password ? await bcrypt.compare(cleanPwd, superAdmin.password) : false;
@@ -127,8 +154,8 @@ export async function authenticateUser({ identifier, password, ipAddress = null,
       if (pgAvailable) {
         try {
           await query(
-            'UPDATE "AuthServiceAdmin" SET "passwordHash" = $1, "updatedAt" = NOW() WHERE LOWER("fullName") = LOWER($2) OR LOWER("fullName") = \'vyshwa\' OR LOWER("email") = \'info@krishub.in\'',
-            [pwdHash, targetSaUsername]
+            'UPDATE "AuthServiceAdmin" SET "passwordHash" = $1, "updatedAt" = NOW() WHERE LOWER("fullName") = LOWER($2) OR LOWER("email") = LOWER($3)',
+            [pwdHash, targetSaUsername, targetSaEmail]
           );
         } catch {}
       }

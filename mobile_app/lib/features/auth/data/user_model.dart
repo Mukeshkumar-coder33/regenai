@@ -22,6 +22,7 @@ class UserModel {
   final String? salary;
   final String? createdAt;
   final List<String> navSlots;
+  final bool canSwitchToSuperAdminFlag;
 
   const UserModel({
     required this.id,
@@ -44,6 +45,7 @@ class UserModel {
     this.salary,
     this.createdAt,
     this.navSlots = const [],
+    this.canSwitchToSuperAdminFlag = false,
   });
 
   /// Factory constructor to parse backend JSON response
@@ -72,6 +74,7 @@ class UserModel {
       navSlots: (json['navSlots'] is List)
           ? (json['navSlots'] as List).map((e) => e.toString()).toList()
           : const [],
+      canSwitchToSuperAdminFlag: json['canSwitchToSuperAdmin'] == true,
     );
   }
 
@@ -98,6 +101,7 @@ class UserModel {
       'salary': salary,
       'createdAt': createdAt,
       'navSlots': navSlots,
+      'canSwitchToSuperAdmin': canSwitchToSuperAdminFlag,
     };
   }
 
@@ -122,6 +126,7 @@ class UserModel {
     String? salary,
     String? createdAt,
     List<String>? navSlots,
+    bool? canSwitchToSuperAdminFlag,
   }) {
     return UserModel(
       id: id ?? this.id,
@@ -144,6 +149,8 @@ class UserModel {
       salary: salary ?? this.salary,
       createdAt: createdAt ?? this.createdAt,
       navSlots: navSlots ?? this.navSlots,
+      canSwitchToSuperAdminFlag:
+          canSwitchToSuperAdminFlag ?? this.canSwitchToSuperAdminFlag,
     );
   }
 
@@ -176,10 +183,7 @@ class UserModel {
       role.toLowerCase() == 'freelancer';
 
   /// Whether this user account is authorized to toggle into SuperAdmin console
-  bool get canSwitchToSuperAdmin =>
-      isSuperAdmin ||
-      username.toLowerCase() == 'vyshwa' ||
-      userId.toLowerCase() == 'vyshwa';
+  bool get canSwitchToSuperAdmin => isSuperAdmin || canSwitchToSuperAdminFlag;
 
   String? get companyName => company;
 

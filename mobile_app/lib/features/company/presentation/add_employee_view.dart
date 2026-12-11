@@ -751,9 +751,10 @@ class _AddEmployeeViewState extends State<AddEmployeeView> {
 
               // Device Gallery Option
               InkWell(
-                onTap: () {
+                onTap: () async {
                   Navigator.pop(ctx);
-                  _pickImageFromSource(ImageSource.gallery);
+                  await Future<void>.delayed(const Duration(milliseconds: 120));
+                  if (mounted) _pickImageFromSource(ImageSource.gallery);
                 },
                 borderRadius: BorderRadius.circular(14),
                 child: Container(
@@ -792,9 +793,10 @@ class _AddEmployeeViewState extends State<AddEmployeeView> {
 
               // Device Camera Option
               InkWell(
-                onTap: () {
+                onTap: () async {
                   Navigator.pop(ctx);
-                  _pickImageFromSource(ImageSource.camera);
+                  await Future<void>.delayed(const Duration(milliseconds: 120));
+                  if (mounted) _pickImageFromSource(ImageSource.camera);
                 },
                 borderRadius: BorderRadius.circular(14),
                 child: Container(

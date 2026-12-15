@@ -967,7 +967,7 @@ void main() {
       // Verified: Separate Page AddEmployeeView with website fields
       expect(find.text('Add New Employee'), findsOneWidget);
       expect(find.text('Aadhaar Number (12 Digits) *'), findsOneWidget);
-      expect(find.text('Staff ID / Principal ID *'), findsOneWidget);
+      expect(find.text('Employee ID (Auto-generated) *'), findsOneWidget);
       expect(find.text('First Name *'), findsOneWidget);
       expect(find.text('Register Employee'), findsOneWidget);
     });

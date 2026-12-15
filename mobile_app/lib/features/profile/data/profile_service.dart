@@ -72,6 +72,10 @@ class ProfileService {
     required String name,
     String? phone,
     String? email,
+    String? aadhaar,
+    String? dateOfBirth,
+    String? gender,
+    String? address,
     String? avatarBase64,
     String? password,
     String? currentPassword,
@@ -86,6 +90,18 @@ class ProfileService {
     }
     if (email != null) {
       payload['email'] = email.trim();
+    }
+    if (aadhaar != null) {
+      payload['aadhaar'] = aadhaar.trim();
+    }
+    if (dateOfBirth != null) {
+      payload['dateOfBirth'] = dateOfBirth.trim();
+    }
+    if (gender != null) {
+      payload['gender'] = gender.trim();
+    }
+    if (address != null) {
+      payload['address'] = address.trim();
     }
     if (avatarBase64 != null && avatarBase64.isNotEmpty) {
       payload['avatar'] = avatarBase64;

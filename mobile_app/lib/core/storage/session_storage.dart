@@ -4,6 +4,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../app/app_config.dart';
 import '../../features/auth/data/user_model.dart';
 
+/// Result of non-blocking background token verification.
+class SessionValidationResult {
+  final bool valid;
+  final bool unauthorized;
+
+  const SessionValidationResult({
+    required this.valid,
+    required this.unauthorized,
+  });
+}
+
 /// Secure Session Storage
 ///
 /// Persists JWT token, serialized user session, and issuing server URL locally.
@@ -67,31 +78,42 @@ class SessionStorage {
     return prefs.getString(_tokenKey);
   }
 
-  /// Validates the stored JWT token against the backend server.
-  ///
-  /// Returns `true` only when the backend responds with HTTP 200 to `GET /api/users/me`
-  /// using the stored token. Returns `false` for any network error, 401, 403, or other
-  /// non-200 response so the app does not silently accept expired/revoked tokens.
-  static Future<bool> validateTokenWithBackend({http.Client? client}) async {
+  /// Checks JWT `exp` claim locally without network access (< 1ms).
+  /// Returns `true` only when the token has a valid `exp` timestamp in the past.
+  static bool isTokenLocallyExpired(String token) {
+    try {
+      final parts = token.split('.');
+      if (parts.length != 3) return false;
+      final normalized = base64Url.normalize(parts[1]);
+      final payloadJson = utf8.decode(base64Url.decode(normalized));
+      final payload = jsonDecode(payloadJson);
+      if (payload is! Map) return false;
+      final exp = payload['exp'];
+      if (exp is num) {
+        final nowSeconds = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+        return nowSeconds >= exp.toInt();
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Validates the stored JWT token against the backend server and distinguishes
+  /// explicit rejection (401/403 or expired JWT) from transient offline/network errors.
+  static Future<SessionValidationResult> validateTokenWithBackendDetailed({
+    http.Client? client,
+  }) async {
     try {
       final token = await getToken();
-      if (token == null || token.isEmpty) return false;
+      if (token == null || token.isEmpty || isTokenLocallyExpired(token)) {
+        return const SessionValidationResult(valid: false, unauthorized: true);
+      }
 
       final serverUrl = AppConfig.activeBaseUrl;
       final c = client ?? http.Client();
       final shouldClose = client == null;
       try {
-        if (AppConfig.isCurrentlyUsingLocal) {
-          final healthRes = await c
-              .get(Uri.parse('$serverUrl/api/health'), headers: const {'Accept': 'application/json'})
-              .timeout(const Duration(seconds: 5));
-          if (healthRes.statusCode != 200) return false;
-          final healthBody = jsonDecode(healthRes.body);
-          if (healthBody is Map && healthBody['authServerReachable'] == false) {
-            return false;
-          }
-        }
-
         final url = Uri.parse('$serverUrl/api/users/me');
         final response = await c.get(
           url,
@@ -99,16 +121,32 @@ class SessionStorage {
             'Authorization': 'Bearer $token',
             'Accept': 'application/json',
           },
-        ).timeout(const Duration(seconds: 8));
+        ).timeout(const Duration(seconds: 6));
 
-        return response.statusCode == 200;
+        if (response.statusCode == 200) {
+          return const SessionValidationResult(valid: true, unauthorized: false);
+        }
+        if (response.statusCode == 401 || response.statusCode == 403) {
+          return const SessionValidationResult(valid: false, unauthorized: true);
+        }
+        return const SessionValidationResult(valid: false, unauthorized: false);
       } finally {
         if (shouldClose) c.close();
       }
     } catch (_) {
-      // Network error, timeout, or server unreachable — treat as unvalidated
-      return false;
+      // Network error, timeout, or offline — do not invalidate local session.
+      return const SessionValidationResult(valid: false, unauthorized: false);
     }
+  }
+
+  /// Validates the stored JWT token against the backend server.
+  ///
+  /// Returns `true` only when the backend responds with HTTP 200 to `GET /api/users/me`
+  /// using the stored token. Returns `false` for any network error, 401, 403, or other
+  /// non-200 response so the app does not silently accept expired/revoked tokens.
+  static Future<bool> validateTokenWithBackend({http.Client? client}) async {
+    final res = await validateTokenWithBackendDetailed(client: client);
+    return res.valid;
   }
 
   /// Clears stored credentials on logout or environment switch

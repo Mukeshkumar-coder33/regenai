@@ -118,6 +118,7 @@ export async function verifyOtp({ email, purpose, otp }) {
     email: cleanEmail,
     purpose,
     usedAt: null,
+    verifiedAt: null,
   }).sort({ createdAt: -1 });
 
   if (!record) {

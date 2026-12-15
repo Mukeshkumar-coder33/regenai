@@ -4,6 +4,7 @@ const conversationSchema = new mongoose.Schema({
   companyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Company', required: false, index: true },
   participants: [{ type: String, required: true }], // userId strings (2 for 1:1, 2+ for group)
   isGroup: { type: Boolean, default: false, index: true },
+  directKey: { type: String, unique: true, sparse: true },
   name: { type: String, default: '' },
   createdBy: { type: String, default: '' },
   scope: {

@@ -203,15 +203,20 @@ async function withCallTransitionLock(callId, task) {
   }
 }
 
-async function resolveDirectConversationId(userA, userB) {
+async function resolveDirectConversationId(userA, userB, options = {}) {
   try {
     const a = normalizeId(userA);
     const b = normalizeId(userB);
     if (!a || !b || a === b) return '';
-    const convo = await Conversation.findOne({
-      isGroup: false,
-      participants: { $all: [a, b] },
-    })
+    const participants = [a, b].sort();
+    const scopeHint = options.scope || ((options.callerRole === 'param' || options.recipientRole === 'param') ? 'superadmin_owners' : '');
+    const query = {
+      isGroup: { $ne: true },
+      participants: { $all: participants, $size: 2 },
+      ...(scopeHint ? { scope: scopeHint } : {}),
+    };
+    const convo = await Conversation.findOne(query)
+      .sort({ updatedAt: -1 })
       .select('_id')
       .lean();
     return convo?._id ? convo._id.toString() : '';
@@ -242,17 +247,35 @@ function computeCallDurationSeconds(call) {
 async function recordDirectCallHistoryMessage(call, status, roomsSet = null) {
   try {
     if (!call?.callId || !call?.callerId || !call?.recipientId) return null;
-    let conversationId = await resolveDirectConversationId(call.callerId, call.recipientId);
+    const isSaCall = call.callerRole === 'param' || call.recipientRole === 'param';
+    const scope = isSaCall ? 'superadmin_owners' : 'company';
+    const scopedCompanyId = scope === 'company' ? (call.companyId || null) : null;
+    let conversationId = await resolveDirectConversationId(call.callerId, call.recipientId, {
+      scope,
+      callerRole: call.callerRole,
+      recipientRole: call.recipientRole,
+    });
     if (!conversationId) {
       const a = normalizeId(call.callerId);
       const b = normalizeId(call.recipientId);
       if (!a || !b || a === b) return null;
-      const createdConvo = await Conversation.create({
-        isGroup: false,
-        participants: [a, b],
-        companyId: call.companyId || null,
-      });
-      conversationId = createdConvo._id.toString();
+      const participants = [a, b].sort();
+      const directKey = `${scope}:${scopedCompanyId ? String(scopedCompanyId) : 'global'}:${participants.join('|')}`;
+      const upsertedConvo = await Conversation.findOneAndUpdate(
+        { directKey },
+        {
+          $setOnInsert: {
+            ...(scopedCompanyId ? { companyId: scopedCompanyId } : {}),
+            participants,
+            isGroup: false,
+            directKey,
+            scope,
+            createdBy: a,
+          },
+        },
+        { upsert: true, new: true }
+      );
+      conversationId = upsertedConvo._id.toString();
     }
 
     const mediaType = call.mediaType === 'video' ? 'video' : 'voice';
@@ -275,12 +298,12 @@ async function recordDirectCallHistoryMessage(call, status, roomsSet = null) {
     const existing = await DirectMessage.findOne({ clientMessageId }).lean();
     if (existing) return existing;
 
-    const msg = await DirectMessage.findOneAndUpdate(
+    const upsertRes = await DirectMessage.findOneAndUpdate(
       { clientMessageId },
       {
         $setOnInsert: {
           conversationId,
-          companyId: call.companyId || null,
+          companyId: scopedCompanyId,
           senderId: call.callerId,
           senderName: call.callerName || 'Someone',
           content,
@@ -301,8 +324,12 @@ async function recordDirectCallHistoryMessage(call, status, roomsSet = null) {
           readBy: [call.callerId],
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, new: true, includeResultMetadata: true }
     );
+    const msg = upsertRes?.value || upsertRes;
+    if (upsertRes?.lastErrorObject?.updatedExisting === true) {
+      return msg;
+    }
 
     const serializedMsg = msg?.toObject ? msg.toObject() : { ...msg };
     serializedMsg.conversationId = conversationId;
@@ -350,7 +377,7 @@ async function recordMeetingHistoryMessage(meeting) {
       const clientMessageId = `call-event-${meeting.meetingId}`;
       const existing = await DirectMessage.findOne({ clientMessageId }).lean();
       if (existing) return existing;
-      const msg = await DirectMessage.findOneAndUpdate(
+      const upsertRes = await DirectMessage.findOneAndUpdate(
         { clientMessageId },
         {
           $setOnInsert: {
@@ -368,8 +395,12 @@ async function recordMeetingHistoryMessage(meeting) {
             readBy: [meeting.hostId],
           },
         },
-        { upsert: true, new: true }
+        { upsert: true, new: true, includeResultMetadata: true }
       );
+      const msg = upsertRes?.value || upsertRes;
+      if (upsertRes?.lastErrorObject?.updatedExisting === true) {
+        return msg;
+      }
       const userIds = Array.from(meeting.allowedUserIds || []);
       const roomSets = await Promise.all(userIds.map((uid) => resolveUserRooms(uid)));
       const allRooms = new Set();

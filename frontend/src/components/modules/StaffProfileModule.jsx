@@ -138,6 +138,11 @@ export default function StaffProfileModule({ userProfile }) {
   useEffect(() => {
     if (userProfile.name !== undefined) setName(userProfile.name || '');
     if (userProfile.gender !== undefined) setGender(userProfile.gender || 'Male');
+    if (userProfile.contact !== undefined || userProfile.phone !== undefined) {
+      setContact(userProfile.contact || userProfile.phone || '');
+    }
+    if (userProfile.aadhaar !== undefined) setAadhaar(userProfile.aadhaar || '');
+    if (userProfile.address !== undefined) setAddress(userProfile.address || '');
     if (userProfile.dateOfBirth !== undefined) {
       const normalizedDob = normalizeDateForInput(userProfile.dateOfBirth);
       setDateOfBirth(normalizedDob);
@@ -154,7 +159,7 @@ export default function StaffProfileModule({ userProfile }) {
     } else if (userProfile.age !== undefined) {
       setAge(userProfile.age?.toString() || '');
     }
-  }, [userProfile.name, userProfile.gender, userProfile.dateOfBirth, userProfile.age]);
+  }, [userProfile.name, userProfile.gender, userProfile.contact, userProfile.phone, userProfile.aadhaar, userProfile.address, userProfile.dateOfBirth, userProfile.age]);
 
   useEffect(() => {
     if (userProfile.avatar) {

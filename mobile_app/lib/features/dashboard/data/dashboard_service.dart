@@ -173,6 +173,30 @@ class DashboardService {
     }
   }
 
+  /// Fetch next auto-generated unique Employee ID (/api/users/next-emp-id)
+  Future<String> fetchNextEmployeeId({String? companyId}) async {
+    final headers = await _getHeaders();
+    final queryParams = <String, String>{};
+    if (companyId != null && companyId.trim().isNotEmpty) {
+      queryParams['companyId'] = companyId.trim();
+    }
+    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/users/next-emp-id')
+        .replace(queryParameters: queryParams.isEmpty ? null : queryParams);
+
+    try {
+      final res = await _client
+          .get(url, headers: headers)
+          .timeout(const Duration(seconds: 8));
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        return data['empId']?.toString().trim() ?? '';
+      }
+      return '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   /// Create new user / employee (/api/users)
   Future<UserModel> createUser(Map<String, dynamic> userData) async {
     final headers = await _getHeaders();

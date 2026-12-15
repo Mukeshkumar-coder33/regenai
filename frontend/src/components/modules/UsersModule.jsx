@@ -9,7 +9,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Plus, Pencil, Trash2, Camera, KeyRound, Filter, Users, Calendar, Eye, Upload } from 'lucide-react';
+import { Plus, Pencil, Trash2, Camera, KeyRound, Filter, Users, Calendar, Eye, EyeOff, Upload, UserRound } from 'lucide-react';
 import { toast } from 'sonner';
 import { useIsMobile } from '../../hooks/use-mobile';
 import { useScrollPagination } from '../../hooks/useScrollPagination';
@@ -40,14 +40,16 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
+  const [showPassword, setShowPassword] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState('');
+  const [loadingEmpId, setLoadingEmpId] = useState(false);
   const videoRef = useRef(null);
   const cameraStreamRef = useRef(null);
   const [formData, setFormData] = useState({
     principalId: '',
     username: '',
-    password: '1234',
+    password: '',
     aadhaar: '',
     firstName: '',
     lastName: '',
@@ -276,6 +278,23 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
     }
   };
 
+  const fetchNextEmpId = async () => {
+    setLoadingEmpId(true);
+    try {
+      const res = await authFetch('/api/users/next-emp-id');
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.empId) {
+          setFormData((prev) => ({ ...prev, principalId: data.empId }));
+        }
+      }
+    } catch {
+      // Backend will still auto-generate on submit if needed
+    } finally {
+      setLoadingEmpId(false);
+    }
+  };
+
   const handleOpenDialog = (user) => {
     if (user) {
       setEditingUser(user);
@@ -307,7 +326,7 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
       setFormData({
         principalId: '',
         username: '',
-        password: '1234',
+        password: '',
         aadhaar: '',
         firstName: '',
         lastName: '',
@@ -324,6 +343,7 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
         email: '',
       });
       setPreviewUrl(''); // will show Camera icon until gender selected
+      fetchNextEmpId();
     }
     setIsDialogOpen(true);
   };
@@ -403,19 +423,11 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
   const handleSubmit = async (e) => {
     e.preventDefault();
 
-    if (!editingUser) {
-      const loginId = formData.principalId.trim();
-      if (!loginId) {
-        toast.error('Staff ID is required');
-        return;
-      }
-    }
-
-    if (!editingUser) {
+    if (!editingUser && formData.principalId.trim()) {
       const trimmed = formData.principalId.trim();
-      // Format validation: 3 letters, hyphen, numbers (e.g., KCT-20251001)
+      // Format validation: 3 letters, hyphen, numbers (e.g., KRI-001)
       if (!/^[A-Za-z]{3}-\d+$/.test(trimmed)) {
-        toast.error('Staff ID must be in format ABC-12345678 (3 letters, hyphen, numbers)');
+        toast.error('Staff ID must be in format ABC-001 (3 letters, hyphen, numbers)');
         return;
       }
     }
@@ -423,6 +435,11 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
     // Profile picture validation (mandatory)
     if (!formData.avatar) {
       toast.error('Profile picture is mandatory. Please upload an image.');
+      return;
+    }
+
+    if (!editingUser && (!formData.password || formData.password.trim().length < 6)) {
+      toast.error('Please enter an initial password (minimum 6 characters)');
       return;
     }
 
@@ -437,6 +454,13 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
       return;
     }
 
+    // Contact Number validation (mandatory)
+    const cleanPhone = (formData.phone || '').trim().replace(/[\s-]/g, '');
+    if (!cleanPhone || !/^\+?[0-9]{10,14}$/.test(cleanPhone)) {
+      toast.error('Please enter a valid Contact Number (10-14 digits)');
+      return;
+    }
+
     // Helper to create a fake principal object for custom IDs
     const createPrincipalFromInput = (input) => {
       const trimmed = input.trim();
@@ -448,7 +472,10 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
 
     try {
       const user = {
-        userId: editingUser ? (editingUser.userId || editingUser.id) : createPrincipalFromInput(formData.principalId),
+        userId: editingUser
+          ? (editingUser.userId || editingUser.id)
+          : (formData.principalId.trim() ? createPrincipalFromInput(formData.principalId) : undefined),
+        ...(!editingUser ? { autoGenerateId: true } : {}),
         ...(editingUser && formData.username?.trim() ? { username: formData.username.trim() } : {}),
         password: formData.password || undefined,
         aadhaar: aadhaarDigits,
@@ -465,7 +492,7 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
         age: formData.dateOfBirth ? computeAge(formData.dateOfBirth) : undefined,
         gender: formData.gender || undefined,
         address: formData.address || undefined,
-        phone: formData.phone || undefined,
+        phone: cleanPhone,
         email: formData.email ? formData.email.trim().toLowerCase() : undefined,
       };
 
@@ -555,16 +582,24 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
               </DialogTitle>
             </DialogHeader>
             <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="flex flex-col items-center gap-3">
-                <div className="relative">
-                  <div className={`h-20 w-20 md:h-24 md:w-24 rounded-full overflow-hidden border-2 ${previewUrl ? 'border-primary' : 'border-destructive/60'} bg-muted flex items-center justify-center`}>
-                    {previewUrl ? (
-                      <img src={previewUrl} alt="Preview" className="h-full w-full object-cover" />
+              <div className="flex flex-col items-center gap-3 rounded-xl border border-[#DFE8EC] dark:border-[#2A3D48] bg-[#F8FAFB] dark:bg-[#101D26]/60 p-4">
+                <div className="relative flex justify-center">
+                  <div
+                    className={`h-20 w-20 md:h-24 md:w-24 rounded-full overflow-hidden flex items-center justify-center transition-all ${
+                      previewUrl && previewUrl.trim()
+                        ? 'border-2 border-[#0D9488] shadow-sm bg-white dark:bg-[#15232D]'
+                        : 'border-2 border-dashed border-[#0D9488]/45 bg-[#ECFDF5]/70 dark:bg-[#0D9488]/10'
+                    }`}
+                  >
+                    {previewUrl && previewUrl.trim() ? (
+                      <img
+                        src={previewUrl}
+                        alt=""
+                        onError={() => setPreviewUrl('')}
+                        className="h-full w-full object-cover"
+                      />
                     ) : (
-                      <div className="h-full w-full flex flex-col items-center justify-center bg-muted text-muted-foreground gap-1 p-1">
-                        <Camera className="h-6 w-6 text-destructive/80" />
-                        <span className="text-[9px] text-center font-semibold text-destructive leading-tight">Photo Required *</span>
-                      </div>
+                      <UserRound className="h-10 w-10 text-[#0D9488]/70" strokeWidth={1.6} />
                     )}
                   </div>
                   <Input
@@ -578,9 +613,9 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <Label
                     htmlFor="avatar-upload"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-muted/60 hover:bg-muted text-xs font-medium cursor-pointer transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D5E2E8] dark:border-[#2A3D48] bg-white dark:bg-[#15232D] hover:bg-[#F1F5F8] dark:hover:bg-[#1C2F3B] text-xs font-medium cursor-pointer transition-colors"
                   >
-                    <Upload className="h-3.5 w-3.5" />
+                    <Upload className="h-3.5 w-3.5 text-[#0D9488]" />
                     <span>Choose from Gallery</span>
                   </Label>
                   <Button
@@ -588,25 +623,30 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
                     variant="outline"
                     size="sm"
                     onClick={openCameraCapture}
-                    className="h-7 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5"
+                    className="h-8 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 border-[#D5E2E8] dark:border-[#2A3D48]"
                   >
-                    <Camera className="h-3.5 w-3.5" />
+                    <Camera className="h-3.5 w-3.5 text-[#0D9488]" />
                     <span>Take Photo with Camera</span>
                   </Button>
                 </div>
-                <span className="text-[11px] font-medium text-destructive">Profile Photo *</span>
+                <span className="text-xs font-medium text-muted-foreground text-center">
+                  Profile Photo <span className="text-destructive">*</span>
+                </span>
               </div>
               {!editingUser && (
                 <div className="space-y-2">
-                  <Label htmlFor="principalId">Staff ID *</Label>
+                  <Label htmlFor="principalId">Staff ID (Auto-generated) *</Label>
                   <Input
                     id="principalId"
                     tabIndex={1}
                     value={formData.principalId}
-                    onChange={(e) => setFormData({ ...formData, principalId: e.target.value })}
-                    placeholder="e.g., KCT-20251001"
-                    required
+                    readOnly
+                    className="bg-muted/60 font-mono font-semibold cursor-not-allowed"
+                    placeholder={loadingEmpId ? 'Generating ID...' : 'Auto-generated (e.g., KRI-001)'}
                   />
+                  <p className="text-[11px] text-muted-foreground">
+                    Uniquely generated from your company name
+                  </p>
                 </div>
               )}
               {/* Aadhaar — mandatory, placed before name fields */}
@@ -648,15 +688,28 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
                 {!editingUser && (
                   <div className="space-y-2 md:col-span-2">
                     <Label htmlFor="password">Password <span className="text-red-500">*</span></Label>
-                    <Input
-                      id="password"
-                      tabIndex={4}
-                      type="password"
-                      value={formData.password}
-                      onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                      disabled
-                    />
-                    <p className="text-xs text-muted-foreground">Default password is 1234. User must change after first login.</p>
+                    <div className="relative">
+                      <Input
+                        id="password"
+                        tabIndex={4}
+                        type={showPassword ? 'text' : 'password'}
+                        value={formData.password}
+                        onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                        placeholder="Enter initial password (min 6 characters)"
+                        minLength={6}
+                        required
+                        className="pr-10"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                    <p className="text-xs text-muted-foreground">Enter an initial password (minimum 6 characters).</p>
                   </div>
                 )}
               </div>
@@ -757,7 +810,7 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="phone">Contact Number</Label>
+                  <Label htmlFor="phone">Contact Number *</Label>
                   <Input
                     id="phone"
                     tabIndex={12}
@@ -765,6 +818,7 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
                     value={formData.phone}
                     onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                     placeholder="e.g. +91 98765 43210"
+                    required
                   />
                 </div>
                 <div className="space-y-2">

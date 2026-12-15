@@ -31,13 +31,14 @@ class _SplashScreenState extends State<SplashScreen>
   late final Animation<double> _fadeAnimation;
   late final Animation<double> _scaleAnimation;
   late final Animation<double> _progressAnimation;
+  bool _hasNavigated = false;
 
   @override
   void initState() {
     super.initState();
     _animController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1400),
+      duration: const Duration(milliseconds: 500),
     );
 
     _fadeAnimation = CurvedAnimation(
@@ -64,21 +65,22 @@ class _SplashScreenState extends State<SplashScreen>
   }
 
   Future<void> _checkInitialRoute() async {
-    await AppConfig.initCustomUrl(autoProbe: false);
-
-    if (widget.onInitializationComplete == null && AppConfig.isCompanyServer) {
-      final prodHealth = await AppConfig.verifyProductionHealth();
-      if (!prodHealth.ok) {
-        _routeAfterSplash(null, initialError: prodHealth.message);
-        return;
-      }
+    if (!AppConfig.isInitialized) {
+      await AppConfig.initCustomUrl(autoProbe: false);
     }
 
     final savedUser = await SessionStorage.getUserSession();
 
     if (savedUser != null && savedUser.token.isNotEmpty) {
-      // 1. Ensure the session was issued by the currently selected backend.
-      await AppConfig.ensureReadyForRequest();
+      // 1. Fast local JWT expiry check (< 1ms) before showing any protected UI.
+      if (SessionStorage.isTokenLocallyExpired(savedUser.token)) {
+        await CommunicationCoordinator.instance.shutdownOnLogout();
+        await SessionStorage.clearSession();
+        _routeAfterSplash(null);
+        return;
+      }
+
+      // 2. Ensure the session was issued by the currently selected backend/environment.
       final matchesServer = await SessionStorage.isSessionValidForCurrentServer();
       if (!matchesServer) {
         await CommunicationCoordinator.instance.shutdownOnLogout();
@@ -87,29 +89,23 @@ class _SplashScreenState extends State<SplashScreen>
         return;
       }
 
-      // 2. Validate the JWT with the backend before allowing home-page access.
-      //    This rejects: expired tokens, revoked tokens, deleted-user tokens,
-      //    tokens restored by Android Auto Backup, and tokens issued by a different
-      //    backend instance.
-      final isBackendValid = await SessionStorage.validateTokenWithBackend();
-      if (!isBackendValid) {
-        await CommunicationCoordinator.instance.shutdownOnLogout();
-        await SessionStorage.clearSession();
-        _routeAfterSplash(null);
-        return;
-      }
-
+      // Navigate immediately with the locally verified session; backend token
+      // verification & Socket.IO/FCM run in the background on DashboardScreen.
       _routeAfterSplash(savedUser);
       return;
     }
 
-    // No saved session: navigate straight to LoginScreen without blocking on LAN probe.
+    // No saved session: navigate straight to LoginScreen without blocking on network.
     AppConfig.resolveBestBackend();
     _routeAfterSplash(null);
   }
 
   void _routeAfterSplash(UserModel? savedUser, {String? initialError}) {
-    if (!mounted) return;
+    if (!mounted || _hasNavigated) return;
+    _hasNavigated = true;
+    debugPrint(
+      '[Startup] splash_to_route=${StartupMetrics.elapsedMs}ms authenticated=${savedUser != null}',
+    );
 
     if (widget.onInitializationComplete != null) {
       if (_animController.isAnimating) _animController.stop();

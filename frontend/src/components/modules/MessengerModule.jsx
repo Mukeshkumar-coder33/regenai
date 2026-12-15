@@ -645,7 +645,11 @@ export default function MessengerModule({ userProfile }) {
     const s = getSocket();
     s?.on('connect', joinTeam);
     return () => {
-      getSocket()?.off('connect', joinTeam);
+      const cur = getSocket();
+      cur?.off('connect', joinTeam);
+      if (cur && cur.connected) {
+        cur.emit('team:leave-channel', {});
+      }
     };
   }, [chatMode]);
 

@@ -409,7 +409,7 @@ export default function EmployeeProfileDialog({
     <Dialog open={open} onOpenChange={(val) => !val && onClose()}>
       <DialogContent
         showCloseButton={false}
-        className="max-w-5xl lg:max-w-6xl w-full p-0 overflow-hidden bg-[#FFFFFF] dark:bg-[#0D2028] border-[#D5E5D7] dark:border-[#203A42] text-foreground rounded-2xl shadow-2xl max-h-[92vh] flex flex-col focus:outline-none"
+        className="max-w-5xl lg:max-w-6xl w-full p-0 overflow-hidden bg-[#FFFFFF] dark:bg-[#0D2028] border-[#D5E5D7] dark:border-[#203A42] text-foreground rounded-2xl shadow-2xl h-[88vh] max-h-[92vh] flex flex-col focus:outline-none"
       >
         <DialogHeader className="sr-only">
           <DialogTitle>Employee Profile: {empName}</DialogTitle>
@@ -502,7 +502,7 @@ export default function EmployeeProfileDialog({
                 className="gap-1.5 rounded-xl border-[#D5E5D7] dark:border-[#203A42] bg-background dark:bg-[#10252D] text-muted-foreground hover:text-foreground dark:hover:text-[#E8F0F4] hover:bg-secondary dark:hover:bg-[#142E35] transition-colors cursor-pointer text-xs font-semibold shadow-2xs"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to Dashboard</span>
+                <span>Back</span>
               </Button>
               <Button
                 variant="ghost"
@@ -535,10 +535,10 @@ export default function EmployeeProfileDialog({
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
                   className={cn(
-                    'flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap',
+                    'flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap border',
                     isActive
-                      ? 'bg-primary/10 dark:bg-[#123A3C] text-primary dark:text-[#45CFC0] border border-primary/20 dark:border-[#176B68] shadow-2xs'
-                      : 'text-muted-foreground dark:text-[#A8BAC3] hover:text-foreground dark:hover:text-[#E8F0F4] hover:bg-secondary/60 dark:hover:bg-[#142E35]'
+                      ? 'bg-primary/10 dark:bg-[#123A3C] text-primary dark:text-[#45CFC0] border-primary/20 dark:border-[#176B68] shadow-2xs'
+                      : 'border-transparent text-muted-foreground dark:text-[#A8BAC3] hover:text-foreground dark:hover:text-[#E8F0F4] hover:bg-secondary/60 dark:hover:bg-[#142E35]'
                   )}
                 >
                   <Icon className={cn('w-4 h-4', isActive ? 'text-primary dark:text-[#45CFC0]' : 'text-muted-foreground dark:text-[#688A84]')} />
@@ -562,10 +562,10 @@ export default function EmployeeProfileDialog({
         </div>
 
         {/* 3. SCROLLABLE TAB CONTENT BODY */}
-        <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6 scrollbar-thin">
+        <div className="flex-1 overflow-y-auto [scrollbar-gutter:stable] p-5 sm:p-6 space-y-6 scrollbar-thin">
           {/* TAB 1: OVERVIEW */}
           {activeTab === 'overview' && (
-            <div className="space-y-6 animate-in fade-in-50 duration-200">
+            <div className="space-y-6">
               {/* Top 4 Summary Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {/* Attendance Card */}
@@ -849,7 +849,7 @@ export default function EmployeeProfileDialog({
 
           {/* TAB 2: ATTENDANCE DETAILS */}
           {activeTab === 'attendance' && (
-            <div className="space-y-5 animate-in fade-in-50 duration-200">
+            <div className="space-y-5">
               {/* Header and Filter */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-secondary/30 dark:bg-[#10252D] p-4 rounded-xl border border-[#D5E5D7] dark:border-[#203A42]">
                 <div>

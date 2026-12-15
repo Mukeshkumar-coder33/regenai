@@ -43,7 +43,7 @@ export async function syncMongoUserToPg(mongoUser, rawPassword = null) {
 
     // Split name into firstName and lastName
     const fullName = String(mongoUser.name || mongoUser.username || 'User').trim();
-    const parts = fullName.split(' ');
+    const parts = fullName.split(/\s+/);
     const firstName = parts[0] || 'User';
     const lastName = parts.slice(1).join(' ') || '';
 
@@ -67,6 +67,11 @@ export async function syncMongoUserToPg(mongoUser, rawPassword = null) {
       role: mongoUser.role || 'staff',
       email: email,
       phone: phone,
+      aadhaar: mongoUser.aadhaar || null,
+      dateOfBirth: mongoUser.dateOfBirth || null,
+      age: mongoUser.age ?? null,
+      gender: mongoUser.gender || null,
+      address: mongoUser.address || null,
       syncedFrom: 'mern',
       syncedAt: new Date().toISOString()
     };
@@ -176,8 +181,8 @@ export async function syncMongoUserToPg(mongoUser, rawPassword = null) {
         `INSERT INTO "User" 
           (id, email, phone, "passwordHash", "firstName", "lastName", "extraData", "isEmailVerified", "isPhoneVerified", "isBlocked", "createdAt", "updatedAt") 
          VALUES 
-          ($1, $2, $3, $4, $5, $6, $7, false, false, $8, NOW(), NOW())`,
-        [pgUserId, safeEmail, safePhone, passwordHash, firstName, lastName, JSON.stringify(extraData), isInactive]
+          ($1, $2, $3, $4, $5, $6, $7, $8, false, $9, NOW(), NOW())`,
+        [pgUserId, safeEmail, safePhone, passwordHash, firstName, lastName, JSON.stringify(extraData), Boolean(mongoUser.emailVerified), isInactive]
       );
     }
 

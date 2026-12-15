@@ -590,10 +590,18 @@ export const createHttpActor = (identity) => {
       }
     },
     saveCallerUserProfile: async (profile) => {
-      // Resolve stored staff ID first
-      const users = await handleResponse(await apiFetch(`${API_BASE}/users`, { headers }));
-      const existing = users.find((u) => u.userId === principalId || u.username === principalId) || users.find((u) => u.username === profile.username);
-      const resolvedId = existing ? existing.userId : principalId;
+      // Resolve caller userId from /api/users/me (works for Owner, Admin, Employee, and SuperAdmin)
+      let resolvedId = principalId;
+      try {
+        const meRes = await apiFetch(`${API_BASE}/users/me`, { headers });
+        if (meRes.ok) {
+          const meData = await meRes.json();
+          if (meData?.userId) resolvedId = meData.userId;
+        }
+      } catch (_) {}
+      const resolvedRole = typeof profile.role === 'string'
+        ? profile.role
+        : (profile.role && typeof profile.role === 'object' ? Object.keys(profile.role)[0] : undefined);
       const user = {
         id: resolvedId,
         username: profile.username,
@@ -603,7 +611,7 @@ export const createHttpActor = (identity) => {
         dateOfBirth: profile.dateOfBirth,
         gender: profile.gender,
         aadhaar: profile.aadhaar,
-        role: Object.keys(profile.role)[0] || 'freelancer', // simplistic role mapping
+        ...(resolvedRole ? { role: resolvedRole } : {}),
         email: profile.email,
         phone: profile.contact,
         department: profile.department,
@@ -614,11 +622,10 @@ export const createHttpActor = (identity) => {
         avatar: profile.avatar,
         address: profile.address
       };
-      
-      // Update only; do not create new users on profile save
-      const target = await apiFetch(`${API_BASE}/users/${resolvedId}`, { headers });
+
+      const target = await apiFetch(`${API_BASE}/users/${encodeURIComponent(resolvedId)}`, { headers });
       if (target.ok) {
-         return handleResponse(await apiFetch(`${API_BASE}/users/${resolvedId}`, {
+         return handleResponse(await apiFetch(`${API_BASE}/users/${encodeURIComponent(resolvedId)}`, {
              method: 'PUT',
              headers,
              body: JSON.stringify(user)

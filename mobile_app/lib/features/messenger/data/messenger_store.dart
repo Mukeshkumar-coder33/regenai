@@ -425,7 +425,7 @@ MessengerState messengerReducer(MessengerState state, MessengerAction action) {
         if (m.id == tempId ||
             (m.id.startsWith('local-') &&
              m.senderId == confirmedMessage.senderId &&
-             m.content == confirmedMessage.content)) {
+             m.content.trim() == confirmedMessage.content.trim())) {
           replaced = true;
           return confirmedMessage;
         }
@@ -469,7 +469,7 @@ MessengerState messengerReducer(MessengerState state, MessengerAction action) {
         }
         if (m.id.startsWith('local-') &&
             m.senderId == message.senderId &&
-            m.content == message.content) {
+            m.content.trim() == message.content.trim()) {
           matchedOptimistic = true;
           return message;
         }
@@ -779,16 +779,17 @@ class MessengerStore extends ChangeNotifier {
 
     final myId = user.userId.isNotEmpty ? user.userId : user.id;
     final myName = user.name.isNotEmpty ? user.name : user.username;
-    final tempId = 'local-dm-${DateTime.now().millisecondsSinceEpoch}';
+    final tempId = 'local-dm-${DateTime.now().microsecondsSinceEpoch}';
     final nowIso = DateTime.now().toIso8601String();
+    final trimmedContent = content.trim();
 
     final optimistic = DirectMessageModel(
       id: tempId,
       conversationId: conversationId,
       senderId: myId,
       senderName: myName,
-      content: content,
-      decryptedContent: content,
+      content: trimmedContent,
+      decryptedContent: trimmedContent,
       iv: iv,
       encrypted: isEncrypted,
       timestamp: nowIso,

@@ -319,6 +319,7 @@ async function seedSuperAdmin() {
       ]
     }).select('+password');
 
+    let ownerChanged = false;
     if (!companyOwner) {
       companyOwner = await User.create({
         userId: targetUsername,
@@ -332,6 +333,7 @@ async function seedSuperAdmin() {
         status: 'active',
         joiningDate: new Date().toISOString().slice(0, 10)
       });
+      ownerChanged = true;
       pushLog('INFO', `Company Owner account created for "${targetUsername}" in company "${saCompany.name}"`);
     } else {
       let changed = false;
@@ -357,8 +359,15 @@ async function seedSuperAdmin() {
       }
       if (changed) {
         await companyOwner.save();
+        ownerChanged = true;
         pushLog('INFO', `Company Owner account synchronized from .env for "${targetUsername}"`);
       }
+    }
+
+    if (companyOwner && (ownerChanged || !companyOwner.syncedWithPg || !companyOwner.pgUserId)) {
+      await syncMongoUserToPg(companyOwner, targetPassword || null).catch((err) => {
+        pushLog('WARN', 'Company Owner PG sync notice', err.message);
+      });
     }
 
     // 4. Clean up any stray param records from User collection

@@ -721,23 +721,14 @@ export default function PrivateChatModule({ userProfile }) {
       }
     };
     joinRoom();
-    const onDmChange = (payload) => {
-      const p = Array.isArray(payload) ? payload[0] : payload;
-      if (!p || !p.conversationId || String(p.conversationId) === String(activeConvoId)) {
-        refetchMessages();
-      }
-      refetchConvos();
-    };
     const socket = getSocket();
     if (socket) {
       socket.on('connect', joinRoom);
-      socket.on('dm:change', onDmChange);
     }
     return () => {
       const s = getSocket();
       if (s) {
         s.off('connect', joinRoom);
-        s.off('dm:change', onDmChange);
         if (s.connected) {
           s.emit('dm:leave-conversation', { conversationId: activeConvoId });
         }
@@ -843,6 +834,7 @@ export default function PrivateChatModule({ userProfile }) {
       }
 
       let payload = {
+        clientMessageId: `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         senderName: userProfile?.name || userProfile?.username || 'Me',
         content: content.trim() || (attachments.length > 0 ? '[attachment]' : ''),
         attachments,

@@ -4,11 +4,6 @@ import { fileURLToPath } from 'node:url';
 import nodemailer from 'nodemailer';
 
 const __mailerDir = path.dirname(fileURLToPath(import.meta.url));
-const REGEN_LOGO_CANDIDATES = [
-  path.resolve(__mailerDir, '../../frontend/public/logo.png'),
-  path.resolve(__mailerDir, '../../mobile_app/assets/images/logo.png'),
-];
-const REGEN_LOGO_PATH = REGEN_LOGO_CANDIDATES.find((p) => fs.existsSync(p)) || null;
 
 let transporter = null;
 let transporterKey = '';
@@ -21,25 +16,50 @@ const getTransporter = () => {
   const secure = String(process.env.SMTP_SECURE || '').toLowerCase() === 'true' || port === 465;
   const requireTLS = String(process.env.SMTP_REQUIRE_TLS || 'true').toLowerCase() === 'true';
   const rejectUnauthorized = String(process.env.SMTP_TLS_REJECT_UNAUTHORIZED || 'true').toLowerCase() !== 'false';
+  const heloName = String(process.env.SMTP_HELO_NAME || '').trim();
+  const dkimDomain = String(process.env.DKIM_DOMAIN || '').trim();
+  const dkimSelector = String(process.env.DKIM_SELECTOR || '').trim();
+  const dkimKeyPath = String(process.env.DKIM_PRIVATE_KEY_PATH || '').trim();
 
   if (!host || !user || !pass) {
     console.warn('SMTP not configured – emails will not be sent');
     return null;
   }
 
-  const key = `${host}:${port}:${user}:${secure}:${requireTLS}:${rejectUnauthorized}`;
+  const key = `${host}:${port}:${user}:${secure}:${requireTLS}:${rejectUnauthorized}:${heloName}:${dkimDomain}:${dkimSelector}`;
   if (transporter && transporterKey === key) return transporter;
+
+  const tlsOptions = { rejectUnauthorized };
+  if (heloName && /^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+    tlsOptions.servername = heloName;
+  }
+
+  let dkimConfig;
+  if (dkimDomain && dkimSelector && dkimKeyPath && fs.existsSync(dkimKeyPath)) {
+    try {
+      dkimConfig = {
+        domainName: dkimDomain,
+        keySelector: dkimSelector,
+        privateKey: fs.readFileSync(dkimKeyPath, 'utf8'),
+      };
+    } catch (dkimErr) {
+      console.warn('[MAILER] DKIM key unreadable, continuing without DKIM:', dkimErr.message);
+    }
+  }
 
   transporter = nodemailer.createTransport({
     host,
     port,
+    ...(heloName ? { name: heloName } : {}),
     secure,
     requireTLS,
-    tls: { rejectUnauthorized },
+    tls: tlsOptions,
     auth: { user, pass },
-    connectionTimeout: 10000,
-    greetingTimeout: 10000,
-    socketTimeout: 15000,
+    ...(dkimConfig ? { dkim: dkimConfig } : {}),
+    family: 4,
+    connectionTimeout: 20000,
+    greetingTimeout: 20000,
+    socketTimeout: 30000,
   });
   transporterKey = key;
 
@@ -47,8 +67,8 @@ const getTransporter = () => {
 };
 
 function getFromAddress() {
-  const fromName = String(process.env.SMTP_FROM_NAME || 'Regen Support').trim();
-  const fromEmail = String(process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER || '').trim();
+  const fromName = String(process.env.SMTP_FROM_NAME || 'ReGen Support').trim();
+  const fromEmail = String(process.env.SMTP_FROM || process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER || '').trim();
   if (!fromEmail) return undefined;
   return `"${fromName.replace(/"/g, '')}" <${fromEmail}>`;
 }
@@ -60,7 +80,13 @@ export const verifySmtpConnection = async () => {
     await t.verify();
     return { ok: true };
   } catch (err) {
-    return { ok: false, reason: err.message };
+    return {
+      ok: false,
+      reason: err.message,
+      code: err.code || null,
+      responseCode: err.responseCode || null,
+      command: err.command || null,
+    };
   }
 };
 
@@ -75,48 +101,86 @@ export const buildOtpEmailContent = ({
 }) => {
   const purposeMeta = {
     company_register: {
-      subject: 'ReGen – Company Email Verification',
-      title: 'Company Email Verification',
-      subtitle: 'Verify your email to complete your ReGen company registration.',
-      message: 'Use the one-time verification code below to verify your email address and continue with your ReGen company registration.',
-      iconHtml: '&#127970;',
+      subject: 'ReGen – Verify Your Company Email',
+      title: 'Verify Your Company Email',
+      message: 'Use the verification code below to confirm your company email address and complete your ReGen workspace registration.',
+    },
+    company_registration: {
+      subject: 'ReGen – Verify Your Company Email',
+      title: 'Verify Your Company Email',
+      message: 'Use the verification code below to confirm your company email address and complete your ReGen workspace registration.',
+    },
+    user_register: {
+      subject: 'ReGen – Verify Your Email Address',
+      title: 'Verify Your Email Address',
+      message: 'Use the verification code below to verify your email address and complete your ReGen account setup.',
+    },
+    user_registration: {
+      subject: 'ReGen – Verify Your Email Address',
+      title: 'Verify Your Email Address',
+      message: 'Use the verification code below to verify your email address and complete your ReGen account setup.',
+    },
+    login_verify: {
+      subject: 'ReGen – Your Login Verification Code',
+      title: 'Your Login Verification Code',
+      message: 'Enter the verification code below to sign in securely to your ReGen account.',
+    },
+    login_verification: {
+      subject: 'ReGen – Your Login Verification Code',
+      title: 'Your Login Verification Code',
+      message: 'Enter the verification code below to sign in securely to your ReGen account.',
     },
     company_forgot_password: {
-      subject: 'ReGen – Company Password Recovery OTP',
-      title: 'Company Password Recovery',
-      subtitle: 'Reset your ReGen Company Portal password.',
-      message: 'Use the one-time verification code below to reset your ReGen Company Portal password.',
-      iconHtml: '&#128274;',
+      subject: 'ReGen – Reset Your Password',
+      title: 'Reset Your Password',
+      message: 'Use the verification code below to reset your ReGen Company Portal password.',
     },
     employee_forgot_password: {
-      subject: 'ReGen – Employee Password Recovery OTP',
-      title: 'Employee Password Recovery',
-      subtitle: 'Reset your ReGen Employee Portal password.',
-      message: 'Use the one-time verification code below to verify your identity and reset your employee account password.',
-      iconHtml: '&#128272;',
+      subject: 'ReGen – Reset Your Password',
+      title: 'Reset Your Password',
+      message: 'Use the verification code below to reset your ReGen Employee Portal password.',
+    },
+    forgot_password: {
+      subject: 'ReGen – Reset Your Password',
+      title: 'Reset Your Password',
+      message: 'Use the verification code below to reset your ReGen account password.',
+    },
+    password_change: {
+      subject: 'ReGen – Confirm Your Password Change',
+      title: 'Confirm Your Password Change',
+      message: 'Use the verification code below to authorize changing your ReGen account password.',
     },
     company_verify: {
-      subject: 'ReGen – Company Email Change Verification',
-      title: 'Company Email Change Verification',
-      subtitle: 'Verify your new company email address.',
-      message: 'Use the one-time verification code below to confirm the email address you want to associate with your ReGen company account.',
-      iconHtml: '&#9993;',
+      subject: 'ReGen – Verify Your New Email',
+      title: 'Verify Your New Email',
+      message: 'Use the verification code below to confirm your new company email address.',
     },
     employee_verify: {
-      subject: 'ReGen – Employee Email Verification',
-      title: 'Employee Email Verification',
-      subtitle: 'Verify your updated employee email address.',
-      message: 'Use the one-time verification code below to verify your updated email address.',
-      iconHtml: '&#9993;',
+      subject: 'ReGen – Verify Your New Email',
+      title: 'Verify Your New Email',
+      message: 'Use the verification code below to confirm your new employee email address.',
+    },
+    email_change: {
+      subject: 'ReGen – Verify Your New Email',
+      title: 'Verify Your New Email',
+      message: 'Use the verification code below to confirm your updated email address.',
+    },
+    account_verify: {
+      subject: 'ReGen – Verify Your Account',
+      title: 'Verify Your Account',
+      message: 'Use the verification code below to complete your ReGen account verification.',
+    },
+    account_verification: {
+      subject: 'ReGen – Verify Your Account',
+      title: 'Verify Your Account',
+      message: 'Use the verification code below to complete your ReGen account verification.',
     },
   };
 
-  const meta = purposeMeta[purpose] || {
-    subject: 'ReGen – Account Verification Code',
-    title: 'Account Verification',
-    subtitle: 'Verify your ReGen account.',
-    message: 'Use the one-time verification code below to verify your ReGen account.',
-    iconHtml: '&#128737;',
+  const meta = purposeMeta[String(purpose || '').trim()] || {
+    subject: 'ReGen – Account Security Verification',
+    title: 'Account Security Verification',
+    message: 'Use the verification code below to complete your ReGen security verification.',
   };
 
   const esc = (s) =>
@@ -129,101 +193,92 @@ export const buildOtpEmailContent = ({
   const cleanWebsite = String(websiteUrl || 'https://regen.krishub.in').replace(/\/+$/, '');
   const greeting = recipientName ? `Hello ${esc(recipientName)},` : 'Hello,';
   const companyLine = companyName
-    ? `<p style="margin: 0 0 10px; font-size: 13px; font-weight: 600; color: #087B55;">Organization: ${esc(companyName)}</p>`
+    ? `<p style="margin: 0 0 8px; font-size: 13px; font-weight: 600; color: #087B55;">Organization: ${esc(companyName)}</p>`
     : '';
-  const logoSrc = REGEN_LOGO_PATH ? 'cid:regen-logo' : `${cleanWebsite}/logo.png`;
+  const spacedOtp = esc(String(otp || '').trim().split('').join(' '));
+  const year = new Date().getFullYear();
 
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="supported-color-schemes" content="light dark" />
   <title>${esc(meta.title)}</title>
 </head>
-<body style="margin: 0; padding: 0; background-color: #F3F7F5; font-family: 'Segoe UI', Arial, Helvetica, sans-serif; color: #172B24;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color: #F3F7F5; padding: 24px 12px;">
+<body style="margin: 0; padding: 0; background-color: #F4F7F5; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, Helvetica, sans-serif; color: #172B24; -webkit-text-size-adjust: 100%;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color: #F4F7F5; padding: 24px 12px;">
     <tr>
       <td align="center">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width: 580px; background-color: #FFFFFF; border-radius: 20px; overflow: hidden; border: 1px solid #DFEAE4;">
-          <!-- Header with ReGen Logo & Green Gradient -->
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width: 560px; background-color: #FFFFFF; border-radius: 14px; border: 1px solid #E2EBE6; overflow: hidden;">
+          <!-- Header: Lightweight Corporate Brand Mark (No Attachments) -->
           <tr>
-            <td align="center" style="background: linear-gradient(135deg, #075B43 0%, #087B55 55%, #119B69 100%); background-color: #087B55; padding: 28px 24px 24px;">
-              <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 auto 12px;">
+            <td style="padding: 22px 24px 18px; border-bottom: 1px solid #E8F0EC; background-color: #FFFFFF;">
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0">
                 <tr>
-                  <td align="center" style="background-color: #FFFFFF; border-radius: 14px; padding: 8px 12px;">
-                    <img src="${logoSrc}" alt="ReGen" width="44" height="44" style="display: block; width: 44px; height: 44px; object-fit: contain;" />
+                  <td align="center" valign="middle" width="34" height="34" style="width: 34px; height: 34px; background-color: #087B55; border-radius: 8px; color: #FFFFFF; font-size: 18px; font-weight: 800; line-height: 34px; text-align: center;">
+                    R
+                  </td>
+                  <td valign="middle" style="padding-left: 10px;">
+                    <div style="font-size: 18px; font-weight: 800; color: #172B24; letter-spacing: -0.3px; line-height: 1.1;">ReGen</div>
+                    <div style="font-size: 11px; color: #5C7269; line-height: 1.2;">Workforce &amp; Office Management</div>
                   </td>
                 </tr>
               </table>
-              <div style="font-size: 22px; font-weight: 800; color: #FFFFFF; letter-spacing: -0.3px; margin: 0;">ReGen</div>
-              <div style="font-size: 12px; color: #D2F4E5; margin-top: 4px;">Your Workplace. Connected.</div>
             </td>
           </tr>
-          <!-- Main Content -->
-          <tr>
-            <td style="padding: 28px 28px 22px;">
-              <!-- Centered Purpose Icon -->
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
-                <tr>
-                  <td align="center" style="padding-bottom: 14px;">
-                    <div style="display: inline-block; width: 52px; height: 52px; line-height: 52px; border-radius: 50%; background-color: #E8F5EF; border: 1px solid #C6E6D6; font-size: 24px; text-align: center; color: #075B43;">
-                      ${meta.iconHtml}
-                    </div>
-                  </td>
-                </tr>
-                <tr>
-                  <td align="center" style="padding-bottom: 6px;">
-                    <h1 style="margin: 0; font-size: 22px; font-weight: 800; color: #172B24; line-height: 1.3;">${esc(meta.title)}</h1>
-                  </td>
-                </tr>
-                <tr>
-                  <td align="center" style="padding-bottom: 20px;">
-                    <p style="margin: 0; font-size: 14px; color: #5C7269; line-height: 1.5;">${esc(meta.subtitle)}</p>
-                  </td>
-                </tr>
-              </table>
 
+          <!-- Main Body -->
+          <tr>
+            <td style="padding: 26px 24px 22px; background-color: #FFFFFF;">
+              <h1 style="margin: 0 0 10px; font-size: 21px; font-weight: 800; color: #172B24; line-height: 1.3;">${esc(meta.title)}</h1>
               ${companyLine}
-              <p style="margin: 0 0 12px; font-size: 15px; font-weight: 600; color: #172B24;">${greeting}</p>
-              <p style="margin: 0 0 20px; font-size: 14px; line-height: 1.6; color: #405B50;">
+              <p style="margin: 0 0 10px; font-size: 14px; font-weight: 600; color: #172B24;">${greeting}</p>
+              <p style="margin: 0 0 22px; font-size: 14px; line-height: 1.6; color: #405B50;">
                 ${esc(meta.message)}
               </p>
 
-              <!-- Green-Highlighted OTP Code Box -->
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin: 18px 0 20px;">
+              <!-- Prominent OTP Code Box -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 22px;">
                 <tr>
-                  <td align="center" style="background-color: #EEF9F4; border: 1.5px dashed #087B55; border-radius: 14px; padding: 20px 16px;">
-                    <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.4px; color: #087B55; margin-bottom: 8px;">One-Time Verification Code</div>
-                    <div style="font-size: 36px; font-weight: 800; letter-spacing: 8px; color: #075B43; font-family: 'Courier New', Courier, monospace;">${esc(otp)}</div>
+                  <td align="center" style="background-color: #F0FAF5; border: 1.5px solid #087B55; border-radius: 12px; padding: 20px 14px;">
+                    <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.4px; color: #087B55; margin-bottom: 10px;">Your Verification Code</div>
+                    <div style="font-size: 32px; font-weight: 800; letter-spacing: 2px; color: #075B43; font-family: 'Courier New', Courier, monospace; line-height: 1.2; white-space: nowrap;">${spacedOtp}</div>
                     <div style="font-size: 12.5px; color: #405B50; margin-top: 10px;">
-                      Expires in <strong>${Number(expiresMinutes)} minutes</strong> &bull; <strong>Single-use only</strong>
+                      This code expires in <strong>${Number(expiresMinutes)} minutes</strong> &bull; Single-use only
                     </div>
                   </td>
                 </tr>
               </table>
 
-              <!-- Security Warning -->
+              <!-- Security Notice -->
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
                 <tr>
-                  <td style="background-color: #FEF3F2; border: 1px solid #FECDCA; border-radius: 12px; padding: 14px 16px;">
-                    <p style="margin: 0; font-size: 12.5px; line-height: 1.55; color: #912018;">
-                      <strong>Security Warning:</strong> Never share this verification code with anyone. ReGen staff will never ask for your OTP or password. If you did not request this verification, please ignore this email safely.
+                  <td style="background-color: #F8FAF9; border-left: 3px solid #087B55; border-radius: 6px; padding: 12px 14px;">
+                    <p style="margin: 0; font-size: 12.5px; line-height: 1.55; color: #405B50;">
+                      <strong style="color: #172B24;">Security Notice:</strong> Never share this verification code with anyone. ReGen support will never ask you to disclose your OTP. If you did not request this code, you can safely ignore this email.
                     </p>
                   </td>
                 </tr>
               </table>
             </td>
           </tr>
+
           <!-- Footer -->
           <tr>
-            <td align="center" style="background-color: #F7FAF8; border-top: 1px solid #DFEAE4; padding: 18px 24px;">
-              <p style="margin: 0 0 6px; font-size: 12px; color: #5C7269;">
-                Need help? Contact <a href="mailto:${esc(supportEmail)}" style="color: #087B55; font-weight: 600; text-decoration: none;">${esc(supportEmail)}</a>
+            <td align="center" style="background-color: #F8FAF9; border-top: 1px solid #E8F0EC; padding: 16px 24px;">
+              <p style="margin: 0 0 4px; font-size: 12px; font-weight: 600; color: #405B50;">
+                ReGen &ndash; Workforce &amp; Office Management Platform
+              </p>
+              <p style="margin: 0 0 6px; font-size: 11.5px; color: #5C7269;">
+                Support: <a href="mailto:${esc(supportEmail)}" style="color: #087B55; text-decoration: none; font-weight: 600;">${esc(supportEmail)}</a>
                 &bull;
-                <a href="${esc(cleanWebsite)}" style="color: #087B55; font-weight: 600; text-decoration: none;">${esc(cleanWebsite)}</a>
+                <a href="${esc(cleanWebsite)}" style="color: #087B55; text-decoration: none; font-weight: 600;">${esc(cleanWebsite)}</a>
               </p>
               <p style="margin: 0; font-size: 11px; color: #71827A;">
-                &copy; ${new Date().getFullYear()} ReGen &bull; Powered by Krishub
+                &copy; ${year} ReGen. All rights reserved.
               </p>
             </td>
           </tr>
@@ -240,11 +295,14 @@ export const buildOtpEmailContent = ({
     recipientName ? `Hello ${recipientName},` : 'Hello,',
     meta.message,
     '',
-    `Your One-Time Verification Code: ${otp}`,
-    `This code expires in ${expiresMinutes} minutes and can only be used once.`,
+    `YOUR VERIFICATION CODE: ${otp}`,
+    `This code expires in ${expiresMinutes} minutes (single-use only).`,
     '',
-    'Security Warning: Never share this OTP with anyone. If you did not request this verification, please ignore this email.',
+    'Security Notice: Never share this verification code with anyone. ReGen support will never ask you to disclose your OTP. If you did not request this code, ignore this email.',
+    '',
+    'ReGen - Workforce & Office Management Platform',
     `Support: ${supportEmail} | Website: ${cleanWebsite}`,
+    `© ${year} ReGen. All rights reserved.`,
   ].join('\n');
 
   return { subject: meta.subject, html, text, meta };
@@ -275,10 +333,6 @@ export const sendOtpEmail = async ({
     supportEmail,
   });
 
-  const attachments = REGEN_LOGO_PATH
-    ? [{ filename: 'logo.png', path: REGEN_LOGO_PATH, cid: 'regen-logo' }]
-    : [];
-
   try {
     await t.sendMail({
       from: getFromAddress(),
@@ -286,11 +340,46 @@ export const sendOtpEmail = async ({
       subject,
       text,
       html,
-      attachments,
+      encoding: 'utf-8',
     });
     return { sent: true };
   } catch (err) {
-    console.error('[MAILER] sendOtpEmail failed:', err.message);
+    const isTransient =
+      err?.code === 'ETIMEDOUT' ||
+      err?.code === 'ESOCKET' ||
+      /timeout/i.test(String(err?.message || ''));
+    if (isTransient) {
+      transporter = null;
+      transporterKey = '';
+      const retryTransport = getTransporter();
+      if (retryTransport) {
+        try {
+          await retryTransport.sendMail({
+            from: getFromAddress(),
+            to,
+            subject,
+            text,
+            html,
+            encoding: 'utf-8',
+          });
+          return { sent: true };
+        } catch (retryErr) {
+          console.error('[MAILER] sendOtpEmail retry failed:', retryErr.message, {
+            code: retryErr.code || null,
+            command: retryErr.command || null,
+            host: process.env.SMTP_HOST || null,
+            port: process.env.SMTP_PORT || null,
+          });
+          return { sent: false, reason: 'Failed to deliver verification email. Please try again.' };
+        }
+      }
+    }
+    console.error('[MAILER] sendOtpEmail failed:', err.message, {
+      code: err.code || null,
+      command: err.command || null,
+      host: process.env.SMTP_HOST || null,
+      port: process.env.SMTP_PORT || null,
+    });
     return { sent: false, reason: 'Failed to deliver verification email. Please try again.' };
   }
 };

@@ -8,16 +8,22 @@ import 'features/messenger/data/communication_diagnostics.dart';
 import 'features/messenger/data/fcm_push_service.dart';
 
 void main() async {
+  StartupMetrics.markAppStart();
   WidgetsFlutterBinding.ensureInitialized();
-  await NotificationPreferences.instance.ensureLoaded();
-  // Load persisted server preferences immediately without blocking frame 1 on LAN timeouts.
-  await AppConfig.initCustomUrl(autoProbe: false);
+  // Load local preferences in parallel (~20ms) without blocking on Firebase/network/LAN probes.
+  await Future.wait([
+    NotificationPreferences.instance.ensureLoaded(),
+    AppConfig.initCustomUrl(autoProbe: false),
+  ]);
   unawaited(AppConfig.resolveBestBackend());
-  await FcmPushService.registerBackgroundHandlerEarly();
-  await CallNotificationService.instance.initialize(
-    onTap: (payload) {
-      DashboardNavigation.handleNotificationTap(payload);
-    },
+  // Initialize FCM background handler & notification channels concurrently with frame 1.
+  unawaited(FcmPushService.registerBackgroundHandlerEarly());
+  unawaited(
+    CallNotificationService.instance.initialize(
+      onTap: (payload) {
+        DashboardNavigation.handleNotificationTap(payload);
+      },
+    ),
   );
   runApp(const ReGenApp());
 }

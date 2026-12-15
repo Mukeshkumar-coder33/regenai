@@ -130,6 +130,7 @@ class CallNotificationService {
       FlutterLocalNotificationsPlugin();
   bool _initialized = false;
   bool _channelsInitialized = false;
+  Future<void>? _initFuture;
   final Set<String> _activeCallNotificationIds = <String>{};
   final Set<String> _recentDedupIds = <String>{};
   void Function(Map<String, dynamic> payload)? onNotificationTapped;
@@ -301,14 +302,26 @@ class CallNotificationService {
   Future<void> initialize({
     void Function(Map<String, dynamic> payload)? onTap,
     bool isBackgroundIsolate = false,
-  }) async {
+  }) {
     // Only replace tap handler when explicitly provided (prevents secondary callers wiping it!)
     if (onTap != null) {
       onNotificationTapped = onTap;
     }
-    if (!_isMobilePlatform) return;
-    if (isBackgroundIsolate && _channelsInitialized) return;
-    if (!isBackgroundIsolate && _initialized) return;
+    if (!_isMobilePlatform) return Future<void>.value();
+    if (isBackgroundIsolate && _channelsInitialized) return Future<void>.value();
+    if (!isBackgroundIsolate && _initialized) return Future<void>.value();
+    if (!isBackgroundIsolate && _initFuture != null) return _initFuture!;
+
+    final future = _performInitialize(isBackgroundIsolate: isBackgroundIsolate);
+    if (!isBackgroundIsolate) {
+      _initFuture = future.whenComplete(() {
+        _initFuture = null;
+      });
+    }
+    return isBackgroundIsolate ? future : _initFuture!;
+  }
+
+  Future<void> _performInitialize({required bool isBackgroundIsolate}) async {
 
     try {
       const androidSettings = AndroidInitializationSettings(

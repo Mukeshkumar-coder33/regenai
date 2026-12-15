@@ -5793,6 +5793,12 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
     final passwordCtrl = TextEditingController();
     final emailCtrl = TextEditingController(text: emp.email ?? '');
     final phoneCtrl = TextEditingController(text: emp.phone ?? '');
+    final aadhaarCtrl = TextEditingController(text: emp.aadhaar ?? '');
+    final rawDob = (emp.dateOfBirth ?? '').trim();
+    final dobCtrl = TextEditingController(
+      text: rawDob.length >= 10 ? rawDob.substring(0, 10) : rawDob,
+    );
+    final addressCtrl = TextEditingController(text: emp.address ?? '');
     final deptCtrl = TextEditingController(text: emp.department ?? '');
     final designationCtrl = TextEditingController(text: emp.designation ?? '');
     final rawJoin = (emp.joiningDate ?? '').trim();
@@ -5909,10 +5915,54 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
 
                     _buildCompanyTypingBox(
                       controller: phoneCtrl,
-                      labelText: 'Phone Number',
+                      labelText: 'Phone Number *',
                       hintText: 'e.g. +91 9876543210',
                       prefixIcon: Icons.phone_outlined,
                       keyboardType: TextInputType.phone,
+                    ),
+                    const SizedBox(height: 12),
+
+                    GestureDetector(
+                      onTap: () async {
+                        final init = DateTime.tryParse(dobCtrl.text.trim()) ?? DateTime(1998, 1, 1);
+                        final picked = await showDatePicker(
+                          context: ctx,
+                          initialDate: init,
+                          firstDate: DateTime(1950),
+                          lastDate: DateTime.now(),
+                        );
+                        if (picked != null) {
+                          setModalState(() {
+                            dobCtrl.text =
+                                '${picked.year}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+                          });
+                        }
+                      },
+                      child: AbsorbPointer(
+                        child: _buildCompanyTypingBox(
+                          controller: dobCtrl,
+                          labelText: 'Date of Birth',
+                          hintText: 'YYYY-MM-DD',
+                          prefixIcon: Icons.cake_outlined,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    _buildCompanyTypingBox(
+                      controller: aadhaarCtrl,
+                      labelText: 'Aadhaar Number (12 Digits)',
+                      hintText: 'e.g. 234567890123',
+                      prefixIcon: Icons.credit_card_outlined,
+                      keyboardType: TextInputType.number,
+                    ),
+                    const SizedBox(height: 12),
+
+                    _buildCompanyTypingBox(
+                      controller: addressCtrl,
+                      labelText: 'Address',
+                      hintText: 'Enter residential address',
+                      prefixIcon: Icons.home_outlined,
                     ),
                     const SizedBox(height: 12),
 
@@ -6032,6 +6082,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                           : () async {
                               final newName = nameCtrl.text.trim();
                               final newUsername = usernameCtrl.text.trim();
+                              final newPhone = phoneCtrl.text.trim();
                               if (newName.isEmpty || newUsername.isEmpty) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(
@@ -6043,17 +6094,50 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                                 );
                                 return;
                               }
+                              if (newPhone.isEmpty || !RegExp(r'^\+?[0-9\s-]{10,16}$').hasMatch(newPhone)) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    backgroundColor: Color(0xFFEF4444),
+                                    content: Text(
+                                      'Valid Phone Number is required (at least 10 digits).',
+                                    ),
+                                  ),
+                                );
+                                return;
+                              }
+                              final aadhaarDigits = aadhaarCtrl.text.replaceAll(RegExp(r'\D'), '');
+                              if (aadhaarDigits.isNotEmpty &&
+                                  (aadhaarDigits.length != 12 || RegExp(r'^[01]').hasMatch(aadhaarDigits))) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    backgroundColor: Color(0xFFEF4444),
+                                    content: Text(
+                                      'Aadhaar must be 12 digits and cannot start with 0 or 1.',
+                                    ),
+                                  ),
+                                );
+                                return;
+                              }
 
                               setModalState(() => isSaving = true);
                               final payload = <String, dynamic>{
                                 'name': newName,
                                 'username': newUsername,
                                 'email': emailCtrl.text.trim(),
-                                'phone': phoneCtrl.text.trim(),
+                                'phone': newPhone,
                                 'department': deptCtrl.text.trim(),
                                 'designation': designationCtrl.text.trim(),
                                 'role': role,
                               };
+                              if (dobCtrl.text.trim().isNotEmpty) {
+                                payload['dateOfBirth'] = dobCtrl.text.trim();
+                              }
+                              if (aadhaarDigits.isNotEmpty) {
+                                payload['aadhaar'] = aadhaarDigits;
+                              }
+                              if (addressCtrl.text.trim().isNotEmpty) {
+                                payload['address'] = addressCtrl.text.trim();
+                              }
                               if (joiningDateCtrl.text.trim().isNotEmpty) {
                                 payload['joiningDate'] = joiningDateCtrl.text.trim();
                               }
@@ -10976,6 +11060,168 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
   }
 
   // Sub-Tab 1: My Profile (Image 2 Screen 2)
+  void _showOwnerEditProfileSheet() {
+    final nameCtrl = TextEditingController(text: widget.user.name);
+    final phoneCtrl = TextEditingController(text: widget.user.phone ?? '');
+    final aadhaarCtrl = TextEditingController(text: widget.user.aadhaar ?? '');
+    final rawDob = (widget.user.dateOfBirth ?? '').trim();
+    final dobCtrl = TextEditingController(
+      text: rawDob.length >= 10 ? rawDob.substring(0, 10) : rawDob,
+    );
+    final addressCtrl = TextEditingController(text: widget.user.address ?? '');
+    bool saving = false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Container(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            18,
+            20,
+            MediaQuery.of(ctx).viewInsets.bottom + 24,
+          ),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Edit Owner Profile',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: CeladonColors.textPrimary),
+                ),
+                const SizedBox(height: 14),
+                _buildCompanyTypingBox(
+                  controller: nameCtrl,
+                  labelText: 'Full Name *',
+                  hintText: 'Enter full name',
+                  prefixIcon: Icons.person_outline_rounded,
+                ),
+                const SizedBox(height: 12),
+                _buildCompanyTypingBox(
+                  controller: phoneCtrl,
+                  labelText: 'Phone Number *',
+                  hintText: '+91 9876543210',
+                  prefixIcon: Icons.phone_outlined,
+                  keyboardType: TextInputType.phone,
+                ),
+                const SizedBox(height: 12),
+                GestureDetector(
+                  onTap: () async {
+                    final init = DateTime.tryParse(dobCtrl.text.trim()) ?? DateTime(1995, 1, 1);
+                    final picked = await showDatePicker(
+                      context: ctx,
+                      initialDate: init,
+                      firstDate: DateTime(1950),
+                      lastDate: DateTime.now(),
+                    );
+                    if (picked != null) {
+                      setModalState(() {
+                        dobCtrl.text =
+                            '${picked.year}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+                      });
+                    }
+                  },
+                  child: AbsorbPointer(
+                    child: _buildCompanyTypingBox(
+                      controller: dobCtrl,
+                      labelText: 'Date of Birth',
+                      hintText: 'YYYY-MM-DD',
+                      prefixIcon: Icons.cake_outlined,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                _buildCompanyTypingBox(
+                  controller: aadhaarCtrl,
+                  labelText: 'Aadhaar Number (12 Digits)',
+                  hintText: 'e.g. 234567890123',
+                  prefixIcon: Icons.credit_card_outlined,
+                  keyboardType: TextInputType.number,
+                ),
+                const SizedBox(height: 12),
+                _buildCompanyTypingBox(
+                  controller: addressCtrl,
+                  labelText: 'Address',
+                  hintText: 'Enter address',
+                  prefixIcon: Icons.home_outlined,
+                ),
+                const SizedBox(height: 18),
+                ElevatedButton(
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          final n = nameCtrl.text.trim();
+                          final p = phoneCtrl.text.trim();
+                          if (n.isEmpty || p.isEmpty) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                backgroundColor: Color(0xFFEF4444),
+                                content: Text('Name and Phone Number are required.'),
+                              ),
+                            );
+                            return;
+                          }
+                          setModalState(() => saving = true);
+                          try {
+                            final uid = widget.user.userId.isNotEmpty ? widget.user.userId : widget.user.id;
+                            final updated = await _dashboardService.updateUser(uid, {
+                              'name': n,
+                              'phone': p,
+                              'aadhaar': aadhaarCtrl.text.replaceAll(RegExp(r'\D'), ''),
+                              'dateOfBirth': dobCtrl.text.trim(),
+                              'address': addressCtrl.text.trim(),
+                            });
+                            final merged = UserModel.fromJson({
+                              ...widget.user.toJson(),
+                              ...updated.toJson(),
+                              'token': widget.user.token,
+                            });
+                            await SessionStorage.saveSession(merged);
+                            widget.onUserUpdated?.call(merged);
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  backgroundColor: CeladonColors.primary,
+                                  content: Text('✓ Profile updated & synced!'),
+                                ),
+                              );
+                            }
+                          } catch (e) {
+                            setModalState(() => saving = false);
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  backgroundColor: const Color(0xFFEF4444),
+                                  content: Text('Failed to update profile: $e'),
+                                ),
+                              );
+                            }
+                          }
+                        },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: CeladonColors.primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  child: Text(saving ? 'Saving...' : 'Save Profile'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildMyProfileView() {
     final name = widget.user.name.isNotEmpty
         ? widget.user.name
@@ -11087,9 +11333,14 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
                   const Text(
                     'Personal Information',
                     style: TextStyle(
@@ -11098,32 +11349,57 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                       color: CeladonColors.textPrimary,
                     ),
                   ),
-                  TextButton.icon(
-                    onPressed: () async {
-                      await showProfileEmailUpdateDialog(
-                        context,
-                        currentEmail: _ownerEmailOverride ?? widget.user.email ?? '',
-                        bearerToken: widget.user.token,
-                        onEmailUpdated: (newEmail) async {
-                          final updated = UserModel.fromJson({
-                            ...widget.user.toJson(),
-                            'email': newEmail,
-                            'token': widget.user.token,
-                          });
-                          await SessionStorage.saveSession(updated);
-                          if (mounted) {
-                            setState(() => _ownerEmailOverride = newEmail);
-                          }
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextButton.icon(
+                        onPressed: _showOwnerEditProfileSheet,
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(Icons.edit_outlined, size: 15, color: CeladonColors.primary),
+                        label: const Text(
+                          'Edit Info',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: CeladonColors.primary),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      TextButton.icon(
+                        onPressed: () async {
+                          await showProfileEmailUpdateDialog(
+                            context,
+                            currentEmail: _ownerEmailOverride ?? widget.user.email ?? '',
+                            bearerToken: widget.user.token,
+                            onEmailUpdated: (newEmail) async {
+                              final updated = UserModel.fromJson({
+                                ...widget.user.toJson(),
+                                'email': newEmail,
+                                'token': widget.user.token,
+                              });
+                              await SessionStorage.saveSession(updated);
+                              if (mounted) {
+                                setState(() => _ownerEmailOverride = newEmail);
+                              }
+                            },
+                          );
                         },
-                      );
-                    },
-                    icon: const Icon(Icons.edit_outlined, size: 15, color: CeladonColors.primary),
-                    label: const Text(
-                      'Edit Profile',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: CeladonColors.primary),
-                    ),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(Icons.mark_email_read_outlined, size: 15, color: CeladonColors.primary),
+                        label: const Text(
+                          'Email',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: CeladonColors.primary),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
+                ),
               ),
               const SizedBox(height: 12),
               _buildProfileRow(Icons.email_outlined, 'Email', email),
@@ -11392,14 +11668,16 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
           children: [
             Icon(icon, size: 18, color: CeladonColors.primary),
             const SizedBox(width: 12),
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 13,
-                color: CeladonColors.textPrimary,
+            Expanded(
+              child: Text(
+                title,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: CeladonColors.textPrimary,
+                ),
               ),
             ),
-            const Spacer(),
             const Icon(
               Icons.chevron_right_rounded,
               size: 18,

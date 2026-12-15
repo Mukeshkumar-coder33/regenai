@@ -214,6 +214,15 @@ class _ProfileViewState extends State<ProfileView> {
     final nameController = TextEditingController(text: _currentUser.name);
     final phoneController = TextEditingController(text: _currentUser.phone ?? '');
     final emailController = TextEditingController(text: _currentUser.email ?? '');
+    final aadhaarController = TextEditingController(text: _currentUser.aadhaar ?? '');
+    final rawDob = (_currentUser.dateOfBirth ?? '').trim();
+    final dobController = TextEditingController(
+      text: rawDob.length >= 10 ? rawDob.substring(0, 10) : rawDob,
+    );
+    final addressController = TextEditingController(text: _currentUser.address ?? '');
+    String selectedGender = (_currentUser.gender != null && _currentUser.gender!.isNotEmpty)
+        ? _currentUser.gender!
+        : 'Male';
     final currentPasswordController = TextEditingController();
     final newPasswordController = TextEditingController();
     final confirmPasswordController = TextEditingController();
@@ -418,6 +427,151 @@ class _ProfileViewState extends State<ProfileView> {
                       ),
                       const SizedBox(height: 18),
 
+                      // Aadhaar Number Field
+                      const Text(
+                        'Aadhaar Number',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: CeladonColors.textPrimary),
+                      ),
+                      const SizedBox(height: 6),
+                      TextFormField(
+                        controller: aadhaarController,
+                        keyboardType: TextInputType.number,
+                        maxLength: 12,
+                        style: const TextStyle(fontSize: 14, color: CeladonColors.textPrimary, fontWeight: FontWeight.w600),
+                        decoration: InputDecoration(
+                          prefixIcon: const Icon(Icons.credit_card_outlined, color: CeladonColors.primary),
+                          hintText: '12-digit Aadhaar number',
+                          counterText: '',
+                          fillColor: CeladonColors.background,
+                          filled: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: const BorderSide(color: CeladonColors.borderLight),
+                          ),
+                        ),
+                        validator: (val) {
+                          final digits = (val ?? '').replaceAll(RegExp(r'\D'), '');
+                          if (digits.isNotEmpty && (digits.length != 12 || RegExp(r'^[01]').hasMatch(digits))) {
+                            return 'Enter a valid 12-digit Aadhaar (cannot start with 0 or 1)';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 14),
+
+                      // Date of Birth & Gender Row
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Date of Birth',
+                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: CeladonColors.textPrimary),
+                                ),
+                                const SizedBox(height: 6),
+                                GestureDetector(
+                                  onTap: () async {
+                                    final init = DateTime.tryParse(dobController.text.trim()) ?? DateTime(1998, 1, 1);
+                                    final picked = await showDatePicker(
+                                      context: ctx,
+                                      initialDate: init,
+                                      firstDate: DateTime(1950),
+                                      lastDate: DateTime.now(),
+                                    );
+                                    if (picked != null) {
+                                      setSheetState(() {
+                                        dobController.text =
+                                            '${picked.year}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+                                      });
+                                    }
+                                  },
+                                  child: AbsorbPointer(
+                                    child: TextFormField(
+                                      controller: dobController,
+                                      style: const TextStyle(fontSize: 14, color: CeladonColors.textPrimary, fontWeight: FontWeight.w600),
+                                      decoration: InputDecoration(
+                                        prefixIcon: const Icon(Icons.cake_outlined, color: CeladonColors.primary),
+                                        hintText: 'YYYY-MM-DD',
+                                        fillColor: CeladonColors.background,
+                                        filled: true,
+                                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                                        border: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(14),
+                                          borderSide: const BorderSide(color: CeladonColors.borderLight),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Gender',
+                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: CeladonColors.textPrimary),
+                                ),
+                                const SizedBox(height: 6),
+                                DropdownButtonFormField<String>(
+                                  initialValue: const ['Male', 'Female', 'Other'].contains(selectedGender)
+                                      ? selectedGender
+                                      : 'Male',
+                                  decoration: InputDecoration(
+                                    fillColor: CeladonColors.background,
+                                    filled: true,
+                                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                      borderSide: const BorderSide(color: CeladonColors.borderLight),
+                                    ),
+                                  ),
+                                  items: const [
+                                    DropdownMenuItem(value: 'Male', child: Text('Male')),
+                                    DropdownMenuItem(value: 'Female', child: Text('Female')),
+                                    DropdownMenuItem(value: 'Other', child: Text('Other')),
+                                  ],
+                                  onChanged: (v) {
+                                    if (v != null) setSheetState(() => selectedGender = v);
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+
+                      // Address Field
+                      const Text(
+                        'Address',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: CeladonColors.textPrimary),
+                      ),
+                      const SizedBox(height: 6),
+                      TextFormField(
+                        controller: addressController,
+                        maxLines: 2,
+                        style: const TextStyle(fontSize: 14, color: CeladonColors.textPrimary, fontWeight: FontWeight.w600),
+                        decoration: InputDecoration(
+                          prefixIcon: const Icon(Icons.home_outlined, color: CeladonColors.primary),
+                          hintText: 'Enter residential address',
+                          fillColor: CeladonColors.background,
+                          filled: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: const BorderSide(color: CeladonColors.borderLight),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+
                       const Divider(color: CeladonColors.borderLight),
                       const SizedBox(height: 10),
                       Row(
@@ -537,6 +691,10 @@ class _ProfileViewState extends State<ProfileView> {
                                           token: _currentUser.token,
                                           name: nameController.text.trim(),
                                           phone: phoneController.text.trim(),
+                                          aadhaar: aadhaarController.text.replaceAll(RegExp(r'\D'), ''),
+                                          dateOfBirth: dobController.text.trim(),
+                                          gender: selectedGender,
+                                          address: addressController.text.trim(),
                                           password: newPasswordController.text.trim().isNotEmpty
                                               ? newPasswordController.text.trim()
                                               : null,
@@ -1187,6 +1345,32 @@ class _ProfileViewState extends State<ProfileView> {
             icon: Icons.phone_outlined,
             label: 'Phone',
             value: phoneDisplay,
+          ),
+          _buildDivider(),
+          _buildDetailRow(
+            icon: Icons.cake_outlined,
+            label: 'Date of Birth',
+            value: (_currentUser.dateOfBirth != null && _currentUser.dateOfBirth!.isNotEmpty)
+                ? (_currentUser.dateOfBirth!.length >= 10
+                    ? _currentUser.dateOfBirth!.substring(0, 10)
+                    : _currentUser.dateOfBirth!)
+                : 'Not set',
+          ),
+          _buildDivider(),
+          _buildDetailRow(
+            icon: Icons.credit_card_outlined,
+            label: 'Aadhaar',
+            value: (_currentUser.aadhaar != null && _currentUser.aadhaar!.isNotEmpty)
+                ? _currentUser.aadhaar!
+                : 'Not set',
+          ),
+          _buildDivider(),
+          _buildDetailRow(
+            icon: Icons.home_outlined,
+            label: 'Address',
+            value: (_currentUser.address != null && _currentUser.address!.isNotEmpty)
+                ? _currentUser.address!
+                : 'Not set',
           ),
           const SizedBox(height: 16),
           SizedBox(

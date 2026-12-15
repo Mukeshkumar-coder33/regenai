@@ -1230,12 +1230,6 @@ class _MessengerViewState extends State<MessengerView>
 
   void _closeActiveConversation() {
     MessengerStore.instance.dispatch(const CloseConversationAction());
-    if (_activeConversation != null) {
-      MessengerSocketService.instance.setActiveConversation(null);
-      MessengerSocketService.instance.emit('dm:leave-conversation', {
-        'conversationId': _activeConversation!.conversationId,
-      });
-    }
     setState(() {
       _activeConversation = null;
       _activeSharedKey = null;
@@ -1253,7 +1247,6 @@ class _MessengerViewState extends State<MessengerView>
       conv = conv.copyWith(publicKeys: merged);
     }
 
-    MessengerSocketService.instance.setActiveConversation(conv.conversationId);
     MessengerStore.instance.dispatch(OpenConversationAction(conv.conversationId));
     setState(() {
       _activeConversation = conv;
@@ -1264,7 +1257,6 @@ class _MessengerViewState extends State<MessengerView>
       _isAtBottom = true;
       _unreadBelowCount = 0;
     });
-    MessengerSocketService.instance.emit('dm:join-conversation', {'conversationId': conv.conversationId});
     _notifyChatState();
 
     await _setupE2eForConversation(conv);

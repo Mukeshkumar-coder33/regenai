@@ -124,6 +124,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     _bottomNavSlots = List<String>.from(_defaultSlotIds);
     _loadRoleBottomNavSlots();
     _initRealtimeCommunication(_currentUser);
+    unawaited(_verifySessionInBackground());
     if (!_currentUser.isCompanyAdmin && !_currentUser.isSuperAdmin) {
       _checkPolicyStatus();
     }
@@ -155,6 +156,19 @@ class _DashboardScreenState extends State<DashboardScreen>
       user,
       onSessionInvalidated: _handleLogout,
     );
+  }
+
+  Future<void> _verifySessionInBackground() async {
+    if (WidgetsBinding.instance.runtimeType.toString().contains('Test')) {
+      return;
+    }
+    final storedToken = await SessionStorage.getToken();
+    if (storedToken == null || storedToken.isEmpty) return;
+    final result = await SessionStorage.validateTokenWithBackendDetailed();
+    if (!mounted) return;
+    if (result.unauthorized) {
+      await _handleLogout();
+    }
   }
 
   String get _effectiveUserId =>

@@ -1180,3 +1180,9 @@ body::-webkit-scrollbar-corner,
   }
 }
 
+/* Hide browser-native password reveal icon so only our custom Eye toggle renders */
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear {
+  display: none !important;
+}
+

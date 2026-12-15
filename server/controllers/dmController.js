@@ -146,6 +146,7 @@ export const getOrCreateConversation = async (req, res) => {
     const participants = [actor.userId, target.userId].sort();
     const scope = authCheck.scope || 'company';
     const companyId = scope === 'company' ? (actor.companyId || target.companyId) : null;
+    const directKey = `${scope}:${companyId ? String(companyId) : 'global'}:${participants.join('|')}`;
 
     const query = {
       isGroup: { $ne: true },
@@ -160,14 +161,28 @@ export const getOrCreateConversation = async (req, res) => {
     let convo = await Conversation.findOne(query);
 
     if (!convo) {
-      convo = new Conversation({
-        ...(companyId ? { companyId } : {}),
-        participants,
-        isGroup: false,
-        scope,
-        createdBy: actor.userId,
-      });
-      await convo.save();
+      try {
+        convo = await Conversation.findOneAndUpdate(
+          { directKey },
+          {
+            $setOnInsert: {
+              ...(companyId ? { companyId } : {}),
+              participants,
+              isGroup: false,
+              directKey,
+              scope,
+              createdBy: actor.userId,
+            },
+          },
+          { upsert: true, new: true }
+        );
+      } catch (dupErr) {
+        if (dupErr?.code === 11000) {
+          convo = await Conversation.findOne({ $or: [{ directKey }, query] });
+        } else {
+          throw dupErr;
+        }
+      }
     }
 
     const convoObj = convo.toObject ? convo.toObject() : { ...convo };
@@ -312,7 +327,20 @@ export const getMyConversations = async (req, res) => {
       filter = { participants: myId };
     }
 
-    const convos = await Conversation.find(filter).sort({ updatedAt: -1 }).lean();
+    const rawConvos = await Conversation.find(filter).sort({ updatedAt: -1 }).lean();
+
+    // Deduplicate any historical duplicate 1:1 conversations by canonical (scope, companyId, sortedParticipants)
+    const seenConvoKeys = new Set();
+    const convos = [];
+    for (const c of rawConvos) {
+      if (!c.isGroup && Array.isArray(c.participants) && c.participants.length === 2) {
+        const sortedP = c.participants.map((p) => normalizeId(p)).sort().join('|');
+        const canonKey = `${c.scope || 'company'}:${c.companyId ? String(c.companyId) : 'global'}:${sortedP}`;
+        if (seenConvoKeys.has(canonKey)) continue;
+        seenConvoKeys.add(canonKey);
+      }
+      convos.push(c);
+    }
 
     // Resolve participant profiles, company metadata & unread counts
     const allParticipantIds = new Set();
@@ -731,8 +759,28 @@ export const sendDirectMessage = async (req, res) => {
       body.attachments = normalized;
     }
 
-    const msg = new DirectMessage(body);
-    await msg.save();
+    const clientMessageId = String(body.clientMessageId || body.messageId || '').trim();
+    if (clientMessageId) {
+      body.clientMessageId = clientMessageId;
+      const existingMsg = await DirectMessage.findOne({ clientMessageId }).lean();
+      if (existingMsg) {
+        return res.status(200).json(existingMsg);
+      }
+    } else {
+      delete body.clientMessageId;
+    }
+
+    let msg;
+    try {
+      msg = new DirectMessage(body);
+      await msg.save();
+    } catch (saveErr) {
+      if (saveErr?.code === 11000 && clientMessageId) {
+        const existingMsg = await DirectMessage.findOne({ clientMessageId }).lean();
+        if (existingMsg) return res.status(200).json(existingMsg);
+      }
+      throw saveErr;
+    }
 
     const isVoice =
       body.isVoice ||

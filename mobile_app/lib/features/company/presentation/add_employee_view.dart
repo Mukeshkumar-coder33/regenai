@@ -69,24 +69,35 @@ class _AddEmployeeViewState extends State<AddEmployeeView> {
   String _role = 'staff';
   int? _calculatedAge;
   bool _isSubmitting = false;
+  bool _isGeneratingEmpId = false;
   String? _customAvatarUrl;
   bool _hasUploadedProfilePic = false;
-
-  final List<String> _departments = const [
-    'Engineering',
-    'Product Design',
-    'Quality Assurance',
-    'Human Resources',
-    'Marketing',
-    'Operations',
-    'Finance & Accounts',
-    'Management',
-  ];
 
   @override
   void initState() {
     super.initState();
     _dashboardService = widget.dashboardService ?? DashboardService();
+    _loadNextEmployeeId();
+  }
+
+  String _deriveLocalPrefix(String? companyName) {
+    final letters = (companyName ?? '').replaceAll(RegExp(r'[^A-Za-z]'), '').toUpperCase();
+    if (letters.length >= 3) return letters.substring(0, 3);
+    if (letters.isNotEmpty) return letters.padRight(3, 'X');
+    return 'EMP';
+  }
+
+  Future<void> _loadNextEmployeeId() async {
+    setState(() => _isGeneratingEmpId = true);
+    final fetched = await _dashboardService.fetchNextEmployeeId(companyId: widget.company?.id);
+    if (!mounted) return;
+    if (fetched.isNotEmpty) {
+      _staffIdCtrl.text = fetched;
+    } else if (_staffIdCtrl.text.trim().isEmpty) {
+      final prefix = _deriveLocalPrefix(widget.company?.name ?? widget.currentUser.company);
+      _staffIdCtrl.text = '$prefix-001';
+    }
+    setState(() => _isGeneratingEmpId = false);
   }
 
   @override
@@ -199,8 +210,8 @@ class _AddEmployeeViewState extends State<AddEmployeeView> {
     final address = _addressCtrl.text.trim();
     final password = _passwordCtrl.text.trim();
 
-    if (staffId.isEmpty) {
-      _showError('Staff ID is required.');
+    if (staffId.isEmpty && _isGeneratingEmpId) {
+      _showError('Generating Employee ID, please wait a moment.');
       return;
     }
     if (aadhaar.length != 12 || !_isValidAadhaar(aadhaar)) {
@@ -270,7 +281,8 @@ class _AddEmployeeViewState extends State<AddEmployeeView> {
     setState(() => _isSubmitting = true);
 
     final payload = <String, dynamic>{
-      'userId': staffId,
+      if (staffId.isNotEmpty) 'userId': staffId,
+      'autoGenerateId': true,
       'username': autoUsername,
       'password': finalPassword,
       'aadhaar': aadhaar,
@@ -968,12 +980,29 @@ class _AddEmployeeViewState extends State<AddEmployeeView> {
           _buildSectionTitle('System Identity & Credentials', Icons.badge_outlined),
           const SizedBox(height: 14),
 
-          // Staff ID
+          // Staff ID (Auto-generated)
           _buildCompanyInputField(
             controller: _staffIdCtrl,
-            labelText: 'Staff ID / Principal ID *',
-            hintText: 'e.g. KCT-20261001',
+            labelText: 'Employee ID (Auto-generated) *',
+            hintText: _isGeneratingEmpId ? 'Generating ID...' : 'e.g. KRI-001',
             prefixIcon: Icons.badge_outlined,
+            readOnly: true,
+            suffixWidget: _isGeneratingEmpId
+                ? const Padding(
+                    padding: EdgeInsets.only(right: 12),
+                    child: SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: CeladonColors.primary,
+                      ),
+                    ),
+                  )
+                : const Padding(
+                    padding: EdgeInsets.only(right: 12),
+                    child: Icon(Icons.lock_outline_rounded, color: CeladonColors.primary, size: 17),
+                  ),
           ),
           const SizedBox(height: 12),
 
@@ -1133,7 +1162,7 @@ class _AddEmployeeViewState extends State<AddEmployeeView> {
           // Contact Phone
           _buildCompanyInputField(
             controller: _phoneCtrl,
-            labelText: 'Contact Phone Number',
+            labelText: 'Contact Phone Number *',
             hintText: 'e.g. +91 98765 43210',
             prefixIcon: Icons.phone_outlined,
             keyboardType: TextInputType.phone,
@@ -1175,57 +1204,11 @@ class _AddEmployeeViewState extends State<AddEmployeeView> {
           Row(
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    RichText(
-                      text: const TextSpan(
-                        text: 'Department ',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: CeladonColors.textSecondary,
-                          letterSpacing: 0.2,
-                        ),
-                        children: [
-                          TextSpan(
-                            text: '*',
-                            style: TextStyle(color: CeladonColors.error, fontWeight: FontWeight.w800),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Container(
-                      height: 46,
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      decoration: BoxDecoration(
-                        color: CeladonColors.inputBackground,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: CeladonColors.border,
-                          width: 1.0,
-                        ),
-                      ),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          value: _departments.contains(_deptCtrl.text) ? _deptCtrl.text : _departments.first,
-                          isExpanded: true,
-                          dropdownColor: CeladonColors.cardBackground,
-                          icon: const Icon(Icons.arrow_drop_down_rounded, color: CeladonColors.textMuted),
-                          style: const TextStyle(
-                            color: CeladonColors.textPrimary,
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                          items: _departments
-                              .map((d) => DropdownMenuItem(value: d, child: Text(d)))
-                              .toList(),
-                          onChanged: (v) => setState(() => _deptCtrl.text = v ?? 'Engineering'),
-                        ),
-                      ),
-                    ),
-                  ],
+                child: _buildCompanyInputField(
+                  controller: _deptCtrl,
+                  labelText: 'Department *',
+                  hintText: 'e.g. Engineering',
+                  prefixIcon: Icons.domain_rounded,
                 ),
               ),
               const SizedBox(width: 10),
@@ -1339,6 +1322,7 @@ class _AddEmployeeViewState extends State<AddEmployeeView> {
     Widget? suffixWidget,
     ValueChanged<String>? onChanged,
     bool obscureText = false,
+    bool readOnly = false,
     TextInputType? keyboardType,
     int maxLines = 1,
     List<TextInputFormatter>? inputFormatters,
@@ -1377,6 +1361,7 @@ class _AddEmployeeViewState extends State<AddEmployeeView> {
               Expanded(
                 child: TextField(
                   controller: controller,
+                  readOnly: readOnly,
                   onChanged: onChanged,
                   obscureText: obscureText,
                   keyboardType: keyboardType,

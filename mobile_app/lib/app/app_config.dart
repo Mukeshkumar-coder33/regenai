@@ -69,6 +69,9 @@ abstract final class AppConfig {
     return companyServerUrl;
   }
 
+  static bool _initialized = false;
+  static bool get isInitialized => _initialized;
+
   static ServerEnvironment _serverEnvironment = _initialEnvironment();
   static String _localServerUrl = _initialLocalUrl();
   static String activeBaseUrl = defaultBaseUrl;
@@ -426,6 +429,9 @@ abstract final class AppConfig {
     bool forceProbe = false,
     http.Client? probeClient,
   }) async {
+    if (_initialized && !forceProbe && !autoProbe) {
+      return;
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       final savedLocal = prefs.getString(_prefLocalServerUrlKey);
@@ -436,15 +442,18 @@ abstract final class AppConfig {
       final savedMode = prefs.getString(_prefServerModeKey);
       if (savedMode == 'company') {
         _applyState(mode: ServerEnvironment.company);
+        _initialized = true;
         return;
       }
       if (savedMode == 'local') {
         _applyState(mode: ServerEnvironment.local);
+        _initialized = true;
         return;
       }
       if (savedMode == 'auto') {
         // Legacy auto-failover is disabled: pin strictly to Production without local fallback.
         _applyState(mode: ServerEnvironment.company);
+        _initialized = true;
         return;
       }
 
@@ -456,11 +465,13 @@ abstract final class AppConfig {
         } else {
           _applyState(mode: ServerEnvironment.local, localUrl: legacy);
         }
+        _initialized = true;
         return;
       }
     } catch (_) {}
 
     _applyState(mode: _initialEnvironment(), localUrl: _initialLocalUrl());
+    _initialized = true;
     if (_serverEnvironment == ServerEnvironment.auto && autoProbe) {
       await resolveBestBackend(forceProbe: forceProbe, client: probeClient);
     }
@@ -541,6 +552,7 @@ abstract final class AppConfig {
   @visibleForTesting
   static Future<void> resetForTest({http.Client? probeClient}) async {
     _probeClientOverride = probeClient;
+    _initialized = false;
     _lastProbeAt = null;
     _inFlightProbe = null;
     productionVerified = false;
@@ -553,4 +565,17 @@ abstract final class AppConfig {
   static String get loginUrl => '$activeBaseUrl/api/auth/login';
   static String get healthUrl => '$activeBaseUrl/api/health';
   static String get profileUrl => '$activeBaseUrl/api/users/me';
+}
+
+/// Lightweight cold-start timing tracker.
+abstract final class StartupMetrics {
+  static final Stopwatch _stopwatch = Stopwatch();
+
+  static void markAppStart() {
+    if (!_stopwatch.isRunning) {
+      _stopwatch.start();
+    }
+  }
+
+  static int get elapsedMs => _stopwatch.elapsedMilliseconds;
 }

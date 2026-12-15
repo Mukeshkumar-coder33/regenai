@@ -20,6 +20,9 @@ class UserModel {
   final String? joiningDate;
   final String? dateOfBirth;
   final String? salary;
+  final String? aadhaar;
+  final String? gender;
+  final String? address;
   final String? createdAt;
   final List<String> navSlots;
   final bool canSwitchToSuperAdminFlag;
@@ -43,6 +46,9 @@ class UserModel {
     this.joiningDate,
     this.dateOfBirth,
     this.salary,
+    this.aadhaar,
+    this.gender,
+    this.address,
     this.createdAt,
     this.navSlots = const [],
     this.canSwitchToSuperAdminFlag = false,
@@ -70,6 +76,9 @@ class UserModel {
       joiningDate: json['joiningDate']?.toString(),
       dateOfBirth: (json['dateOfBirth'] ?? json['dob'])?.toString(),
       salary: json['salary']?.toString(),
+      aadhaar: json['aadhaar']?.toString(),
+      gender: json['gender']?.toString(),
+      address: json['address']?.toString(),
       createdAt: json['createdAt']?.toString(),
       navSlots: (json['navSlots'] is List)
           ? (json['navSlots'] as List).map((e) => e.toString()).toList()
@@ -99,6 +108,9 @@ class UserModel {
       'joiningDate': joiningDate,
       'dateOfBirth': dateOfBirth,
       'salary': salary,
+      'aadhaar': aadhaar,
+      'gender': gender,
+      'address': address,
       'createdAt': createdAt,
       'navSlots': navSlots,
       'canSwitchToSuperAdmin': canSwitchToSuperAdminFlag,
@@ -124,6 +136,9 @@ class UserModel {
     String? joiningDate,
     String? dateOfBirth,
     String? salary,
+    String? aadhaar,
+    String? gender,
+    String? address,
     String? createdAt,
     List<String>? navSlots,
     bool? canSwitchToSuperAdminFlag,
@@ -147,6 +162,9 @@ class UserModel {
       joiningDate: joiningDate ?? this.joiningDate,
       dateOfBirth: dateOfBirth ?? this.dateOfBirth,
       salary: salary ?? this.salary,
+      aadhaar: aadhaar ?? this.aadhaar,
+      gender: gender ?? this.gender,
+      address: address ?? this.address,
       createdAt: createdAt ?? this.createdAt,
       navSlots: navSlots ?? this.navSlots,
       canSwitchToSuperAdminFlag:

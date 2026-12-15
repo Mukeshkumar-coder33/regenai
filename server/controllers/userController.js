@@ -13,6 +13,129 @@ import { executeEmployeeRemoval } from '../services/deletionCascadeService.js';
 
 const DEFAULT_PASSWORD = (process.env.DEFAULT_PASSWORD || '').trim();
 
+export const deriveCompanyEmpPrefix = (companyName) => {
+  const letters = String(companyName || '').replace(/[^A-Za-z]/g, '').toUpperCase();
+  if (letters.length >= 3) return letters.slice(0, 3);
+  if (letters.length > 0) return letters.padEnd(3, 'X');
+  return 'EMP';
+};
+
+export const computeNextEmployeeIdFromExisting = ({ companyName = '', companyUsers = [] }) => {
+  const defaultPrefix = deriveCompanyEmpPrefix(companyName);
+  const seqPattern = /^([A-Za-z]{2,5})-(\d{1,6})$/;
+
+  // Inspect previous employees working in this company (ordered newest-first)
+  const prefixMax = new Map();
+  let latestCompanyPrefix = null;
+  let previousEmpId = null;
+
+  for (const doc of companyUsers) {
+    for (const rawVal of [doc.userId, doc.StaffId]) {
+      if (!rawVal) continue;
+      const val = String(rawVal).trim();
+      if (!previousEmpId && val) {
+        previousEmpId = val;
+      }
+      const m = val.match(seqPattern);
+      if (m) {
+        const pfx = m[1].toUpperCase();
+        const num = parseInt(m[2], 10);
+        if (!Number.isNaN(num)) {
+          if (!latestCompanyPrefix) {
+            latestCompanyPrefix = pfx;
+          }
+          const prevMax = prefixMax.get(pfx) || 0;
+          if (num > prevMax) {
+            prefixMax.set(pfx, num);
+          }
+        }
+      }
+    }
+  }
+
+  // Prefer the company-name prefix if already in use (or if no sequential prefix exists yet);
+  // otherwise continue the prefix already used by previous employees in this company.
+  const activePrefix = prefixMax.has(defaultPrefix)
+    ? defaultPrefix
+    : (latestCompanyPrefix || defaultPrefix);
+  const maxNum = prefixMax.get(activePrefix) || 0;
+  const nextNum = maxNum + 1;
+  const empId = `${activePrefix}-${String(nextNum).padStart(3, '0')}`;
+
+  return { empId, prefix: activePrefix, nextNum, maxNum, previousEmpId };
+};
+
+export const generateNextEmployeeId = async (companyId) => {
+  let companyName = '';
+  if (companyId) {
+    const comp = await Company.findById(companyId).select('name').lean();
+    companyName = comp?.name || '';
+  }
+
+  // 1. Check previous employee IDs of people working in this company
+  const companyUsers = companyId
+    ? await User.find({
+        companyId,
+        role: { $in: ['staff', 'intern', 'freelancer', 'admin'] },
+      })
+        .select('userId StaffId createdAt')
+        .sort({ createdAt: -1 })
+        .lean()
+    : [];
+
+  const computed = computeNextEmployeeIdFromExisting({ companyName, companyUsers });
+  const prefix = computed.prefix;
+  let nextNum = computed.nextNum;
+
+  // 2. Also check global max for this prefix so we never collide across companies
+  const globalPattern = new RegExp(`^${prefix}-(\\d{1,6})$`, 'i');
+  const globalExisting = await User.find({
+    $or: [{ userId: globalPattern }, { StaffId: globalPattern }],
+  })
+    .select('userId StaffId')
+    .lean();
+
+  for (const doc of globalExisting) {
+    for (const val of [doc.userId, doc.StaffId]) {
+      if (!val) continue;
+      const m = String(val).trim().match(globalPattern);
+      if (m) {
+        const num = parseInt(m[1], 10);
+        if (!Number.isNaN(num) && num >= nextNum) {
+          nextNum = num + 1;
+        }
+      }
+    }
+  }
+
+  let candidate = `${prefix}-${String(nextNum).padStart(3, '0')}`;
+  // Ensure global uniqueness across both userId and StaffId
+  while (await User.exists({ $or: [{ userId: candidate }, { StaffId: candidate }] })) {
+    nextNum += 1;
+    candidate = `${prefix}-${String(nextNum).padStart(3, '0')}`;
+  }
+  return {
+    empId: candidate,
+    prefix,
+    companyName,
+    previousEmpId: computed.previousEmpId,
+  };
+};
+
+export const getNextEmployeeId = async (req, res) => {
+  try {
+    const callerRole = String(req.user?.role || '').toLowerCase();
+    if (!['owner', 'admin', 'param'].includes(callerRole)) {
+      return res.status(403).json({ message: 'Only Company Owners or Administrators can generate employee IDs.' });
+    }
+    const companyId = await resolveCompanyId(req, req.query || {});
+    const result = await generateNextEmployeeId(companyId);
+    return res.json(result);
+  } catch (error) {
+    return res.status(500).json({ message: error.message || 'Failed to generate employee ID' });
+  }
+};
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const assetsDir = path.resolve(__dirname, '..', '..', 'assets');
@@ -196,6 +319,26 @@ export const createUser = async (req, res) => {
     }
     body.role = requestedRole;
 
+    // Stamp companyId early so auto-generated Employee ID & company name resolve cleanly
+    body.companyId = await resolveCompanyId(req, body);
+    if (body.companyId) {
+      const comp = await Company.findById(body.companyId).select('name').lean();
+      if (comp) body.company = comp.name;
+    }
+
+    // Auto-generate unique Employee ID (e.g., KRI-001) when omitted or requested
+    const autoGeneratedEmpId = !String(body.userId || '').trim() || body.autoGenerateId === true;
+    delete body.autoGenerateId;
+    if (!String(body.userId || '').trim()) {
+      const { empId } = await generateNextEmployeeId(body.companyId);
+      body.userId = empId;
+    } else {
+      body.userId = String(body.userId).trim();
+    }
+    if (!String(body.StaffId || '').trim()) {
+      body.StaffId = body.userId;
+    }
+
     // Auto-generate username when omitted by Add Employee form
     if (!String(body.username || '').trim()) {
       const baseSlug = String(body.email || body.name || body.StaffId || body.userId || 'emp')
@@ -212,19 +355,25 @@ export const createUser = async (req, res) => {
 
     // Remove skills if present (no longer supported)
     delete body.skills;
-    // Stamp companyId for data isolation
-    body.companyId = await resolveCompanyId(req, body);
-    if (body.companyId) {
-      const comp = await Company.findById(body.companyId).select('name').lean();
-      if (comp) body.company = comp.name;
-    }
     if (!body.avatar) {
       return res.status(400).json({ message: 'Profile picture is mandatory. Please upload an image.' });
     }
     body.avatar = await normalizeAvatarInput(body.avatar, body.userId || body.username || body.name || 'user');
     body.lastAvatarUpdate = new Date();
-    const user = new User(body);
-    await user.save();
+    let user = new User(body);
+    try {
+      await user.save();
+    } catch (saveErr) {
+      if (saveErr?.code === 11000 && autoGeneratedEmpId) {
+        const { empId } = await generateNextEmployeeId(body.companyId);
+        body.userId = empId;
+        body.StaffId = empId;
+        user = new User(body);
+        await user.save();
+      } else {
+        throw saveErr;
+      }
+    }
 
     // Synchronize to PostgreSQL Auth Service safely and immediately
     const syncResult = await syncMongoUserToPg(user, pwd);
@@ -513,10 +662,24 @@ export const updateUser = async (req, res) => {
     if (body.salary !== undefined) {
       body.salary = body.salary === null ? '' : String(body.salary).trim();
     }
-    if (body.dateOfBirth) body.dateOfBirth = normalizeIsoDate(body.dateOfBirth);
-    if (body.dateOfBirth) {
-      const age = computeAgeFromDob(body.dateOfBirth);
-      if (age !== undefined) body.age = age;
+    // Aadhaar validation when provided
+    if (body.aadhaar !== undefined) {
+      const aadhaarDigits = String(body.aadhaar || '').replace(/\D/g, '');
+      if (aadhaarDigits) {
+        if (aadhaarDigits.length !== 12 || /^[01]/.test(aadhaarDigits)) {
+          return res.status(400).json({ message: 'A valid 12-digit Aadhaar number is required (cannot start with 0 or 1)' });
+        }
+        body.aadhaar = aadhaarDigits;
+      } else {
+        body.aadhaar = '';
+      }
+    }
+    if (body.dateOfBirth !== undefined) {
+      body.dateOfBirth = body.dateOfBirth ? normalizeIsoDate(body.dateOfBirth) : '';
+      if (body.dateOfBirth) {
+        const age = computeAgeFromDob(body.dateOfBirth);
+        if (age !== undefined) body.age = age;
+      }
     }
     if (body.firstName || body.lastName) {
       const fn = (body.firstName || '').trim();
@@ -525,41 +688,11 @@ export const updateUser = async (req, res) => {
       delete body.firstName;
       delete body.lastName;
     }
-    // Restrict employee role assignment (Company Admin / Owner / Param cannot be assigned via Employee Management)
-    const requestedRole = String(body.role || 'staff').trim().toLowerCase();
-    const allowedEmployeeRoles = new Set(['staff', 'intern', 'freelancer']);
-    if (callerRole !== 'param' && !allowedEmployeeRoles.has(requestedRole)) {
-      return res.status(403).json({
-        message: 'Only valid employee roles (staff, intern, freelancer) can be assigned here.',
-      });
-    }
-    body.role = requestedRole;
 
-    // Auto-generate username when omitted by Add Employee form
-    if (!String(body.username || '').trim()) {
-      const baseSlug = String(body.email || body.name || body.StaffId || body.userId || 'emp')
-        .split('@')[0]
-        .toLowerCase()
-        .replace(/[^a-z0-9._-]+/g, '')
-        .slice(0, 20) || 'emp';
-      const suffix = String(body.StaffId || body.userId || Math.random().toString(36).slice(2, 6))
-        .toLowerCase()
-        .replace(/[^a-z0-9_-]+/g, '')
-        .slice(-6);
-      body.username = `${baseSlug}.${suffix}`;
-    }
-
-    // Remove skills if present (no longer supported)
-    delete body.skills;
-    // Never overwrite immutable Employee ID / Staff ID during update
-    delete body.userId;
-    delete body.StaffId;
-    // Status can only be changed by Super Admin via toggleUserStatus
-    delete body.status;
-
-    // FIND EXISTING USER TO CHECK AUTHORIZATION, UNIQUENESS & AVATAR CHANGE
-    const isPrivileged = ['admin', 'owner', 'param'].includes(req.user?.role);
-    const isSuperOrAdmin = req.user?.role === 'param' || req.user?.role === 'admin';
+    const callerRole = String(req.user?.role || '').toLowerCase();
+    // FIND EXISTING USER FIRST TO CHECK AUTHORIZATION, ROLE & SELF-EDIT
+    const isPrivileged = ['admin', 'owner', 'param'].includes(callerRole);
+    const isSuperOrAdmin = callerRole === 'param' || callerRole === 'admin';
     const findFilter = {
       $or: [
         { userId: id },
@@ -571,11 +704,34 @@ export const updateUser = async (req, res) => {
     const existingUser = await User.findOne(findFilter).select('+password');
     if (!existingUser) return res.status(404).json({ message: 'User not found' });
 
+    const isSelf =
+      (req.user?.id && String(existingUser._id) === String(req.user.id)) ||
+      (req.user?.userId && String(existingUser.userId) === String(req.user.userId));
+
+    // Role change protection: never allow self-escalation or overwriting Owner/Admin to staff
+    if (body.role !== undefined && !isSelf) {
+      const requestedRole = String(body.role || '').trim().toLowerCase();
+      const allowedEmployeeRoles = new Set(['staff', 'intern', 'freelancer']);
+      if (callerRole !== 'param' && !allowedEmployeeRoles.has(requestedRole)) {
+        return res.status(403).json({
+          message: 'Only valid employee roles (staff, intern, freelancer) can be assigned here.',
+        });
+      }
+      body.role = requestedRole;
+    } else {
+      delete body.role;
+    }
+
+    // Remove skills if present (no longer supported)
+    delete body.skills;
+    // Never overwrite immutable Employee ID / Staff ID during update
+    delete body.userId;
+    delete body.StaffId;
+    // Status can only be changed by Super Admin via toggleUserStatus
+    delete body.status;
+
     // Non-privileged employees can only edit their own profile & cannot change username/role/company/salary
     if (!isPrivileged) {
-      const isSelf =
-        (req.user?.id && String(existingUser._id) === String(req.user.id)) ||
-        (req.user?.userId && String(existingUser.userId) === String(req.user.userId));
       if (!isSelf) {
         return res.status(403).json({ message: 'Forbidden: You can only edit your own profile' });
       }
@@ -712,7 +868,10 @@ export const updateUser = async (req, res) => {
 
     // Keep PostgreSQL synchronized on updates (including new rawPassword & username)
     try {
-      await syncMongoUserToPg(user, rawPassword);
+      const syncResult = await syncMongoUserToPg(user, rawPassword);
+      if (!syncResult?.success) {
+        console.warn('[AUTH-INTEGRATION] PG sync on update failed:', syncResult?.error || 'Unknown error');
+      }
     } catch (err) {
       console.warn('[AUTH-INTEGRATION] PG sync on update failed:', err.message);
     }

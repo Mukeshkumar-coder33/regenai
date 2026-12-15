@@ -147,6 +147,54 @@ export const superAdminCreateCompany = async (req, res) => {
   }
 };
 
+/**
+ * Propagate company profile updates (name, ownerName, email, phoneNumber, logo)
+ * to the linked MongoDB User records and synchronize them to PostgreSQL.
+ */
+async function syncCompanyProfileUpdatesToUsers(company, updates) {
+  if (!company) return;
+  const ownerFilter = { $or: [{ userId: company.ownerId }, { companyId: company._id, role: 'owner' }] };
+
+  if (updates.name) {
+    await User.updateMany(
+      { $or: [{ companyId: company._id }, { userId: company.ownerId }] },
+      { $set: { company: updates.name } }
+    );
+  }
+
+  const ownerSet = {};
+  if (updates.ownerName) {
+    ownerSet.name = String(updates.ownerName).trim();
+  }
+  if (updates.email !== undefined) {
+    ownerSet.email = updates.email ? String(updates.email).trim().toLowerCase() : '';
+  }
+  if (updates.phoneNumber !== undefined) {
+    ownerSet.phone = updates.phoneNumber ? String(updates.phoneNumber).trim() : '';
+  }
+  if (updates.logo) {
+    ownerSet.avatar = updates.logo;
+  }
+
+  if (Object.keys(ownerSet).length > 0) {
+    await User.updateMany(ownerFilter, { $set: ownerSet });
+  }
+
+  // Sync affected users to PostgreSQL
+  const pgUsersFilter = updates.name
+    ? { $or: [{ companyId: company._id }, { userId: company.ownerId }] }
+    : ownerFilter;
+
+  if (updates.name || Object.keys(ownerSet).length > 0) {
+    const usersToSync = await User.find(pgUsersFilter);
+    for (const u of usersToSync) {
+      await syncMongoUserToPg(u, null).catch((err) => {
+        console.warn(`[AUTH-INTEGRATION] PG sync on company update failed for ${u.userId}:`, err.message);
+      });
+    }
+  }
+}
+
 export const updateCompany = async (req, res) => {
   try {
     const { id } = req.params;
@@ -214,24 +262,7 @@ export const updateCompany = async (req, res) => {
     const company = await Company.findByIdAndUpdate(id, updates, { new: true });
     if (!company) return res.status(404).json({ message: 'Company not found' });
 
-    if (updates.name) {
-      await User.updateMany(
-        { $or: [{ companyId: company._id }, { userId: company.ownerId }] },
-        { $set: { company: updates.name } }
-      );
-    }
-    if (updates.ownerName) {
-      await User.updateMany(
-        { $or: [{ userId: company.ownerId }, { companyId: company._id, role: 'owner' }] },
-        { $set: { name: String(updates.ownerName).trim() } }
-      );
-    }
-    if (updates.logo) {
-      await User.updateMany(
-        { $or: [{ userId: company.ownerId }, { companyId: company._id, role: 'owner' }] },
-        { $set: { avatar: updates.logo } }
-      );
-    }
+    await syncCompanyProfileUpdatesToUsers(company, updates);
 
     if (updates.companyPolicies) {
       syncPolicyAcknowledgmentsForCompany(company._id, req.app.get('io')).catch(e => console.error('[SYNC-POLICY-ERR]', e));
@@ -247,30 +278,17 @@ export const superAdminUpdateCompany = async (req, res) => {
   try {
     const { id } = req.params;
     const updates = { ...req.body };
+    if (updates.phone && !updates.phoneNumber) {
+      updates.phoneNumber = String(updates.phone).trim();
+    }
+    delete updates.phone;
     if (updates.logo !== undefined && (!updates.logo || updates.logo === 'null')) {
       delete updates.logo;
     }
     const company = await Company.findByIdAndUpdate(id, updates, { new: true });
     if (!company) return res.status(404).json({ message: 'Company not found' });
 
-    if (updates.name) {
-      await User.updateMany(
-        { $or: [{ companyId: company._id }, { userId: company.ownerId }] },
-        { $set: { company: updates.name } }
-      );
-    }
-    if (updates.ownerName) {
-      await User.updateMany(
-        { $or: [{ userId: company.ownerId }, { companyId: company._id, role: 'owner' }] },
-        { $set: { name: String(updates.ownerName).trim() } }
-      );
-    }
-    if (updates.logo) {
-      await User.updateMany(
-        { $or: [{ userId: company.ownerId }, { companyId: company._id, role: 'owner' }] },
-        { $set: { avatar: updates.logo } }
-      );
-    }
+    await syncCompanyProfileUpdatesToUsers(company, updates);
 
     res.status(200).json(company);
   } catch (error) {
@@ -647,6 +665,15 @@ export const restoreCompany = async (req, res) => {
       }
 
       await Model.insertMany(cleaned, { ordered: false }).catch(() => { });
+      if (entry.path === 'users.json') {
+        const userIds = cleaned.map((d) => d.userId).filter(Boolean);
+        if (userIds.length > 0) {
+          const restoredUsers = await User.find({ userId: { $in: userIds } });
+          for (const ru of restoredUsers) {
+            await syncMongoUserToPg(ru, null).catch(() => {});
+          }
+        }
+      }
       restoredCounts[entry.path.replace('.json', '')] = docs.length;
     }
 

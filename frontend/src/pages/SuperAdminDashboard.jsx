@@ -17,7 +17,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line, AreaChart, Area 
 } from 'recharts';
-import { useTheme, ThemeProvider } from 'next-themes';
+import { useTheme } from 'next-themes';
 import { 
   Building2, Users, CreditCard, TrendingUp, Settings, ShieldAlert, LogOut, 
   CheckCircle, XCircle, Search, Filter, ShieldCheck, Activity, Database, Plus,
@@ -6224,18 +6224,9 @@ export default function SuperAdminDashboard() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
 
   return (
-    <ThemeProvider
-      attribute="class"
-      defaultTheme="dark"
-      enableSystem={false}
-      storageKey="sa_theme"
-      forcedTheme={!isAuthenticated ? 'dark' : undefined}
-    >
-      <SuperAdminContent
-        isAuthenticated={isAuthenticated}
-        setIsAuthenticated={setIsAuthenticated}
-      />
-      <Toaster />
-    </ThemeProvider>
+    <SuperAdminContent
+      isAuthenticated={isAuthenticated}
+      setIsAuthenticated={setIsAuthenticated}
+    />
   );
 }

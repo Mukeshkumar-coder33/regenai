@@ -1350,7 +1350,7 @@ export default function PrivateChatModule({ userProfile }) {
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-8.5 w-8.5 sm:h-10 sm:w-10 lg:h-11 lg:w-11 text-muted-foreground hover:text-emerald-500 rounded-xl"
+                  className="h-9 w-9 sm:h-10 sm:w-10 text-muted-foreground hover:text-emerald-500 rounded-xl"
                   title="Voice Call"
                   onClick={() => {
                     const peerId = (peer?.userId || peer?.username || peer?.id || peer?._id || '')?.toString();
@@ -1366,12 +1366,12 @@ export default function PrivateChatModule({ userProfile }) {
                     );
                   }}
                 >
-                  <Phone className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
+                  <Phone className="h-4 w-4" />
                 </Button>
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-8.5 w-8.5 sm:h-10 sm:w-10 lg:h-11 lg:w-11 text-muted-foreground hover:text-indigo-500 rounded-xl"
+                  className="h-9 w-9 sm:h-10 sm:w-10 text-muted-foreground hover:text-indigo-500 rounded-xl"
                   title="Video Call"
                   onClick={() => {
                     const peerId = (peer?.userId || peer?.username || peer?.id || peer?._id || '')?.toString();
@@ -1387,10 +1387,10 @@ export default function PrivateChatModule({ userProfile }) {
                     );
                   }}
                 >
-                  <Video className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
+                  <Video className="h-4 w-4" />
                 </Button>
-                <Button variant="ghost" size="icon" className="h-8.5 w-8.5 sm:h-10 sm:w-10 lg:h-11 lg:w-11 text-muted-foreground hover:text-foreground rounded-xl" onClick={() => { setSearchOpen(o => !o); setMsgSearchTerm(''); }}>
-                  <Search className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
+                <Button variant="ghost" size="icon" className="h-9 w-9 sm:h-10 sm:w-10 text-muted-foreground hover:text-foreground rounded-xl" title="Search in chat" onClick={() => { setSearchOpen(o => !o); setMsgSearchTerm(''); }}>
+                  <Search className="h-4 w-4" />
                 </Button>
               </div>
             </div>
@@ -1607,101 +1607,112 @@ export default function PrivateChatModule({ userProfile }) {
             </div>
 
             {/* Anchored Composer */}
-            <div className="p-2 sm:p-3 md:p-4 border-t border-border bg-card/90 backdrop-blur-xs shrink-0">
-              <form onSubmit={handleSend} className="flex items-center gap-1.5 sm:gap-2 w-full">
-                <Label htmlFor="dm-files" className="h-8.5 w-8.5 sm:h-10 sm:w-10 rounded-lg sm:rounded-xl bg-secondary hover:bg-secondary/80 text-foreground flex items-center justify-center cursor-pointer shrink-0 transition-colors border border-border">
-                  <Paperclip className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-muted-foreground" />
-                </Label>
+            <div className="p-2.5 sm:p-3.5 border-t border-border bg-card/95 backdrop-blur-xs shrink-0">
+              {files.length > 0 && (
+                <div className="flex items-center gap-1.5 mb-2 overflow-x-auto pb-1">
+                  {files.map((f, idx) => (
+                    <Badge key={idx} variant="secondary" className="flex items-center gap-1.5 whitespace-nowrap text-xs py-1 px-2.5 rounded-lg">
+                      <span>{f.name.length > 16 ? f.name.slice(0, 16) + '…' : f.name}</span>
+                      <button type="button" onClick={() => setFiles(prev => prev.filter((_, i) => i !== idx))} className="hover:text-destructive">
+                        <X className="h-3 w-3" />
+                      </button>
+                    </Badge>
+                  ))}
+                </div>
+              )}
+              <form onSubmit={handleSend} className="flex items-center gap-2 w-full">
                 <input id="dm-files" type="file" multiple className="hidden" onChange={(e) => setFiles(Array.from(e.target.files || []))} />
 
-                {files.length > 0 && (
-                  <div className="flex items-center gap-1.5 max-w-[30%] overflow-x-auto">
-                    {files.map((f, idx) => (
-                      <Badge key={idx} variant="secondary" className="flex items-center gap-1 whitespace-nowrap text-xs py-1 px-2 rounded-lg">
-                        {f.name.length > 10 ? f.name.slice(0, 10) + '…' : f.name}
-                        <button type="button" onClick={() => setFiles(prev => prev.filter((_, i) => i !== idx))}>
-                          <X className="h-3 w-3" />
-                        </button>
-                      </Badge>
-                    ))}
-                  </div>
-                )}
-
                 {isRecordingVoice ? (
-                  <div className="flex-1 flex items-center justify-between bg-red-500/10 border border-red-500/30 rounded-xl px-2.5 sm:px-3 py-1.5 animate-pulse">
+                  <div className="flex-1 flex items-center justify-between bg-red-500/10 border border-red-500/30 rounded-xl px-3 py-2 animate-pulse">
                     <div className="flex items-center gap-2">
                       <div className="h-2.5 w-2.5 rounded-full bg-red-500 animate-ping" />
                       <span className="text-xs font-mono font-medium text-red-500">
                         Recording {formatVoiceDuration(voiceDuration)}
                       </span>
                     </div>
-                    <div className="flex items-center gap-1.5 sm:gap-2">
+                    <div className="flex items-center gap-2">
                       <Button type="button" variant="ghost" size="sm" onClick={cancelVoiceRecording} className="h-7 text-xs text-muted-foreground hover:text-foreground px-2">
                         Cancel
                       </Button>
-                      <Button type="button" size="sm" onClick={stopVoiceRecording} className="h-7 text-xs bg-red-600 hover:bg-red-700 text-white px-2 sm:px-3">
+                      <Button type="button" size="sm" onClick={stopVoiceRecording} className="h-7 text-xs bg-red-600 hover:bg-red-700 text-white px-3">
                         <Square className="h-3 w-3 mr-1 fill-current" /> Finish
                       </Button>
                     </div>
                   </div>
                 ) : (
                   <>
-                    <EmojiPicker onSelectEmoji={handleSelectEmoji} disabled={sendDM.isPending} />
-                    <Input
-                      ref={textInputRef}
-                      value={content}
-                      onChange={(e) => setContent(e.target.value)}
-                      placeholder={isDictating ? '🎙️ Listening... Speak now to transcribe' : (e2eReady ? '🔒 Type an encrypted message…' : 'Type a message…')}
-                      disabled={sendDM.isPending}
-                      className={cn("flex-1 h-8.5 sm:h-10 rounded-lg sm:rounded-xl bg-background border-border text-xs sm:text-sm", isDictating && "border-primary ring-2 ring-primary/40 bg-primary/5")}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(e); }
-                      }}
-                    />
-                    {/* Voice Typing (Speech to Text) */}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={toggleVoiceToText}
-                      title={isDictating ? 'Stop Voice Typing' : 'Voice Typing (Speech to Text)'}
+                    <div
                       className={cn(
-                        "hidden xs:inline-flex h-8.5 w-8.5 sm:h-10 sm:w-10 rounded-lg sm:rounded-xl shrink-0 transition-colors",
-                        isDictating ? "text-primary animate-pulse bg-primary/20 hover:bg-primary/30" : "text-muted-foreground hover:text-foreground"
+                        "flex-1 flex items-center gap-1 rounded-2xl border border-border bg-background px-1.5 h-10 sm:h-11 transition-colors",
+                        isDictating && "border-primary ring-2 ring-primary/30 bg-primary/5"
                       )}
                     >
-                      <Volume2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                    </Button>
-                    {/* Voice Note Recording button */}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={startVoiceRecording}
-                      title="Record Voice Message (Voice Note)"
-                      className="h-8.5 w-8.5 sm:h-10 sm:w-10 rounded-lg sm:rounded-xl shrink-0 hover:text-red-500 text-muted-foreground"
-                    >
-                      <Mic className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                    </Button>
-                    {/* Video Recording button */}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => setIsVideoRecordOpen(true)}
-                      title="Record Video Message"
-                      className="hidden sm:inline-flex h-8.5 w-8.5 sm:h-10 sm:w-10 rounded-lg sm:rounded-xl shrink-0 hover:text-teal-600 dark:hover:text-teal-400 text-muted-foreground cursor-pointer"
-                    >
-                      <Video className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                    </Button>
-                    <Button
-                      type="submit"
-                      size="icon"
-                      className="h-8.5 w-8.5 sm:h-10 sm:w-10 rounded-lg sm:rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white shrink-0 shadow-xs"
-                      disabled={sendDM.isPending || (!content.trim() && files.length === 0)}
-                    >
-                      <Send className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                    </Button>
+                      <EmojiPicker onSelectEmoji={handleSelectEmoji} disabled={sendDM.isPending} />
+                      <Label
+                        htmlFor="dm-files"
+                        title="Attach files"
+                        className="h-8 w-8 rounded-xl hover:bg-secondary text-muted-foreground hover:text-foreground flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+                      >
+                        <Paperclip className="h-4 w-4" />
+                      </Label>
+                      <Input
+                        ref={textInputRef}
+                        value={content}
+                        onChange={(e) => setContent(e.target.value)}
+                        placeholder={isDictating ? '🎙️ Listening... Speak now to transcribe' : (e2eReady ? '🔒 Type an encrypted message…' : 'Type a message…')}
+                        disabled={sendDM.isPending}
+                        className="flex-1 h-8 border-0 bg-transparent shadow-none focus-visible:ring-0 px-1.5 text-xs sm:text-sm"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(e); }
+                        }}
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={toggleVoiceToText}
+                        title={isDictating ? 'Stop Voice Typing' : 'Voice Typing (Speech to Text)'}
+                        className={cn(
+                          "hidden sm:inline-flex h-8 w-8 rounded-xl shrink-0 transition-colors",
+                          isDictating ? "text-primary animate-pulse bg-primary/20" : "text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        <Volume2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        onClick={startVoiceRecording}
+                        title="Record Voice Message"
+                        className="h-10 w-10 rounded-xl border-border hover:text-red-500 text-muted-foreground"
+                      >
+                        <Mic className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        onClick={() => setIsVideoRecordOpen(true)}
+                        title="Record Video Message"
+                        className="hidden sm:inline-flex h-10 w-10 rounded-xl border-border hover:text-teal-600 dark:hover:text-teal-400 text-muted-foreground cursor-pointer"
+                      >
+                        <Video className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        type="submit"
+                        size="icon"
+                        title="Send message"
+                        className="h-10 w-10 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white shadow-sm"
+                        disabled={sendDM.isPending || (!content.trim() && files.length === 0)}
+                      >
+                        <Send className="h-4 w-4" />
+                      </Button>
+                    </div>
                   </>
                 )}
               </form>

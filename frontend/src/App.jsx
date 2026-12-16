@@ -5,32 +5,103 @@ import { useGetCallerUserProfile } from './hooks/useQueries';
 import { useSocket } from './hooks/useSocket';
 import MaintenancePage from './components/MaintenancePage';
 import { apiFetch } from './lib/backendConfig';
-import { ThemeProvider } from 'next-themes';
+import { ThemeProvider, useTheme } from 'next-themes';
 import { Toaster } from '@/components/ui/sonner';
 
 // Page lazy loading for optimal bundle size and initial load speed
+const LandingPage = lazy(() => import('./pages/LandingPage'));
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const SuperAdminDashboard = lazy(() => import('./pages/SuperAdminDashboard'));
 
 function PageLoader({ message = 'Loading...' }) {
   return (
-    <div className="flex h-screen w-full items-center justify-center bg-[#03141a] text-[#E2F1EC]">
+    <div className="flex h-screen w-full items-center justify-center bg-[#F5FAF5] dark:bg-[#071117] text-[#183B2B] dark:text-[#F8FAFC] transition-colors">
       <div className="text-center space-y-4 px-6">
-        <div className="h-12 w-12 animate-spin rounded-full border-4 border-[#10B981] border-t-transparent mx-auto" />
-        <p className="text-sm font-medium text-[#E2F1EC]">{message}</p>
+        <div className="h-12 w-12 animate-spin rounded-full border-4 border-[#087A57] dark:border-[#10B981] border-t-transparent mx-auto" />
+        <p className="text-sm font-semibold !text-[#183B2B] dark:!text-[#F8FAFC]">{message}</p>
       </div>
     </div>
   );
 }
 
+function migrateLegacyThemeStorage() {
+  if (typeof window === 'undefined') return;
+  try {
+    const unified = localStorage.getItem('regen_theme');
+    if (unified === 'light' || unified === 'dark' || unified === 'system') return;
+    const legacyLanding = localStorage.getItem('regen_landing_theme');
+    const legacyApp = localStorage.getItem('theme');
+    const initial =
+      legacyLanding === 'light' || legacyLanding === 'dark'
+        ? legacyLanding
+        : legacyApp === 'light' || legacyApp === 'dark'
+        ? legacyApp
+        : 'dark';
+    localStorage.setItem('regen_theme', initial);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+migrateLegacyThemeStorage();
+
 export default function App() {
+  return (
+    <ThemeProvider
+      attribute="class"
+      defaultTheme="dark"
+      enableSystem
+      storageKey="regen_theme"
+    >
+      <AppContent />
+      <Toaster />
+    </ThemeProvider>
+  );
+}
+
+function AppContent() {
   const queryClient = useQueryClient();
   const { identity, isLoggingIn: isInitializing, logout } = useCustomAuth();
   const { data: userProfile, isLoading: profileLoading, isFetched, error: profileError } = useGetCallerUserProfile();
   const [isMaintenance, setIsMaintenance] = useState(false);
+  const { theme, resolvedTheme, setTheme } = useTheme();
+  const activeTheme = (resolvedTheme || theme) === 'light' ? 'light' : 'dark';
+  const [showLoginPage, setShowLoginPage] = useState(() =>
+    typeof window !== 'undefined' ? window.location.pathname.startsWith('/login') : false
+  );
   const isMaintenanceRef = useRef(false);
   isMaintenanceRef.current = isMaintenance;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('regen_landing_theme', activeTheme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeTheme]);
+
+  const toggleGlobalTheme = () => {
+    setTheme(activeTheme === 'dark' ? 'light' : 'dark');
+  };
+
+  useEffect(() => {
+    const onPopState = () => {
+      setShowLoginPage(window.location.pathname.startsWith('/login'));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigateToLogin = () => {
+    if (typeof window !== 'undefined') {
+      if (!window.location.pathname.startsWith('/login')) {
+        window.history.pushState(null, '', '/login');
+      }
+      window.scrollTo(0, 0);
+    }
+    setShowLoginPage(true);
+  };
 
   // Real-time data sync via WebSocket (connects when auth_token exists)
   useSocket();
@@ -155,34 +226,34 @@ export default function App() {
 
   // Show loading state while initializing
   if (isInitializing) {
-    return (
-      <ThemeProvider attribute="class" forcedTheme={!hasToken ? 'dark' : undefined} defaultTheme="system" enableSystem>
-        <PageLoader message="Initializing..." />
-        <Toaster />
-      </ThemeProvider>
-    );
+    return <PageLoader message="Initializing..." />;
   }
 
   if (resetToken) {
     return (
-      <ThemeProvider attribute="class" forcedTheme="dark">
-        <Suspense fallback={<PageLoader message="Loading..." />}>
-          <LoginPage resetToken={resetToken} />
-        </Suspense>
-        <Toaster />
-      </ThemeProvider>
+      <Suspense fallback={<PageLoader message="Loading..." />}>
+        <LoginPage resetToken={resetToken} />
+      </Suspense>
     );
   }
 
-  // Show login page if not authenticated (always in dark theme)
+  // Show Landing Page on / and Login Page on /login when not authenticated
   if (!isAuthenticated) {
-    return (
-      <ThemeProvider attribute="class" forcedTheme="dark">
-        <Suspense fallback={<PageLoader message="Loading..." />}>
-          <LoginPage />
+    if (!showLoginPage) {
+      return (
+        <Suspense fallback={<PageLoader message="Loading ReGen..." />}>
+          <LandingPage
+            onNavigateToLogin={navigateToLogin}
+            theme={activeTheme}
+            onToggleTheme={toggleGlobalTheme}
+          />
         </Suspense>
-        <Toaster />
-      </ThemeProvider>
+      );
+    }
+    return (
+      <Suspense fallback={<PageLoader message="Loading..." />}>
+        <LoginPage />
+      </Suspense>
     );
   }
 
@@ -190,12 +261,7 @@ export default function App() {
 
   // Show loading while fetching profile
   if (profileLoading || (isAuthenticated && !isFetched)) {
-    return (
-      <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
-        <PageLoader message="Loading workspace..." />
-        <Toaster />
-      </ThemeProvider>
-    );
+    return <PageLoader message="Loading workspace..." />;
   }
 
   if (showDashboard) {
@@ -207,7 +273,7 @@ export default function App() {
       }
     }
     const isEmsMode = typeof window !== 'undefined' && (
-      window.location.search.includes('view=ems') || 
+      window.location.search.includes('view=ems') ||
       sessionStorage.getItem('portal_view') === 'ems'
     );
 
@@ -223,36 +289,27 @@ export default function App() {
     }
 
     return (
-      <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
-        <Suspense fallback={<PageLoader message="Loading Dashboard..." />}>
-          <Dashboard userProfile={userProfile} />
-        </Suspense>
-        <Toaster />
-      </ThemeProvider>
+      <Suspense fallback={<PageLoader message="Loading Dashboard..." />}>
+        <Dashboard userProfile={userProfile} />
+      </Suspense>
     );
   }
 
   // Authenticated: show loading while restoring session and fetching profile
   if (isAuthenticated) {
     return (
-      <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
-        <div className="flex h-screen items-center justify-center bg-background">
-          <div className="text-center">
-            <div className="mb-4 h-12 w-12 animate-spin rounded-full border-4 border-primary border-t-transparent mx-auto" />
-            <p className="text-muted-foreground">Connecting to services...</p>
-          </div>
+      <div className="flex h-screen items-center justify-center bg-background">
+        <div className="text-center">
+          <div className="mb-4 h-12 w-12 animate-spin rounded-full border-4 border-primary border-t-transparent mx-auto" />
+          <p className="text-muted-foreground">Connecting to services...</p>
         </div>
-        <Toaster />
-      </ThemeProvider>
+      </div>
     );
   }
 
   return (
-    <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
-      <Suspense fallback={<PageLoader message="Loading..." />}>
-        <LoginPage />
-      </Suspense>
-      <Toaster />
-    </ThemeProvider>
+    <Suspense fallback={<PageLoader message="Loading..." />}>
+      <LoginPage />
+    </Suspense>
   );
 }

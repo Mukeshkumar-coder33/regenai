@@ -936,114 +936,122 @@ export default function MessengerModule({ userProfile }) {
             <div ref={bottomRef} />
           </div>
         </CardContent>
-        <CardFooter className="p-2 sm:p-3 md:p-4 border-t border-border bg-card/90 backdrop-blur-xs shrink-0">
-          <form onSubmit={handleSend} className="flex items-center gap-1.5 sm:gap-2 w-full">
-            {!isRecording && (
-              <>
-                <Label htmlFor="chat-files" className="h-8.5 w-8.5 sm:h-10 sm:w-10 rounded-lg sm:rounded-xl bg-secondary hover:bg-secondary/80 text-foreground flex items-center justify-center cursor-pointer shrink-0 transition-colors border border-border">
-                  <Paperclip className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-muted-foreground" />
-                </Label>
-                <input
-                  id="chat-files"
-                  type="file"
-                  multiple
-                  accept="*/*"
-                  className="hidden"
-                  onChange={(e) => setFiles(Array.from(e.target.files || []))}
-                />
-              </>
-            )}
-            {files.length > 0 && !isRecording && (
-              <div className="flex items-center gap-1.5 max-w-[30%] overflow-x-auto">
-                {files.map((f, idx) => (
-                  <Badge key={`${f.name}-${idx}`} variant="secondary" className="flex items-center gap-1 whitespace-nowrap text-xs py-1 px-2 rounded-lg" title={f.name}>
-                    <span>{truncateName(f.name)}</span>
-                    <button
-                      type="button"
-                      className="rounded-md p-0.5 hover:bg-muted"
-                      onClick={() => setFiles(prev => prev.filter((_, i) => i !== idx))}
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </Badge>
-                ))}
-              </div>
-            )}
+        <CardFooter className="p-2.5 sm:p-3.5 border-t border-border bg-card/95 backdrop-blur-xs shrink-0 flex-col items-stretch">
+          {files.length > 0 && !isRecording && (
+            <div className="flex items-center gap-1.5 mb-2 overflow-x-auto pb-1">
+              {files.map((f, idx) => (
+                <Badge key={`${f.name}-${idx}`} variant="secondary" className="flex items-center gap-1.5 whitespace-nowrap text-xs py-1 px-2.5 rounded-lg" title={f.name}>
+                  <span>{truncateName(f.name)}</span>
+                  <button
+                    type="button"
+                    className="rounded-md p-0.5 hover:bg-muted"
+                    onClick={() => setFiles(prev => prev.filter((_, i) => i !== idx))}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </Badge>
+              ))}
+            </div>
+          )}
+          <form onSubmit={handleSend} className="flex items-center gap-2 w-full">
+            <input
+              id="chat-files"
+              type="file"
+              multiple
+              accept="*/*"
+              className="hidden"
+              onChange={(e) => setFiles(Array.from(e.target.files || []))}
+            />
 
             {isRecording ? (
-              <div className="flex-1 flex items-center justify-between bg-destructive/10 text-destructive px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl border border-destructive/20 animate-pulse">
+              <div className="flex-1 flex items-center justify-between bg-destructive/10 text-destructive px-3 py-2 rounded-xl border border-destructive/20 animate-pulse">
                 <div className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 sm:h-3 sm:w-3 rounded-full bg-red-600 animate-ping" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-red-600 animate-ping" />
                   <span className="text-xs sm:text-sm font-semibold truncate">Recording voice...</span>
                   <span className="text-xs font-mono ml-1 font-bold">{recordDuration}s</span>
                 </div>
-                <div className="flex items-center gap-1.5 sm:gap-2">
-                  <Button type="button" size="sm" variant="ghost" onClick={cancelVoiceRecording} className="h-7 sm:h-8 text-xs text-destructive hover:bg-destructive/20 rounded-lg px-2">
+                <div className="flex items-center gap-2">
+                  <Button type="button" size="sm" variant="ghost" onClick={cancelVoiceRecording} className="h-7 text-xs text-destructive hover:bg-destructive/20 rounded-lg px-2">
                     <X className="h-3.5 w-3.5 mr-0.5" /> Cancel
                   </Button>
-                  <Button type="button" size="sm" onClick={stopVoiceRecording} className="h-7 sm:h-8 text-xs bg-red-600 hover:bg-red-700 text-white font-medium rounded-lg px-2 sm:px-3">
+                  <Button type="button" size="sm" onClick={stopVoiceRecording} className="h-7 text-xs bg-red-600 hover:bg-red-700 text-white font-medium rounded-lg px-3">
                     <Square className="h-3 w-3 mr-1 fill-current" /> Send
                   </Button>
                 </div>
               </div>
             ) : (
               <>
-                <EmojiPicker onSelectEmoji={handleSelectEmoji} disabled={sendMessage.isPending} />
-                <Input
-                  ref={textInputRef}
-                  value={content}
-                  onChange={(e) => setContent(e.target.value)}
-                  placeholder={isDictating ? '🎙️ Listening... Speak now to transcribe' : 'Post a message to team...'}
-                  disabled={sendMessage.isPending}
-                  className={cn("flex-1 h-8.5 sm:h-10 rounded-lg sm:rounded-xl bg-background border-border text-xs sm:text-sm", isDictating && "border-primary ring-2 ring-primary/40 bg-primary/5")}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(e); }
-                  }}
-                />
-                {/* Voice-to-Text (Speech dictation into text box) */}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={toggleVoiceToText}
-                  title={isDictating ? 'Stop Voice Typing' : 'Voice Typing (Speech to Text)'}
+                <div
                   className={cn(
-                    "hidden xs:inline-flex h-8.5 w-8.5 sm:h-10 sm:w-10 rounded-lg sm:rounded-xl shrink-0 transition-colors border border-border",
-                    isDictating ? "text-primary animate-pulse bg-primary/20 hover:bg-primary/30 border-primary" : "text-muted-foreground hover:text-foreground bg-secondary/50"
+                    "flex-1 flex items-center gap-1 rounded-2xl border border-border bg-background px-1.5 h-10 sm:h-11 transition-colors",
+                    isDictating && "border-primary ring-2 ring-primary/30 bg-primary/5"
                   )}
                 >
-                  <Volume2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                </Button>
-                {/* Voice Note recording button */}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={startVoiceRecording}
-                  title="Record Voice Message (Voice Note)"
-                  className="h-8.5 w-8.5 sm:h-10 sm:w-10 rounded-lg sm:rounded-xl shrink-0 text-muted-foreground hover:text-red-500 bg-secondary/50 border border-border transition-colors cursor-pointer"
-                >
-                  <Mic className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                </Button>
-                {/* Video recording button */}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setIsVideoRecordOpen(true)}
-                  title="Record Video Message"
-                  className="hidden sm:inline-flex h-8.5 w-8.5 sm:h-10 sm:w-10 rounded-lg sm:rounded-xl shrink-0 text-muted-foreground hover:text-teal-600 dark:hover:text-teal-400 bg-secondary/50 border border-border transition-colors cursor-pointer"
-                >
-                  <Video className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                </Button>
-                <Button
-                  type="submit"
-                  size="icon"
-                  className="h-8.5 w-8.5 sm:h-10 sm:w-10 rounded-lg sm:rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white shrink-0 shadow-xs cursor-pointer"
-                  disabled={sendMessage.isPending || (!content.trim() && files.length === 0)}
-                >
-                  <Send className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                </Button>
+                  <EmojiPicker onSelectEmoji={handleSelectEmoji} disabled={sendMessage.isPending} />
+                  <Label
+                    htmlFor="chat-files"
+                    title="Attach files"
+                    className="h-8 w-8 rounded-xl hover:bg-secondary text-muted-foreground hover:text-foreground flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+                  >
+                    <Paperclip className="h-4 w-4" />
+                  </Label>
+                  <Input
+                    ref={textInputRef}
+                    value={content}
+                    onChange={(e) => setContent(e.target.value)}
+                    placeholder={isDictating ? '🎙️ Listening... Speak now to transcribe' : 'Post a message to team...'}
+                    disabled={sendMessage.isPending}
+                    className="flex-1 h-8 border-0 bg-transparent shadow-none focus-visible:ring-0 px-1.5 text-xs sm:text-sm"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(e); }
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={toggleVoiceToText}
+                    title={isDictating ? 'Stop Voice Typing' : 'Voice Typing (Speech to Text)'}
+                    className={cn(
+                      "hidden sm:inline-flex h-8 w-8 rounded-xl shrink-0 transition-colors",
+                      isDictating ? "text-primary animate-pulse bg-primary/20" : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    <Volume2 className="h-4 w-4" />
+                  </Button>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    onClick={startVoiceRecording}
+                    title="Record Voice Message"
+                    className="h-10 w-10 rounded-xl shrink-0 text-muted-foreground hover:text-red-500 border-border transition-colors cursor-pointer"
+                  >
+                    <Mic className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    onClick={() => setIsVideoRecordOpen(true)}
+                    title="Record Video Message"
+                    className="hidden sm:inline-flex h-10 w-10 rounded-xl shrink-0 text-muted-foreground hover:text-teal-600 dark:hover:text-teal-400 border-border transition-colors cursor-pointer"
+                  >
+                    <Video className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    type="submit"
+                    size="icon"
+                    title="Send message"
+                    className="h-10 w-10 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white shrink-0 shadow-sm cursor-pointer"
+                    disabled={sendMessage.isPending || (!content.trim() && files.length === 0)}
+                  >
+                    <Send className="h-4 w-4" />
+                  </Button>
+                </div>
               </>
             )}
           </form>

@@ -28,6 +28,7 @@ const notificationSchema = new mongoose.Schema({
       'scrum',
       'holiday',
       'leave',
+      'wfh',
       'sales_created',
       'sales',
       'subscription_expiry',

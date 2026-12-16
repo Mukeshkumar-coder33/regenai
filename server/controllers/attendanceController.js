@@ -16,6 +16,7 @@ import {
 } from '../utils/payrollCalculator.js';
 import { createAndSendNotification } from './notificationController.js';
 import { sendReportEmail } from '../utils/mailer.js';
+import { findActiveApprovedWfh, getCompanyTodayStr } from '../utils/wfhHelpers.js';
 import {
   calculateHaversineDistance,
   GEOFENCE_RADIUS_METRES,
@@ -233,24 +234,48 @@ export const recordAttendance = async (req, res) => {
       }
     }
 
-    // Geofence verification for check-in action (skip only for explicit absent marking)
+    // Geofence verification for check-in action (skip only for explicit absent marking or backend-verified active WFH)
     if (body.status !== 'absent') {
-      const geo = await verifyGeofenceOrThrow(body.companyId, {
-        latitude: body.latitude ?? body.coords?.latitude ?? body.locationCoordinates?.latitude,
-        longitude: body.longitude ?? body.coords?.longitude ?? body.locationCoordinates?.longitude,
-        accuracy: body.accuracy ?? body.coords?.accuracy ?? body.locationCoordinates?.accuracy,
-        timestamp: body.locationTimestamp ?? body.coords?.timestamp ?? body.locationCoordinates?.timestamp,
-        isMock: body.isMock ?? body.coords?.isMock,
-      });
-      body.locationCoords = geo.coords;
-      body.actionLocations = [{
-        action: 'check_in',
-        latitude: geo.coords.latitude,
-        longitude: geo.coords.longitude,
-        accuracy: geo.coords.accuracy,
-        distance: geo.coords.distance,
-        timestamp: geo.coords.timestamp,
-      }];
+      let activeWfh = null;
+      try {
+        const companyDoc = body.companyId ? await Company.findById(body.companyId).select('salesSettings').lean() : null;
+        const companyTodayStr = getCompanyTodayStr(companyDoc);
+        const targetUid = req.user?.userId || body.userId;
+        const employeeUser = targetUid
+          ? await User.findOne({
+              companyId: body.companyId,
+              $or: [{ userId: targetUid }, { StaffId: targetUid }],
+            }).select('userId StaffId role _id').lean()
+          : null;
+        if (employeeUser) {
+          activeWfh = await findActiveApprovedWfh({
+            companyId: body.companyId,
+            user: employeeUser,
+            dateYmd: companyTodayStr,
+          });
+        }
+      } catch (_) {}
+
+      if (activeWfh) {
+        body.workMode = 'remote';
+      } else {
+        const geo = await verifyGeofenceOrThrow(body.companyId, {
+          latitude: body.latitude ?? body.coords?.latitude ?? body.locationCoordinates?.latitude,
+          longitude: body.longitude ?? body.coords?.longitude ?? body.locationCoordinates?.longitude,
+          accuracy: body.accuracy ?? body.coords?.accuracy ?? body.locationCoordinates?.accuracy,
+          timestamp: body.locationTimestamp ?? body.coords?.timestamp ?? body.locationCoordinates?.timestamp,
+          isMock: body.isMock ?? body.coords?.isMock,
+        });
+        body.locationCoords = geo.coords;
+        body.actionLocations = [{
+          action: 'check_in',
+          latitude: geo.coords.latitude,
+          longitude: geo.coords.longitude,
+          accuracy: geo.coords.accuracy,
+          distance: geo.coords.distance,
+          timestamp: geo.coords.timestamp,
+        }];
+      }
     }
 
     let attendance = null;
@@ -412,33 +437,57 @@ export const updateAttendance = async (req, res) => {
     }
 
     if (isRestrictedAction) {
-      const geo = await verifyGeofenceOrThrow(companyId, {
-        latitude: updateData.latitude ?? req.body.latitude ?? req.body.coords?.latitude,
-        longitude: updateData.longitude ?? req.body.longitude ?? req.body.coords?.longitude,
-        accuracy: updateData.accuracy ?? req.body.accuracy ?? req.body.coords?.accuracy,
-        timestamp: updateData.locationTimestamp ?? req.body.locationTimestamp ?? req.body.coords?.timestamp,
-        isMock: updateData.isMock ?? req.body.isMock ?? req.body.coords?.isMock,
-      }, existing.actionLocations || []);
-      updateData.locationCoords = geo.coords;
-      const actionLabel = isCheckOut
-        ? 'check_out'
-        : isStartOfficial
-          ? 'lunch_in'
-          : isEndOfficial
-            ? 'lunch_out'
-            : isStartCasual
-              ? 'casual_in'
-              : 'casual_out';
-      updateData.$push = {
-        actionLocations: {
-          action: actionLabel,
-          latitude: geo.coords.latitude,
-          longitude: geo.coords.longitude,
-          accuracy: geo.coords.accuracy,
-          distance: geo.coords.distance,
-          timestamp: geo.coords.timestamp,
-        },
-      };
+      let activeWfh = null;
+      try {
+        const companyDoc = companyId ? await Company.findById(companyId).select('salesSettings').lean() : null;
+        const companyTodayStr = getCompanyTodayStr(companyDoc);
+        const targetUid = existing.userId || req.user?.userId || userId;
+        const employeeUser = targetUid && companyId
+          ? await User.findOne({
+              companyId,
+              $or: [{ userId: targetUid }, { StaffId: targetUid }],
+            }).select('userId StaffId role _id').lean()
+          : null;
+        if (employeeUser) {
+          activeWfh = await findActiveApprovedWfh({
+            companyId,
+            user: employeeUser,
+            dateYmd: companyTodayStr,
+          });
+        }
+      } catch (_) {}
+
+      if (activeWfh) {
+        updateData.workMode = 'remote';
+      } else {
+        const geo = await verifyGeofenceOrThrow(companyId, {
+          latitude: updateData.latitude ?? req.body.latitude ?? req.body.coords?.latitude,
+          longitude: updateData.longitude ?? req.body.longitude ?? req.body.coords?.longitude,
+          accuracy: updateData.accuracy ?? req.body.accuracy ?? req.body.coords?.accuracy,
+          timestamp: updateData.locationTimestamp ?? req.body.locationTimestamp ?? req.body.coords?.timestamp,
+          isMock: updateData.isMock ?? req.body.isMock ?? req.body.coords?.isMock,
+        }, existing.actionLocations || []);
+        updateData.locationCoords = geo.coords;
+        const actionLabel = isCheckOut
+          ? 'check_out'
+          : isStartOfficial
+            ? 'lunch_in'
+            : isEndOfficial
+              ? 'lunch_out'
+              : isStartCasual
+                ? 'casual_in'
+                : 'casual_out';
+        updateData.$push = {
+          actionLocations: {
+            action: actionLabel,
+            latitude: geo.coords.latitude,
+            longitude: geo.coords.longitude,
+            accuracy: geo.coords.accuracy,
+            distance: geo.coords.distance,
+            timestamp: geo.coords.timestamp,
+          },
+        };
+      }
     }
 
     // If starting official break, clear stale breakEnd

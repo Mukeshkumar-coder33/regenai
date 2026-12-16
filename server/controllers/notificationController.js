@@ -552,7 +552,7 @@ export const createAndSendNotification = async (payload) => {
         title: doc.title,
         body: doc.message,
         channelId: isMissed ? 'regen_missed_calls_v2' : 'regen_messages_v2',
-        highPriority: isMissed || isInstantMsg || ['project_task', 'task', 'leave', 'attendance'].includes(doc.type),
+        highPriority: isMissed || isInstantMsg || ['project_task', 'task', 'leave', 'attendance', 'wfh'].includes(doc.type),
         dataOnly: isDataOnlyPush,
         correlationId,
         data: {
@@ -572,6 +572,12 @@ export const createAndSendNotification = async (payload) => {
           targetRole: doc.targetRole || '',
           targetUserId: String(doc.userId || ''),
           companyId: doc.companyId ? String(doc.companyId) : '',
+          module: doc.metadata?.module ? String(doc.metadata.module) : '',
+          tab: doc.metadata?.tab ? String(doc.metadata.tab) : '',
+          subTab: doc.metadata?.subTab ? String(doc.metadata.subTab) : '',
+          requestId: doc.metadata?.requestId ? String(doc.metadata.requestId) : '',
+          extensionId: doc.metadata?.extensionId ? String(doc.metadata.extensionId) : '',
+          action: doc.metadata?.action ? String(doc.metadata.action) : '',
         },
       }).catch((err) => {
         logCommEvent('notif:fcm_error', { correlationId, error: err.message });

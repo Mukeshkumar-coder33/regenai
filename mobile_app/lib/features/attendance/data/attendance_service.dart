@@ -124,10 +124,10 @@ class AttendanceService {
     }
   }
 
-  /// Check-In with real GPS coordinates (Backend validates <= 5 metres)
+  /// Check-In with real GPS coordinates (optional when WFH is active)
   Future<AttendanceModel> checkIn({
-    required double latitude,
-    required double longitude,
+    double? latitude,
+    double? longitude,
     double? accuracy,
     String? workMode,
     String? status,
@@ -203,11 +203,11 @@ class AttendanceService {
     }
   }
 
-  /// Check-Out with real GPS coordinates
+  /// Check-Out with real GPS coordinates (optional when WFH is active)
   Future<AttendanceModel> checkOut({
     required String attendanceId,
-    required double latitude,
-    required double longitude,
+    double? latitude,
+    double? longitude,
     double? accuracy,
     DateTime? locationTimestamp,
     bool isMock = false,
@@ -262,8 +262,8 @@ class AttendanceService {
   Future<AttendanceModel> startBreak({
     required String attendanceId,
     required String breakType, // 'official' or 'casual'
-    required double latitude,
-    required double longitude,
+    double? latitude,
+    double? longitude,
     double? accuracy,
     DateTime? locationTimestamp,
     bool isMock = false,
@@ -316,8 +316,8 @@ class AttendanceService {
   Future<AttendanceModel> endBreak({
     required String attendanceId,
     required String breakType,
-    required double latitude,
-    required double longitude,
+    double? latitude,
+    double? longitude,
     double? accuracy,
     DateTime? locationTimestamp,
     bool isMock = false,

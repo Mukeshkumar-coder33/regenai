@@ -41,6 +41,7 @@ import '../../notifications/data/notification_service.dart';
 import '../../notifications/data/notification_store.dart';
 import '../../policies/data/policy_service.dart';
 import '../../policies/presentation/company_policy_view.dart';
+import '../../wfh/presentation/wfh_company_screen.dart';
 import '../../profile/data/profile_service.dart';
 import '../../profile/presentation/app_info_about_view.dart';
 import '../../profile/presentation/help_support_view.dart';
@@ -238,11 +239,20 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
   void initState() {
     super.initState();
     DashboardNavigation.navigateToPage = _navigateToCompanyPage;
+    DashboardNavigation.onOpenWfh = _openCompanyWfhScreen;
     if (DashboardNavigation.pendingTargetPage != null) {
       final target = DashboardNavigation.pendingTargetPage!;
+      final pendingWfhReq = DashboardNavigation.pendingWfhRequestId;
+      final isWfh = DashboardNavigation.pendingWfhSubTab == 'wfh';
       DashboardNavigation.pendingTargetPage = null;
+      DashboardNavigation.pendingWfhSubTab = null;
+      DashboardNavigation.pendingWfhRequestId = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _navigateToCompanyPage(target);
+        if (!mounted) return;
+        _navigateToCompanyPage(target);
+        if (isWfh) {
+          _openCompanyWfhScreen(pendingWfhReq);
+        }
       });
     }
     _dashboardService = widget.dashboardService ?? DashboardService();
@@ -282,6 +292,15 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
         _bottomNavSlots = loaded;
       });
     }
+  }
+
+  void _openCompanyWfhScreen(String? requestId) {
+    if (!mounted) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => WfhCompanyScreen(initialRequestId: requestId),
+      ),
+    );
   }
 
   void _navigateToCompanyPage(String pageId) {
@@ -331,6 +350,9 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
   void dispose() {
     if (DashboardNavigation.navigateToPage == _navigateToCompanyPage) {
       DashboardNavigation.navigateToPage = null;
+    }
+    if (DashboardNavigation.onOpenWfh == _openCompanyWfhScreen) {
+      DashboardNavigation.onOpenWfh = null;
     }
     NotificationStore.instance.removeListener(_onNotifStoreChanged);
     _employeeSearchController.dispose();
@@ -11778,6 +11800,12 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
           },
         ),
         _buildSettingsMenuCard(
+          icon: Icons.home_work_outlined,
+          title: 'Work From Home',
+          subtitle: 'Manage WFH requests, approvals & remote staff',
+          onTap: () => _openCompanyWfhScreen(null),
+        ),
+        _buildSettingsMenuCard(
           icon: Icons.help_outline_rounded,
           title: 'Help & Support',
           subtitle: 'Contact mukesh@krishub.in / 9025821152 or submit a query',
@@ -12272,6 +12300,28 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
                                               if (notif.isMessenger) {
                                                 DashboardNavigation.handleNotificationTap(
                                                   notif.toJson(),
+                                                );
+                                              } else if (notif.type
+                                                      .toLowerCase() ==
+                                                  'wfh' ||
+                                                  (notif.metadata['module'] ?? '')
+                                                          .toString()
+                                                          .toLowerCase() ==
+                                                      'wfh' ||
+                                                  notif.title
+                                                      .toLowerCase()
+                                                      .contains(
+                                                        'work from home',
+                                                      )) {
+                                                final reqId =
+                                                    notif.metadata['requestId']
+                                                        ?.toString()
+                                                        .trim();
+                                                _openCompanyWfhScreen(
+                                                  reqId != null &&
+                                                          reqId.isNotEmpty
+                                                      ? reqId
+                                                      : null,
                                                 );
                                               } else if (notif.isTask ||
                                                   notif.type

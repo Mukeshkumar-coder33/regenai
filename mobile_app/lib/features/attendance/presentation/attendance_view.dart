@@ -8,6 +8,8 @@ import '../../../core/widgets/regen_page_header.dart';
 import '../../auth/data/user_model.dart';
 import '../../company/data/company_model.dart';
 import '../../dashboard/data/dashboard_service.dart';
+import '../../wfh/data/wfh_models.dart';
+import '../../wfh/data/wfh_service.dart';
 import '../data/attendance_model.dart';
 import '../data/attendance_service.dart';
 import '../data/work_schedule_model.dart';
@@ -35,11 +37,13 @@ class _AttendanceViewState extends State<AttendanceView>
     with WidgetsBindingObserver {
   final AttendanceService _attendanceService = AttendanceService();
   final DashboardService _dashboardService = DashboardService();
+  final WfhService _wfhService = WfhService();
 
   UserModel? _currentUser;
   CompanyModel? _userCompany;
   WorkScheduleModel _workSchedule = const WorkScheduleModel();
   AttendanceModel? _todayAttendance;
+  WfhRequestModel? _activeWfh;
 
   bool _isLoading = true;
   bool _isActionInProgress = false;
@@ -189,6 +193,11 @@ class _AttendanceViewState extends State<AttendanceView>
         _attendanceService.getWorkSchedule(),
         _attendanceService.getTodayAttendance(userId: user?.userId ?? user?.id),
       ]);
+      WfhRequestModel? activeWfh;
+      try {
+        final wfhOverview = await _wfhService.getMyStatus();
+        activeWfh = wfhOverview.activeWfh;
+      } catch (_) {}
 
       if (!mounted) return;
 
@@ -218,6 +227,7 @@ class _AttendanceViewState extends State<AttendanceView>
         if (userCompany != null) _userCompany = userCompany;
         _workSchedule = schedule;
         _todayAttendance = todayRecord;
+        _activeWfh = activeWfh;
         _isLoading = false;
         _recalculateTimers(DateTime.now());
       });
@@ -406,16 +416,22 @@ class _AttendanceViewState extends State<AttendanceView>
   // ATTENDANCE ACTIONS (CHECK-IN, BREAKS, CHECK-OUT)
   // ---------------------------------------------------------------------------
   Future<void> _handleCheckIn() async {
-    final pos = await _validateGeofenceAndGetPosition(actionName: 'Check-In');
-    if (pos == null) return;
+    Position? pos;
+    if (_activeWfh != null) {
+      setState(() => _isActionInProgress = true);
+    } else {
+      pos = await _validateGeofenceAndGetPosition(actionName: 'Check-In');
+      if (pos == null) return;
+    }
 
     try {
       final updated = await _attendanceService.checkIn(
-        latitude: pos.latitude,
-        longitude: pos.longitude,
-        accuracy: pos.accuracy,
-        locationTimestamp: pos.timestamp,
-        isMock: pos.isMocked,
+        latitude: pos?.latitude,
+        longitude: pos?.longitude,
+        accuracy: pos?.accuracy,
+        locationTimestamp: pos?.timestamp,
+        isMock: pos?.isMocked ?? false,
+        workMode: _activeWfh != null ? 'remote' : 'office',
         checkInTargetTime: _workSchedule.checkInTime,
         graceMinutes: _workSchedule.graceMinutes,
       );
@@ -446,18 +462,23 @@ class _AttendanceViewState extends State<AttendanceView>
 
   Future<void> _handleStartBreak(String breakType) async {
     final breakLabel = breakType == 'casual' ? 'Casual Break' : 'Lunch Break';
-    final pos = await _validateGeofenceAndGetPosition(actionName: 'Start $breakLabel');
-    if (pos == null) return;
+    Position? pos;
+    if (_activeWfh != null) {
+      setState(() => _isActionInProgress = true);
+    } else {
+      pos = await _validateGeofenceAndGetPosition(actionName: 'Start $breakLabel');
+      if (pos == null) return;
+    }
 
     try {
       final updated = await _attendanceService.startBreak(
         attendanceId: _todayAttendance!.id,
         breakType: breakType,
-        latitude: pos.latitude,
-        longitude: pos.longitude,
-        accuracy: pos.accuracy,
-        locationTimestamp: pos.timestamp,
-        isMock: pos.isMocked,
+        latitude: pos?.latitude,
+        longitude: pos?.longitude,
+        accuracy: pos?.accuracy,
+        locationTimestamp: pos?.timestamp,
+        isMock: pos?.isMocked ?? false,
       );
 
       if (!mounted) return;
@@ -486,18 +507,23 @@ class _AttendanceViewState extends State<AttendanceView>
 
   Future<void> _handleEndBreak(String breakType) async {
     final breakLabel = breakType == 'casual' ? 'Casual Break' : 'Lunch Break';
-    final pos = await _validateGeofenceAndGetPosition(actionName: 'Stop $breakLabel');
-    if (pos == null) return;
+    Position? pos;
+    if (_activeWfh != null) {
+      setState(() => _isActionInProgress = true);
+    } else {
+      pos = await _validateGeofenceAndGetPosition(actionName: 'Stop $breakLabel');
+      if (pos == null) return;
+    }
 
     try {
       final updated = await _attendanceService.endBreak(
         attendanceId: _todayAttendance!.id,
         breakType: breakType,
-        latitude: pos.latitude,
-        longitude: pos.longitude,
-        accuracy: pos.accuracy,
-        locationTimestamp: pos.timestamp,
-        isMock: pos.isMocked,
+        latitude: pos?.latitude,
+        longitude: pos?.longitude,
+        accuracy: pos?.accuracy,
+        locationTimestamp: pos?.timestamp,
+        isMock: pos?.isMocked ?? false,
       );
 
       if (!mounted) return;
@@ -535,17 +561,22 @@ class _AttendanceViewState extends State<AttendanceView>
       return;
     }
 
-    final pos = await _validateGeofenceAndGetPosition(actionName: 'Check-Out');
-    if (pos == null) return;
+    Position? pos;
+    if (_activeWfh != null) {
+      setState(() => _isActionInProgress = true);
+    } else {
+      pos = await _validateGeofenceAndGetPosition(actionName: 'Check-Out');
+      if (pos == null) return;
+    }
 
     try {
       final updated = await _attendanceService.checkOut(
         attendanceId: _todayAttendance!.id,
-        latitude: pos.latitude,
-        longitude: pos.longitude,
-        accuracy: pos.accuracy,
-        locationTimestamp: pos.timestamp,
-        isMock: pos.isMocked,
+        latitude: pos?.latitude,
+        longitude: pos?.longitude,
+        accuracy: pos?.accuracy,
+        locationTimestamp: pos?.timestamp,
+        isMock: pos?.isMocked ?? false,
       );
 
       if (!mounted) return;
@@ -562,6 +593,75 @@ class _AttendanceViewState extends State<AttendanceView>
         _showLocationMessageDialog(title: 'Check-Out Failed', message: e.toString());
       }
     }
+  }
+
+  Widget _buildActiveWfhBanner(WfhRequestModel active) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFFECFDF5), Color(0xFFD1FAE5)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: CeladonColors.primary.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: CeladonColors.primary,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(Icons.home_work_rounded,
+                color: Colors.white, size: 20),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'WORKING FROM HOME',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.8,
+                    color: CeladonColors.primary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Approved Period: ${active.startDate} – ${active.endDate}',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: CeladonColors.textPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+              '${active.remainingDays}d left',
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: CeladonColors.primary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   void _showCheckOutSummaryDialog(AttendanceModel record) {
@@ -712,6 +812,11 @@ class _AttendanceViewState extends State<AttendanceView>
                       // 1. TOP HEADER (Messenger Style straight to back arrow, no wrap)
                       _buildTopHeader(),
                       const SizedBox(height: 16),
+
+                      if (_activeWfh != null) ...[
+                        _buildActiveWfhBanner(_activeWfh!),
+                        const SizedBox(height: 16),
+                      ],
 
                       if (_errorMessage != null) ...[
                         Container(

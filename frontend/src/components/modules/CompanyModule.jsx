@@ -52,8 +52,10 @@ import {
   Search,
   Pause,
   Play,
-  Briefcase
+  Briefcase,
+  Home
 } from 'lucide-react';
+import WfhCompanyPanel from './WfhCompanyPanel';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { formatDeadline, getTaskUiStatus, getTaskStatusLabel, getTaskStatusBadgeClass, isTaskExpired } from '@/lib/taskUtils';
@@ -525,6 +527,27 @@ export default function CompanyModule({ userProfile }) {
     return { total, completed, inProgress, totalStaffAssigned: totalStaffAssigned.size };
   }, [projects]);
 
+  const [companyTab, setCompanyTab] = useState(() => {
+    if (typeof window === 'undefined') return 'dashboard';
+    const pending = sessionStorage.getItem('pending_wfh_subtab');
+    if (pending === 'wfh') {
+      sessionStorage.removeItem('pending_wfh_subtab');
+      return 'wfh';
+    }
+    return 'dashboard';
+  });
+
+  useEffect(() => {
+    const onOpenWfh = () => {
+      if (typeof window !== 'undefined') {
+        sessionStorage.removeItem('pending_wfh_subtab');
+      }
+      setCompanyTab('wfh');
+    };
+    window.addEventListener('regen:open-wfh', onOpenWfh);
+    return () => window.removeEventListener('regen:open-wfh', onOpenWfh);
+  }, []);
+
   return (
     <div className="emerald-theme space-y-6 w-full pb-10">
       <PageHeader
@@ -533,8 +556,8 @@ export default function CompanyModule({ userProfile }) {
         subtitle="Manage organizational profile, departmental capacity, terms, and policies."
       />
 
-      <Tabs defaultValue="dashboard" className="w-full">
-        <TabsList className="grid w-full grid-cols-2 sm:grid-cols-5 bg-secondary/60 p-1 rounded-2xl border border-border h-auto min-h-12 gap-1">
+      <Tabs value={companyTab} onValueChange={setCompanyTab} className="w-full">
+        <TabsList className="grid w-full grid-cols-2 sm:grid-cols-6 bg-secondary/60 p-1 rounded-2xl border border-border h-auto min-h-12 gap-1">
           <TabsTrigger value="dashboard" className="rounded-xl font-semibold data-[state=active]:bg-primary data-[state=active]:text-white data-[state=active]:shadow-sm transition-all text-xs sm:text-sm py-2">Dashboard</TabsTrigger>
           <TabsTrigger value="projects" className="rounded-xl font-semibold data-[state=active]:bg-primary data-[state=active]:text-white data-[state=active]:shadow-sm transition-all text-xs sm:text-sm py-2 flex items-center justify-center gap-1.5">
             <FolderKanban className="w-4 h-4" />
@@ -543,6 +566,12 @@ export default function CompanyModule({ userProfile }) {
           <TabsTrigger value="profile" className="rounded-xl font-semibold data-[state=active]:bg-primary data-[state=active]:text-white data-[state=active]:shadow-sm transition-all text-xs sm:text-sm py-2">Profile</TabsTrigger>
           <TabsTrigger value="terms" className="rounded-xl font-semibold data-[state=active]:bg-primary data-[state=active]:text-white data-[state=active]:shadow-sm transition-all text-xs sm:text-sm py-2">Terms & Conditions</TabsTrigger>
           <TabsTrigger value="policies" className="rounded-xl font-semibold data-[state=active]:bg-primary data-[state=active]:text-white data-[state=active]:shadow-sm transition-all text-xs sm:text-sm py-2">Policies</TabsTrigger>
+          {(isOwner || isAdmin) && (
+            <TabsTrigger value="wfh" className="rounded-xl font-semibold data-[state=active]:bg-primary data-[state=active]:text-white data-[state=active]:shadow-sm transition-all text-xs sm:text-sm py-2 flex items-center justify-center gap-1.5">
+              <Home className="w-4 h-4" />
+              <span>Work From Home</span>
+            </TabsTrigger>
+          )}
         </TabsList>
         
         <TabsContent value="dashboard" className="space-y-6 mt-4">
@@ -1626,6 +1655,12 @@ export default function CompanyModule({ userProfile }) {
             </Card>
           )}
         </TabsContent>
+
+        {(isOwner || isAdmin) && (
+          <TabsContent value="wfh" className="space-y-6 mt-4">
+            <WfhCompanyPanel />
+          </TabsContent>
+        )}
       </Tabs>
 
       <OfficeLocationMapModal

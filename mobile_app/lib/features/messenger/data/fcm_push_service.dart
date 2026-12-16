@@ -432,6 +432,7 @@ class FcmPushService {
           preview: resolvedPreview,
           conversationId: convId,
           notificationType: type,
+          extraData: data,
         );
       }
     }

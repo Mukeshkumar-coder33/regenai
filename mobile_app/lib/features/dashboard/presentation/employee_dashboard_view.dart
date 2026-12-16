@@ -15,6 +15,7 @@ import '../../notifications/data/notification_model.dart';
 import '../../notifications/data/notification_service.dart';
 import '../../notifications/data/notification_store.dart';
 import '../../policies/presentation/company_policy_view.dart';
+import '../../wfh/presentation/wfh_employee_screen.dart';
 import '../../tasks/data/task_model.dart';
 import '../data/dashboard_service.dart';
 import '../data/leave_model.dart';
@@ -983,6 +984,14 @@ class _EmployeeDashboardViewState extends State<EmployeeDashboardView> with Auto
                                       Navigator.pop(ctx);
                                       if (notif.isMessenger) {
                                         _navigateToPage('messenger');
+                                      } else if (notif.type.toLowerCase() == 'wfh' ||
+                                          (notif.metadata['module'] ?? '').toString().toLowerCase() == 'wfh' ||
+                                          notif.title.toLowerCase().contains('work from home')) {
+                                        Navigator.of(context).push(
+                                          MaterialPageRoute(
+                                            builder: (_) => const WfhEmployeeScreen(),
+                                          ),
+                                        );
                                       } else if (notif.isTask ||
                                           notif.type.toLowerCase().contains('task') ||
                                           notif.title.toLowerCase().contains('task')) {

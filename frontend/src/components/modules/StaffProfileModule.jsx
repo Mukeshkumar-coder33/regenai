@@ -15,6 +15,7 @@ import {
 import { authFetch, cn, hasUserRole } from '@/lib/utils';
 import PageHeader from '../PageHeader';
 import { SafeAvatar } from '../SafeAvatar';
+import WfhEmployeePanel from './WfhEmployeePanel';
 
 export default function StaffProfileModule({ userProfile }) {
   const normalizeDateForInput = (value) => {
@@ -305,6 +306,29 @@ export default function StaffProfileModule({ userProfile }) {
   const employeeId = userProfile.userId?.toText 
     ? userProfile.userId.toText() 
     : (userProfile.id?.toText ? userProfile.id.toText() : String(userProfile.userId || userProfile.id || ''));
+
+  useEffect(() => {
+    const scrollToWfh = () => {
+      if (typeof window === 'undefined') return;
+      sessionStorage.removeItem('pending_wfh_subtab');
+      const tryScroll = (attempts = 0) => {
+        const el = document.getElementById('employee-wfh-settings');
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else if (attempts < 10) {
+          setTimeout(() => tryScroll(attempts + 1), 80);
+        }
+      };
+      tryScroll();
+    };
+
+    if (typeof window !== 'undefined' && sessionStorage.getItem('pending_wfh_subtab') === 'wfh') {
+      scrollToWfh();
+    }
+
+    window.addEventListener('regen:open-wfh', scrollToWfh);
+    return () => window.removeEventListener('regen:open-wfh', scrollToWfh);
+  }, []);
 
   return (
     <div className="space-y-6 w-full pb-10">
@@ -822,6 +846,12 @@ export default function StaffProfileModule({ userProfile }) {
           </Card>
         </div>
       </div>
+
+      {isStaff && (
+        <div id="employee-wfh-settings" className="pt-2">
+          <WfhEmployeePanel />
+        </div>
+      )}
     </div>
   );
 }

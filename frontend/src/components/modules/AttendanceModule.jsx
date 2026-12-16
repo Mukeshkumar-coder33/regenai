@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useGetAllAttendance, useGetUserAttendance, useRecordAttendance, useUpdateAttendance, useGetAllUsers, useGetAllLeaveRequests, useGetUserLeaveRequests, useApplyLeave, useUpdateLeaveRequest, useGetAllTasks, useGetPayrollSettings, useUpdatePayrollSettings } from '../../hooks/useQueries';
+import { useGetAllAttendance, useGetUserAttendance, useRecordAttendance, useUpdateAttendance, useGetAllUsers, useGetAllLeaveRequests, useGetUserLeaveRequests, useApplyLeave, useUpdateLeaveRequest, useGetAllTasks, useGetPayrollSettings, useUpdatePayrollSettings, useGetMyWfhStatus } from '../../hooks/useQueries';
 import { useCustomAuth } from '../../hooks/useCustomAuth';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogTrigger, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
-import { User, Bell, Clock, Calendar, Download, History, Filter, Search, MapPin, LogIn, LogOut, CheckCircle, ListTodo, ChevronLeft, ChevronRight, Timer, CalendarClock, Briefcase, AlertCircle, FileText, Mail, Coffee, PauseCircle, PlayCircle, AlertTriangle, Square } from 'lucide-react';
+import { User, Bell, Clock, Calendar, Download, History, Filter, Search, MapPin, LogIn, LogOut, CheckCircle, ListTodo, ChevronLeft, ChevronRight, Timer, CalendarClock, Briefcase, AlertCircle, FileText, Mail, Coffee, PauseCircle, PlayCircle, AlertTriangle, Square, Home } from 'lucide-react';
 import { format } from 'date-fns';
 import { cn, safeRandomUUID, hasUserRole } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -19,6 +19,8 @@ export default function AttendanceModule({ userProfile }) {
   const { identity } = useCustomAuth();
   const queryClient = useQueryClient();
   const isAdmin = hasUserRole(userProfile, 'admin') || hasUserRole(userProfile, 'owner') || hasUserRole(userProfile, 'param');
+  const { data: wfhStatusData } = useGetMyWfhStatus(!isAdmin);
+  const activeWfh = !isAdmin ? (wfhStatusData?.activeWfh || null) : null;
   
   const staffIdObj = userProfile?.userId || 
                      userProfile?.id || 
@@ -835,11 +837,13 @@ export default function AttendanceModule({ userProfile }) {
     }
 
     setIsCheckingIn(true);
-    const loadingToastId = toast.loading('Verifying office proximity & GPS location...');
+    const loadingToastId = toast.loading(
+      activeWfh ? 'Recording Work From Home check-in...' : 'Verifying office proximity & GPS location...'
+    );
 
     try {
-      // 1. Get real-time high-accuracy device coordinates
-      const coords = await getVerifiedEmployeeLocation();
+      // 1. Get real-time high-accuracy device coordinates (exempt when approved WFH is active)
+      const coords = activeWfh ? null : await getVerifiedEmployeeLocation();
       const now = new Date();
 
       // Evaluate if check-in is late compared to scheduled check-in time
@@ -864,13 +868,15 @@ export default function AttendanceModule({ userProfile }) {
         date: todayStr,
         checkIn: now.toISOString(),
         status: checkInStatus,
-        workMode: 'office',
-        location: coords.locationStr || 'Main Office',
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-        accuracy: coords.accuracy,
-        locationTimestamp: coords.timestamp,
-        isMock: coords.isMock,
+        workMode: activeWfh ? 'remote' : 'office',
+        location: activeWfh ? 'Work From Home (Approved)' : (coords?.locationStr || 'Main Office'),
+        ...(coords ? {
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          accuracy: coords.accuracy,
+          locationTimestamp: coords.timestamp,
+          isMock: coords.isMock,
+        } : {}),
         notes: checkInStatus === 'late' ? `Late arrival (Shift start: ${workSchedule.checkInTime})` : ''
       };
 
@@ -879,7 +885,7 @@ export default function AttendanceModule({ userProfile }) {
       if (checkInStatus === 'late') {
         toast.warning(`Checked in as LATE at ${format(now, 'hh:mm a')} (Shift start: ${workSchedule.checkInTime})`);
       } else {
-        toast.success('Check-in successful! Within office geofence.');
+        toast.success(activeWfh ? 'Work From Home check-in successful!' : 'Check-in successful! Within office geofence.');
       }
     } catch (error) {
       toast.dismiss(loadingToastId);
@@ -905,10 +911,12 @@ export default function AttendanceModule({ userProfile }) {
     if (isCheckingOut || isCheckedOut) return;
 
     setIsCheckingOut(true);
-    const loadingToastId = toast.loading('Verifying office proximity for check-out...');
+    const loadingToastId = toast.loading(
+      activeWfh ? 'Recording Work From Home check-out...' : 'Verifying office proximity for check-out...'
+    );
 
     try {
-      const coords = await getVerifiedEmployeeLocation();
+      const coords = activeWfh ? null : await getVerifiedEmployeeLocation();
       const now = new Date();
 
       await updateAttendance.mutateAsync({
@@ -918,11 +926,13 @@ export default function AttendanceModule({ userProfile }) {
         status: todayRecord.status,
         checkIn: todayRecord.checkIn,
         checkOut: now.toISOString(),
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-        accuracy: coords.accuracy,
-        locationTimestamp: coords.timestamp,
-        isMock: coords.isMock,
+        ...(coords ? {
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          accuracy: coords.accuracy,
+          locationTimestamp: coords.timestamp,
+          isMock: coords.isMock,
+        } : {}),
       });
       toast.dismiss(loadingToastId);
       toast.success('Check-out successful! Shift completed.');
@@ -960,10 +970,10 @@ export default function AttendanceModule({ userProfile }) {
     if (isUpdatingBreak) return;
 
     setIsUpdatingBreak(true);
-    const loadingToastId = toast.loading('Verifying location for break start...');
+    const loadingToastId = toast.loading(activeWfh ? 'Starting break (WFH)...' : 'Verifying location for break start...');
 
     try {
-      const coords = await getVerifiedEmployeeLocation();
+      const coords = activeWfh ? null : await getVerifiedEmployeeLocation();
       const now = new Date();
 
       const payload = {
@@ -972,11 +982,13 @@ export default function AttendanceModule({ userProfile }) {
         date: todayRecord.date,
         status: todayRecord.status,
         activeBreakType: type,
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-        accuracy: coords.accuracy,
-        locationTimestamp: coords.timestamp,
-        isMock: coords.isMock,
+        ...(coords ? {
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          accuracy: coords.accuracy,
+          locationTimestamp: coords.timestamp,
+          isMock: coords.isMock,
+        } : {}),
         ...(type === 'official' 
           ? { breakStart: now.toISOString(), breakEnd: null } 
           : { casualBreakStart: now.toISOString(), casualBreakEnd: null })
@@ -1002,10 +1014,10 @@ export default function AttendanceModule({ userProfile }) {
     if (isUpdatingBreak) return;
 
     setIsUpdatingBreak(true);
-    const loadingToastId = toast.loading('Verifying location for break end...');
+    const loadingToastId = toast.loading(activeWfh ? 'Ending break (WFH)...' : 'Verifying location for break end...');
 
     try {
-      const coords = await getVerifiedEmployeeLocation();
+      const coords = activeWfh ? null : await getVerifiedEmployeeLocation();
       const now = new Date();
       const type = todayRecord.activeBreakType;
 
@@ -1015,11 +1027,13 @@ export default function AttendanceModule({ userProfile }) {
         date: todayRecord.date,
         status: todayRecord.status,
         activeBreakType: 'none',
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-        accuracy: coords.accuracy,
-        locationTimestamp: coords.timestamp,
-        isMock: coords.isMock,
+        ...(coords ? {
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          accuracy: coords.accuracy,
+          locationTimestamp: coords.timestamp,
+          isMock: coords.isMock,
+        } : {}),
         ...(type === 'official' ? { breakEnd: now.toISOString() } : { casualBreakEnd: now.toISOString() })
       };
       const res = await updateAttendance.mutateAsync(payload);
@@ -1091,6 +1105,33 @@ export default function AttendanceModule({ userProfile }) {
             </span>
           </div>
         </div>
+
+        {/* Active Approved WFH Indicator */}
+        {activeWfh && (
+          <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3.5">
+              <div className="p-2.5 rounded-xl bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 shrink-0">
+                <Home className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-xs font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                  Working From Home
+                </div>
+                <div className="text-sm font-bold text-foreground mt-0.5">
+                  Approved Period: {activeWfh.startDate} – {activeWfh.endDate}
+                </div>
+                <div className="text-xs text-muted-foreground mt-0.5">
+                  Office GPS geofencing is exempted for your approved remote schedule.
+                </div>
+              </div>
+            </div>
+            {typeof activeWfh.remainingDays === 'number' && (
+              <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 self-start sm:self-center">
+                {activeWfh.remainingDays} day(s) remaining
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Top Metric & Status Cards (Full-Width Responsive 4-Column Grid) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

@@ -39,6 +39,7 @@ const EVENT_TO_QUERY_KEYS = {
   'sales:change':        [['sales'], ['notifications']],
   'sales:settings_updated': [['sales'], ['companyInfo']],
   'subscription:updated': [['subscription'], ['companyInfo']],
+  'wfh:change':           [['wfh']],
 };
 
 let globalSocket = null;

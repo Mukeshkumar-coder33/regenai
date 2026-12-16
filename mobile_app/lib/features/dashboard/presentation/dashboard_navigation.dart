@@ -15,6 +15,9 @@ class DashboardNavigation {
   static Future<void> Function(Map<String, dynamic> payload)?
   onOpenConversation;
   static String? pendingTargetPage;
+  static String? pendingWfhSubTab;
+  static String? pendingWfhRequestId;
+  static void Function(String? requestId)? onOpenWfh;
   static Map<String, dynamic>? pendingConversationPayload;
   static Map<String, dynamic>? pendingCallWakeupPayload;
   static final Map<String, DateTime> _recentTapTimestamps =
@@ -25,6 +28,9 @@ class DashboardNavigation {
     navigateToPage = null;
     onOpenConversation = null;
     pendingTargetPage = null;
+    pendingWfhSubTab = null;
+    pendingWfhRequestId = null;
+    onOpenWfh = null;
     pendingConversationPayload = null;
     pendingCallWakeupPayload = null;
     _recentTapTimestamps.clear();
@@ -143,6 +149,9 @@ class DashboardNavigation {
     if (type == 'policy') {
       return 'settings';
     }
+    if (type == 'wfh' || target == 'wfh') {
+      return 'settings';
+    }
     if (type == 'project' || type == 'scrum') {
       return 'home';
     }
@@ -249,7 +258,22 @@ class DashboardNavigation {
       CallNotificationService.instance.cancelCallNotification(callId);
     }
 
+    final metadata = normalized['metadata'] is Map
+        ? Map<String, dynamic>.from(normalized['metadata'] as Map)
+        : const <String, dynamic>{};
     final pageId = resolvePageIdForPayload(normalized);
+    final isWfhDeepLink =
+        type == 'wfh' ||
+        (normalized['tab'] ?? metadata['tab'] ?? '').toString().toLowerCase().trim() == 'wfh' ||
+        (normalized['subTab'] ?? metadata['subTab'] ?? '').toString().toLowerCase().trim() == 'wfh' ||
+        (normalized['module'] ?? metadata['module'] ?? '').toString().toLowerCase().trim() == 'wfh';
+
+    if (isWfhDeepLink) {
+      pendingWfhSubTab = 'wfh';
+      final reqId = (normalized['requestId'] ?? metadata['requestId'] ?? '').toString().trim();
+      pendingWfhRequestId = reqId.isNotEmpty ? reqId : null;
+    }
+
     final conversationId = (normalized['conversationId'] ?? '')
         .toString()
         .trim();
@@ -271,6 +295,12 @@ class DashboardNavigation {
     if (navigateToPage != null) {
       pendingTargetPage = null;
       navigateToPage!(pageId);
+      if (isWfhDeepLink && onOpenWfh != null) {
+        final reqId = pendingWfhRequestId;
+        pendingWfhSubTab = null;
+        pendingWfhRequestId = null;
+        onOpenWfh!(reqId);
+      }
       if (isMessengerDeepLink && onOpenConversation != null) {
         final toOpen = takePendingConversationPayload();
         if (toOpen != null) {

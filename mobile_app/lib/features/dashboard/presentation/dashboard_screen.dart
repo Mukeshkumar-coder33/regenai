@@ -20,6 +20,7 @@ import '../../profile/presentation/app_drawer.dart';
 import '../../profile/presentation/leave_request_view.dart';
 import '../../profile/presentation/profile_view.dart';
 import '../../profile/presentation/settings_view.dart';
+import '../../wfh/presentation/wfh_employee_screen.dart';
 import '../../superadmin/presentation/superadmin_dashboard_view.dart';
 import '../../superadmin/presentation/superadmin_companies_view.dart';
 import '../../superadmin/presentation/superadmin_payments_view.dart';
@@ -113,11 +114,19 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
     if (!_currentUser.isCompanyAdmin) {
       DashboardNavigation.navigateToPage = _navigateToPage;
+      DashboardNavigation.onOpenWfh = _openEmployeeWfhScreen;
       if (DashboardNavigation.pendingTargetPage != null) {
         final target = DashboardNavigation.pendingTargetPage!;
+        final isWfh = DashboardNavigation.pendingWfhSubTab == 'wfh';
         DashboardNavigation.pendingTargetPage = null;
+        DashboardNavigation.pendingWfhSubTab = null;
+        DashboardNavigation.pendingWfhRequestId = null;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _navigateToPage(target);
+          if (!mounted) return;
+          _navigateToPage(target);
+          if (isWfh) {
+            _openEmployeeWfhScreen(null);
+          }
         });
       }
     }
@@ -146,9 +155,21 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (DashboardNavigation.navigateToPage == _navigateToPage) {
       DashboardNavigation.navigateToPage = null;
     }
+    if (DashboardNavigation.onOpenWfh == _openEmployeeWfhScreen) {
+      DashboardNavigation.onOpenWfh = null;
+    }
     // Note: Do NOT disconnect MessengerSocketService here — CommunicationCoordinator
     // owns the app-level socket lifecycle so route transitions/rebuilds never kill calls.
     super.dispose();
+  }
+
+  void _openEmployeeWfhScreen(String? _) {
+    if (!mounted) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const WfhEmployeeScreen(),
+      ),
+    );
   }
 
   Future<void> _initRealtimeCommunication(UserModel user) async {

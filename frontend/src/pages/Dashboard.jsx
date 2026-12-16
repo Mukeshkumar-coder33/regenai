@@ -351,6 +351,23 @@ export default function Dashboard({ userProfile }) {
     const message = (n.message || '').toLowerCase();
     const targetModule = n.metadata?.module || n.metadata?.tab;
 
+    if (n.metadata?.tab === 'wfh' || n.metadata?.module === 'wfh' || type === 'wfh' || title.includes('work from home')) {
+      if (typeof window !== 'undefined') {
+        sessionStorage.setItem('pending_wfh_subtab', 'wfh');
+        if (n.metadata?.requestId) {
+          sessionStorage.setItem('pending_wfh_request_id', String(n.metadata.requestId));
+        }
+      }
+      const fallbackMod = isAdmin ? 'company' : 'profile';
+      setActiveModule(targetModule || fallbackMod);
+      [60, 200, 500].forEach((delay) => {
+        setTimeout(() => {
+          window.dispatchEvent(new CustomEvent('regen:open-wfh', { detail: n.metadata || {} }));
+        }, delay);
+      });
+      return;
+    }
+
     if (targetModule) {
       setActiveModule(targetModule);
       return;

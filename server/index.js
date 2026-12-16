@@ -34,6 +34,7 @@ import superAdminSubscriptionRoutes from './routes/superAdminSubscription.js';
 import { razorpayWebhookHandler } from './controllers/subscriptionController.js';
 import { requireActiveSubscription } from './middleware/subscriptionAuth.js';
 import { requirePolicyCompliance } from './middleware/policyAuth.js';
+import wfhRoutes from './routes/wfh.js';
 import { runSubscriptionExpiryJob } from './services/subscriptionExpiryJob.js';
 import supportRoutes from './routes/support.js';
 import { runBirthdayReminderJob } from './controllers/notificationController.js';
@@ -1908,6 +1909,7 @@ app.use('/api/scrum', requireActiveSubscription, requirePolicyCompliance, scrumR
 app.use('/api/holidays', requireActiveSubscription, requirePolicyCompliance, holidayRoutes);
 app.use('/api/payroll', requireActiveSubscription, requirePolicyCompliance, payrollRoutes);
 app.use('/api/policies', requireActiveSubscription, policyRoutes);
+app.use('/api/wfh', requireActiveSubscription, wfhRoutes);
 app.use('/api/projects', requireActiveSubscription, requirePolicyCompliance, projectRoutes);
 app.use('/api/sales', requireActiveSubscription, requirePolicyCompliance, salesRoutes);
 app.use('/api/support', supportRoutes);

@@ -692,6 +692,7 @@ class CallNotificationService {
     String? senderId,
     String? conversationId,
     String notificationType = 'message',
+    Map<String, dynamic>? extraData,
   }) async {
     await NotificationPreferences.instance.ensureLoaded();
     if (!NotificationPreferences.instance.isPushEnabled) return;
@@ -734,6 +735,7 @@ class CallNotificationService {
         body: preview,
         notificationDetails: details,
         payload: jsonEncode({
+          ...?extraData,
           'type': notificationType,
           'conversationId': conversationId ?? '',
           'senderId': senderId ?? '',

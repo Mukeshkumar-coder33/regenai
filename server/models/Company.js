@@ -87,6 +87,11 @@ const companySchema = new mongoose.Schema({
     timezone: { type: String, default: 'Asia/Kolkata' },
     updatedAt: { type: Date },
   },
+  wfhSettings: {
+    enabled: { type: Boolean, default: true },
+    updatedAt: { type: Date },
+    updatedBy: { type: String },
+  },
 }, { timestamps: true });
 
 companySchema.index({ ownerId: 1 });

@@ -2457,6 +2457,187 @@ export async function downloadSuperAdminTransactionsExport(filters = {}, format 
   return filename;
 }
 
+// === WORK FROM HOME (WFH) HOOKS ===
+export function useGetWfhSettings(enabled = true) {
+  return useQuery({
+    queryKey: ['wfh', 'settings', getQueryPortalScope()],
+    enabled,
+    queryFn: async () => {
+      const res = await authFetch('/api/wfh/settings');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || 'Failed to load WFH settings');
+      return data;
+    },
+    staleTime: 30 * 1000,
+  });
+}
+
+export function useUpdateWfhSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (enabled) => {
+      const res = await authFetch('/api/wfh/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ enabled: Boolean(enabled) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || 'Failed to update WFH settings');
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['wfh'] });
+    },
+  });
+}
+
+export function useGetMyWfhRequests(enabled = true) {
+  return useQuery({
+    queryKey: ['wfh', 'my-requests', getQueryPortalScope()],
+    enabled,
+    queryFn: async () => {
+      const res = await authFetch('/api/wfh/my-requests');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || 'Failed to load your WFH requests');
+      return data;
+    },
+    refetchInterval: 30000,
+  });
+}
+
+export function useGetMyWfhStatus(enabled = true) {
+  return useQuery({
+    queryKey: ['wfh', 'my-status', getQueryPortalScope()],
+    enabled,
+    queryFn: async () => {
+      const res = await authFetch('/api/wfh/my-status');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || 'Failed to check WFH status');
+      return data;
+    },
+    refetchInterval: 30000,
+  });
+}
+
+export function useSubmitWfhRequest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ startDate, endDate, reason }) => {
+      const res = await authFetch('/api/wfh/request', {
+        method: 'POST',
+        body: JSON.stringify({ startDate, endDate, reason }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || 'Failed to submit WFH request');
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['wfh'] });
+    },
+  });
+}
+
+export function useSubmitWfhExtension() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ requestId, requestedEndDate, reason }) => {
+      const res = await authFetch(`/api/wfh/${encodeURIComponent(requestId)}/extension`, {
+        method: 'POST',
+        body: JSON.stringify({ requestedEndDate, reason }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || 'Failed to submit WFH extension');
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['wfh'] });
+    },
+  });
+}
+
+export function useGetCompanyWfhRequests(enabled = true) {
+  return useQuery({
+    queryKey: ['wfh', 'company-requests', getQueryPortalScope()],
+    enabled,
+    queryFn: async () => {
+      const res = await authFetch('/api/wfh/company/requests');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || 'Failed to load company WFH requests');
+      return data;
+    },
+    refetchInterval: 20000,
+  });
+}
+
+export function useApproveWfhRequest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (requestId) => {
+      const res = await authFetch(`/api/wfh/${encodeURIComponent(requestId)}/approve`, {
+        method: 'PUT',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || 'Failed to approve WFH request');
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['wfh'] });
+    },
+  });
+}
+
+export function useRejectWfhRequest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ requestId, rejectionReason = '' }) => {
+      const res = await authFetch(`/api/wfh/${encodeURIComponent(requestId)}/reject`, {
+        method: 'PUT',
+        body: JSON.stringify({ rejectionReason }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || 'Failed to reject WFH request');
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['wfh'] });
+    },
+  });
+}
+
+export function useApproveWfhExtension() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (requestId) => {
+      const res = await authFetch(`/api/wfh/${encodeURIComponent(requestId)}/extension/approve`, {
+        method: 'PUT',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || 'Failed to approve WFH extension');
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['wfh'] });
+    },
+  });
+}
+
+export function useRejectWfhExtension() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ requestId, rejectionReason = '' }) => {
+      const res = await authFetch(`/api/wfh/${encodeURIComponent(requestId)}/extension/reject`, {
+        method: 'PUT',
+        body: JSON.stringify({ rejectionReason }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || 'Failed to reject WFH extension');
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['wfh'] });
+    },
+  });
+}
+
 
 
 

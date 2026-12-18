@@ -90,7 +90,7 @@ export default function LandingPage({
 
   return (
     <div className={theme === 'dark' ? 'dark' : ''}>
-      <div className="min-h-screen w-full overflow-x-clip bg-white dark:bg-[#0B171F] text-[#183B2B] dark:text-[#F8FAFC] antialiased transition-colors duration-200">
+      <div className="min-h-screen w-full overflow-x-clip bg-[#F2F8F3] dark:bg-[#0B171F] text-[#183B2B] dark:text-[#F8FAFC] antialiased transition-colors duration-200">
         <LandingNavbar
           onNavigateToLogin={onNavigateToLogin}
           theme={theme}
@@ -98,7 +98,7 @@ export default function LandingPage({
           activeSection={activeSection}
           onSelectSection={handleSelectSection}
         />
-        <main className="pt-16">
+        <main className="pt-20">
           <HeroSection onNavigateToLogin={onNavigateToLogin} />
           <FeaturesSection />
           <ModulesSection />

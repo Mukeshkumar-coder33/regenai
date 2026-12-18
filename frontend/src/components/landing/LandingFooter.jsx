@@ -10,7 +10,7 @@ export default function LandingFooter({ onNavigateToLogin }) {
   return (
     <footer
       id="contact"
-      className="border-t border-[#D5E5D7] dark:border-[#243B47] bg-[#F5FAF5] dark:bg-[#081218] text-[#374F43] dark:text-[#CBD5E1] scroll-mt-20 transition-colors duration-200"
+      className="border-t-2 border-[#C5DEC9] dark:border-[#243B47] bg-gradient-to-r from-[#E2F0E5] via-[#EAF4EC] to-[#DFEEE2] dark:from-[#081218] dark:via-[#081218] dark:to-[#081218] text-[#374F43] dark:text-[#CBD5E1] scroll-mt-20 transition-colors duration-200"
     >
       <div className="w-full px-4 sm:px-6 lg:px-10 xl:px-14 2xl:px-20 py-12 sm:py-14">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-8">
@@ -35,8 +35,7 @@ export default function LandingFooter({ onNavigateToLogin }) {
               </div>
             </div>
             <p className="max-w-sm text-sm text-[#374F43] dark:text-[#CBD5E1] leading-relaxed">
-              ReGen helps companies manage employees, attendance, tasks, schedules,
-              team messaging, and reports from one unified platform.
+              Workforce, attendance, tasks, messaging, and reports in one unified platform.
             </p>
           </div>
 

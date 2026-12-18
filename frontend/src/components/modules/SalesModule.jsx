@@ -355,7 +355,7 @@ function EmployeeSalesView({ salesSettings }) {
           )}
         </CardHeader>
         <CardContent>
-          <div className="grid grid-cols-7 sm:grid-cols-10 md:grid-cols-11 lg:grid-cols-16 gap-1.5">
+          <div className="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-11 lg:grid-cols-16 gap-1.5">
             {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((day) => {
               const iso = `${year}-${pad2(month)}-${pad2(day)}`;
               const dayInfo = dayTotalsMap.get(iso);

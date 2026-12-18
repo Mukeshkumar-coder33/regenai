@@ -532,7 +532,7 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
       return;
     }
     try {
-      const uid = removeTarget.userId || removeTarget.id;
+      const uid = toIdText(removeTarget.userId || removeTarget.id);
       await deleteUser.mutateAsync({ id: uid, reason: finalReason });
       toast.success(`Removed "${removeTarget.name || uid}" successfully`);
       setRemoveTarget(null);
@@ -1298,24 +1298,35 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
 
       {/* Mandatory Reason Employee Removal Dialog */}
       <Dialog open={!!removeTarget} onOpenChange={(open) => { if (!open) setRemoveTarget(null); }}>
-        <DialogContent className="sm:max-w-[460px] max-h-[90dvh] overflow-y-auto rounded-2xl border-rose-200 dark:border-rose-800 bg-white dark:bg-[#15232D]">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold text-rose-600 flex items-center gap-2">
-              <Trash2 className="w-4 h-4" />
+        <DialogContent
+          style={{ width: 'calc(100vw - 2rem)', maxWidth: '400px' }}
+          className="p-4 sm:p-5 rounded-2xl border border-rose-200/80 dark:border-rose-900/60 bg-white dark:bg-[#15232D] shadow-xl"
+        >
+          <DialogHeader className="pb-1">
+            <DialogTitle className="text-sm font-bold text-rose-600 dark:text-rose-400 flex items-center gap-2">
+              <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 shrink-0">
+                <Trash2 className="w-3.5 h-3.5" />
+              </span>
               <span>Remove Employee</span>
             </DialogTitle>
           </DialogHeader>
           {removeTarget && (
-            <div className="space-y-4 text-xs">
-              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 space-y-1">
-                <p><span className="font-semibold">Employee:</span> {removeTarget.name || removeTarget.username}</p>
-                <p><span className="font-semibold">Employee ID:</span> {removeTarget.userId || removeTarget.id}</p>
-                <p><span className="font-semibold">Designation / Dept:</span> {[removeTarget.designation, removeTarget.department].filter(Boolean).join(' · ') || '—'}</p>
+            <div className="space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-rose-50/80 dark:bg-rose-950/25 border border-rose-200/70 dark:border-rose-800/50">
+                <div className="min-w-0">
+                  <p className="font-semibold text-foreground truncate">{toIdText(removeTarget.name || removeTarget.username)}</p>
+                  <p className="text-[11px] text-muted-foreground truncate">
+                    {[removeTarget.designation, removeTarget.department].filter(Boolean).join(' · ') || 'Employee'}
+                  </p>
+                </div>
+                <span className="shrink-0 px-2 py-0.5 rounded-md bg-white/80 dark:bg-[#0F1B22] border border-rose-200 dark:border-rose-800/60 font-mono text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                  {toIdText(removeTarget.userId || removeTarget.id)}
+                </span>
               </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Removal Reason <span className="text-rose-500">*</span></Label>
+              <div className="space-y-1">
+                <Label className="text-[11px] font-semibold text-muted-foreground">Removal Reason <span className="text-rose-500">*</span></Label>
                 <Select value={removeReasonPreset} onValueChange={setRemoveReasonPreset}>
-                  <SelectTrigger className="h-9 rounded-xl text-xs">
+                  <SelectTrigger className="h-8 rounded-lg text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1327,20 +1338,20 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">
+              <div className="space-y-1">
+                <Label className="text-[11px] font-semibold text-muted-foreground">
                   {removeReasonPreset === 'Other administrative reason' ? 'Custom Reason (Required) *' : 'Additional Details (Optional)'}
                 </Label>
                 <Textarea
                   value={removeCustomReason}
                   onChange={(e) => setRemoveCustomReason(e.target.value)}
-                  placeholder="Enter reason for employee removal..."
-                  rows={3}
-                  className="text-xs rounded-xl"
+                  placeholder="Optional note..."
+                  rows={2}
+                  className="text-xs rounded-lg min-h-[54px] resize-none"
                 />
               </div>
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
-                <Button type="button" variant="outline" size="sm" onClick={() => setRemoveTarget(null)} className="rounded-xl h-9 text-xs">
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-border/60">
+                <Button type="button" variant="outline" size="sm" onClick={() => setRemoveTarget(null)} className="rounded-lg h-8 px-3 text-xs">
                   Cancel
                 </Button>
                 <Button
@@ -1348,9 +1359,9 @@ export default function UsersModule({ userProfile, selectedYear: propSelectedYea
                   size="sm"
                   onClick={handleConfirmRemove}
                   disabled={deleteUser.isPending}
-                  className="rounded-xl h-9 text-xs bg-rose-600 hover:bg-rose-700 text-white"
+                  className="rounded-lg h-8 px-3.5 text-xs bg-rose-600 hover:bg-rose-700 text-white font-semibold"
                 >
-                  {deleteUser.isPending ? 'Removing...' : 'Confirm Employee Removal'}
+                  {deleteUser.isPending ? 'Removing...' : 'Remove'}
                 </Button>
               </div>
             </div>

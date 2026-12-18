@@ -176,9 +176,11 @@ async function runWithOptionalTransaction(fn) {
       await session.abortTransaction().catch(() => {});
     }
     const msg = String(err?.message || '');
-    // Standalone MongoDB without replica set throws IllegalOperation on startTransaction
+    // Fallback to non-transactional execution on standalone MongoDB or session/transaction errors
     if (
       msg.includes('Transaction numbers are only allowed on a replica set') ||
+      msg.includes('session') ||
+      msg.includes('transaction') ||
       err?.code === 20 ||
       err?.codeName === 'IllegalOperation'
     ) {
@@ -676,33 +678,44 @@ export async function executeEmployeeRemoval({
     // 2. Cascade clean personal operational records & pull shared memberships (preserving company projects/tasks & payroll/tax history)
     const deletedCounts = await runWithOptionalTransaction(async (session) => {
       const opt = session ? { session } : {};
-      const results = await Promise.all([
-        Attendance.deleteMany({ companyId: cid, userId: emp.userId }, opt),
-        Leave.deleteMany({ companyId: cid, userId: emp.userId }, opt),
-        PolicyAcknowledgment.deleteMany({ companyId: cid, userId: emp.userId }, opt),
-        Notification.deleteMany({ userId: emp.userId }, opt),
-        OtpVerification.deleteMany({ targetUserId: emp.userId }, opt),
-        CallSession.deleteMany({
+      const ops = [
+        () => Attendance.deleteMany({ companyId: cid, userId: emp.userId }, opt),
+        () => Leave.deleteMany({ companyId: cid, userId: emp.userId }, opt),
+        () => PolicyAcknowledgment.deleteMany({ companyId: cid, userId: emp.userId }, opt),
+        () => Notification.deleteMany({ userId: emp.userId }, opt),
+        () => OtpVerification.deleteMany({ targetUserId: emp.userId }, opt),
+        () => CallSession.deleteMany({
           companyId: cid,
           $or: [{ callerId: emp.userId }, { calleeId: emp.userId }],
         }, opt),
-        Project.updateMany(
+        () => Project.updateMany(
           { companyId: cid, 'assignedEmployees.userId': emp.userId },
           { $pull: { assignedEmployees: { userId: emp.userId } } },
           opt
         ),
-        Conversation.updateMany(
+        () => Conversation.updateMany(
           { companyId: cid, participants: emp.userId },
           { $pull: { participants: emp.userId } },
           opt
         ),
-        Task.updateMany(
+        () => Task.updateMany(
           { companyId: cid, assignedTo: emp.userId },
           { $set: { assignedTo: '' } },
           opt
         ),
-        User.deleteOne({ _id: emp._id }, opt),
-      ]);
+        () => User.deleteOne({ _id: emp._id }, opt),
+      ];
+
+      let results;
+      if (session) {
+        // MongoDB transactions do not allow concurrent operations on the same ClientSession
+        results = [];
+        for (const op of ops) {
+          results.push(await op());
+        }
+      } else {
+        results = await Promise.all(ops.map((op) => op()));
+      }
 
       return {
         attendance: results[0].deletedCount || 0,
@@ -796,7 +809,7 @@ export async function executeEmployeeRemoval({
 
     // 5. Real-time session revocation & UI sync
     emitToCompanyUser(emp.userId, 'session:revoked', { reason: 'employee_removed' });
-    emitToUser('session:revoked', emp.userId, { reason: 'employee_removed' });
+    emitToUser(emp.userId, 'session:revoked', { reason: 'employee_removed' });
     if (cid) {
       emitToCompany('company:employees_updated', String(cid), {
         action: 'employee_remove',

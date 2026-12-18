@@ -1329,7 +1329,7 @@ function TabDashboard({
         {/* Center / Right: Enlarged Search Bar */}
         <div className="flex items-center shrink-0 w-full lg:w-auto">
           {/* Search input container */}
-          <div ref={searchContainerRef} className="relative w-full sm:w-[420px] md:w-[460px] lg:w-[500px] xl:w-[540px]">
+          <div ref={searchContainerRef} className="relative w-full sm:w-[360px] md:w-[440px] lg:w-[500px] xl:w-[540px] max-w-full">
             <div className="h-11 sm:h-12 flex items-center bg-[#F8FAF9] dark:bg-[#091E24] border border-[#D5E5D7] dark:border-[#203A42] rounded-xl transition-all focus-within:border-[#15966A] dark:focus-within:border-[#36BEB0] focus-within:ring-1 focus-within:ring-[#15966A]/25 dark:focus-within:ring-[#36BEB0]/25 shadow-2xs">
               <Search className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-muted-foreground dark:text-[#688A84] shrink-0 ml-3.5 sm:ml-4" />
               <input

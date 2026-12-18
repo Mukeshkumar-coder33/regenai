@@ -439,7 +439,7 @@ export default function PrivateChatModule({ userProfile }) {
   const myId = toIdText(userProfile?.userId || userProfile?.id || userProfile?.username || '');
   const markedReadRef = useRef(null);
 
-  const { data: rawMessages = EMPTY_ARRAY, refetch: refetchMessages } = useGetConversationMessages(activeConvoId);
+  const { data: rawMessages = EMPTY_ARRAY, error: messagesError, refetch: refetchMessages } = useGetConversationMessages(activeConvoId);
 
   const parseKeyJwk = useCallback((raw) => {
     if (!raw) return null;
@@ -706,6 +706,18 @@ export default function PrivateChatModule({ userProfile }) {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'end' });
   }, [messages]);
+
+  // Clear forbidden/deleted conversation selection so UI never loops 403s
+  useEffect(() => {
+    if (!activeConvoId) return;
+    if (messagesError) {
+      const msg = String(messagesError?.message || '').toLowerCase();
+      if (msg.includes('403') || msg.includes('404') || msg.includes('forbidden') || msg.includes('denied') || msg.includes('not found')) {
+        setActiveConvoId(null);
+        markedReadRef.current = null;
+      }
+    }
+  }, [activeConvoId, messagesError]);
 
   // Mark as read when opening conversation & join/leave Socket.IO DM room (matches Flutter MessengerSocketService)
   useEffect(() => {
@@ -1027,18 +1039,22 @@ export default function PrivateChatModule({ userProfile }) {
     return filtered.sort((a, b) => (a.name || a.username || '').localeCompare(b.name || b.username || ''));
   }, [messengerContacts, users, myId, contactSearch, toIdText, userProfile, isSuperAdmin]);
 
-  // Conversation list with peer info
+  // Conversation list with peer info (exclude orphaned self-only DMs)
   const convoList = useMemo(() => {
     return conversations.map(c => ({
       ...c,
       peer: getPeer(c),
     })).filter(c => {
+      if (!c.isGroup && c.scope !== 'company_support') {
+        const pId = toIdText(c.peer?.userId || c.peer?.id);
+        if (!pId || pId === myId) return false;
+      }
       if (!searchTerm) return true;
       const term = searchTerm.toLowerCase();
       return (c.peer?.name || '').toLowerCase().includes(term) ||
              (c.peer?.username || '').toLowerCase().includes(term);
     });
-  }, [conversations, getPeer, searchTerm]);
+  }, [conversations, getPeer, searchTerm, toIdText, myId]);
 
   // Highlight search term in message text
   const highlightText = (text, msgIndex) => {
@@ -1353,8 +1369,8 @@ export default function PrivateChatModule({ userProfile }) {
                   className="h-9 w-9 sm:h-10 sm:w-10 text-muted-foreground hover:text-emerald-500 rounded-xl"
                   title="Voice Call"
                   onClick={() => {
-                    const peerId = (peer?.userId || peer?.username || peer?.id || peer?._id || '')?.toString();
-                    if (!peerId) return;
+                    const peerId = toIdText(peer?.userId || peer?.username || peer?.id || peer?._id);
+                    if (!peerId || peerId === myId) return;
                     window.dispatchEvent(
                       new CustomEvent('start-direct-call', {
                         detail: {
@@ -1374,8 +1390,8 @@ export default function PrivateChatModule({ userProfile }) {
                   className="h-9 w-9 sm:h-10 sm:w-10 text-muted-foreground hover:text-indigo-500 rounded-xl"
                   title="Video Call"
                   onClick={() => {
-                    const peerId = (peer?.userId || peer?.username || peer?.id || peer?._id || '')?.toString();
-                    if (!peerId) return;
+                    const peerId = toIdText(peer?.userId || peer?.username || peer?.id || peer?._id);
+                    if (!peerId || peerId === myId) return;
                     window.dispatchEvent(
                       new CustomEvent('start-direct-call', {
                         detail: {

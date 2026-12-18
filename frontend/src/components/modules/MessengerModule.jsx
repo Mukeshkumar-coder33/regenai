@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Principal } from '@dfinity/principal';
-import { Send, Paperclip, X, Pencil, Trash2, Search, ChevronUp, ChevronDown, Check, Users, Lock, Video, Mic, Square, AlertCircle, RotateCw, Volume2, MessageSquare, Forward } from 'lucide-react';
+import { Send, Paperclip, X, Pencil, Trash2, Search, ChevronUp, ChevronDown, Check, Users, Lock, Video, Mic, Square, AlertCircle, RotateCw, Volume2, MessageSquare, Forward, SlidersHorizontal } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import PrivateChatModule from './PrivateChatModule';
@@ -761,6 +761,16 @@ export default function MessengerModule({ userProfile }) {
               <Video className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
               <span className="hidden sm:inline">Start Team Meeting</span>
               <span className="sm:hidden">Meeting</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8.5 w-8.5 sm:h-9 sm:w-9 text-muted-foreground hover:text-foreground shrink-0"
+              onClick={() => window.dispatchEvent(new CustomEvent('open-call-device-settings'))}
+              title="Audio & Video Device Settings"
+              aria-label="Audio & Video Device Settings"
+            >
+              <SlidersHorizontal className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
             </Button>
             <Button variant="ghost" size="icon" className="h-8.5 w-8.5 sm:h-9 sm:w-9 text-muted-foreground hover:text-foreground shrink-0" onClick={() => { setSearchOpen(o => !o); setSearchTerm(''); setCurrentMatchIndex(0); }}>
               <Search className="h-4 w-4 sm:h-4.5 sm:w-4.5" />

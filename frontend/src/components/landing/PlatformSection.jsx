@@ -4,7 +4,7 @@ export default function PlatformSection() {
   return (
     <section
       id="about"
-      className="bg-[#F5FAF5]/70 dark:bg-[#0F1F29] py-10 sm:py-14 lg:py-12 xl:py-20 2xl:py-24 lg:min-h-[calc(100vh-4rem)] flex items-center border-b border-[#E2EDE4] dark:border-[#1E3542] scroll-mt-16 transition-colors duration-200"
+      className="bg-gradient-to-br from-[#EAF4EC] via-[#F2F8F3] to-[#E2F0E5] dark:from-[#0F1F29] dark:via-[#0F1F29] dark:to-[#0F1F29] py-10 sm:py-14 lg:py-12 xl:py-20 2xl:py-24 lg:min-h-[calc(100vh-4.375rem)] flex items-center border-b border-[#CBE0CF] dark:border-[#1E3542] scroll-mt-[70px] transition-colors duration-200"
     >
       <div className="w-full px-4 sm:px-6 lg:px-10 xl:px-14 2xl:px-20">
         <div className="mx-auto max-w-2xl text-center space-y-3">
@@ -15,7 +15,7 @@ export default function PlatformSection() {
             Seamless Across Website and Mobile App
           </h2>
           <p className="text-sm sm:text-base text-[#374F43] dark:text-[#CBD5E1]">
-            Access your ReGen workspace from any desktop browser or stay connected on Android and iOS mobile devices.
+            Access ReGen from any desktop browser, Android, or iOS device.
           </p>
         </div>
 
@@ -34,7 +34,7 @@ export default function PlatformSection() {
                 <div className="space-y-2">
                   <div className="text-sm font-bold text-[#183B2B] dark:text-[#F8FAFC]">Company Operations</div>
                   <p className="text-xs sm:text-sm text-[#374F43] dark:text-[#CBD5E1] leading-relaxed">
-                    Full-screen workforce management, attendance calendars, payroll reports, and team administration.
+                    Workforce, attendance, payroll reports, and team admin.
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-[#087A57] dark:text-[#34D399]">
@@ -46,7 +46,7 @@ export default function PlatformSection() {
                 <div className="space-y-2">
                   <div className="text-sm font-bold text-[#183B2B] dark:text-[#F8FAFC]">Real-Time Sync</div>
                   <p className="text-xs sm:text-sm text-[#374F43] dark:text-[#CBD5E1] leading-relaxed">
-                    Messenger, voice/video calls, leave approvals, and task updates stay synchronized across web and mobile.
+                    Chats, calls, leaves, and tasks stay synced everywhere.
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-[#087A57] dark:text-[#34D399]">
@@ -59,7 +59,7 @@ export default function PlatformSection() {
 
           {/* Mobile App Mockup with Realistic Device Chrome */}
           <div className="lg:col-span-4 flex justify-center items-center">
-            <div className="w-full max-w-[300px] rounded-[34px] border-[5px] border-[#183B2B] dark:border-[#2B4350] bg-white dark:bg-[#11222C] shadow-2xl dark:shadow-black/60 overflow-hidden">
+            <div className="animate-regen-float w-full max-w-[300px] rounded-[34px] border-[5px] border-[#183B2B] dark:border-[#2B4350] bg-white dark:bg-[#11222C] shadow-2xl dark:shadow-black/60 overflow-hidden">
               {/* Device Top Notch / Status Bar */}
               <div className="bg-[#087A57] dark:bg-[#0D9488] px-4 pt-2.5 pb-3 text-white">
                 <div className="mx-auto mb-2.5 h-1.5 w-14 rounded-full bg-black/25" />

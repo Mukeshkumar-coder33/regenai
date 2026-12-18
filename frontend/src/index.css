@@ -1186,3 +1186,82 @@ input[type="password"]::-ms-clear {
   display: none !important;
 }
 
+/* Global cross-screen responsiveness (320px -> 1920px+) */
+body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+main {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+@media (max-width: 480px) {
+  [data-slot="dialog-content"] {
+    max-width: calc(100vw - 1.25rem) !important;
+    padding: 1rem !important;
+  }
+}
+
+/* Lightweight Landing Page Animations */
+@keyframes regenFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes regenFloatSlow {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}
+
+@keyframes regenFloatDelayed {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+.animate-regen-fade-up {
+  animation: regenFadeUp 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-regen-fade-up-delay-1 {
+  animation: regenFadeUp 0.65s cubic-bezier(0.16, 1, 0.3, 1) 0.12s both;
+}
+
+.animate-regen-fade-up-delay-2 {
+  animation: regenFadeUp 0.65s cubic-bezier(0.16, 1, 0.3, 1) 0.24s both;
+}
+
+.animate-regen-float {
+  animation: regenFloatSlow 5.5s ease-in-out infinite;
+}
+
+.animate-regen-float-delayed {
+  animation: regenFloatDelayed 6.5s ease-in-out 0.8s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-regen-fade-up,
+  .animate-regen-fade-up-delay-1,
+  .animate-regen-fade-up-delay-2,
+  .animate-regen-float,
+  .animate-regen-float-delayed {
+    animation: none !important;
+  }
+}
+

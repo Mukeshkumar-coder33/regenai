@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -24,7 +24,6 @@ import {
   Briefcase,
   Building2,
   X,
-  ArrowLeft,
   Timer,
   Receipt,
   FileText,
@@ -80,6 +79,8 @@ export default function EmployeeProfileDialog({
   // User-specific attendance records fetched or filtered
   const [userAttendanceLogs, setUserAttendanceLogs] = useState([]);
   const [attendanceLoading, setAttendanceLoading] = useState(false);
+  const allAttendanceRef = useRef(allAttendance);
+  allAttendanceRef.current = allAttendance;
 
   // Reset tab when new employee opened
   useEffect(() => {
@@ -110,14 +111,14 @@ export default function EmployeeProfileDialog({
 
   // Fetch or filter attendance strictly belonging to this employee
   useEffect(() => {
-    if (!open || !employee) return;
+    if (!open || !empUserId && !empStaffId && !empUsername) return;
 
     let isMounted = true;
     setAttendanceLoading(true);
 
     const filterFromAll = () => {
       const uIds = [empUserId, empStaffId, empUsername, toIdText(employee?._id)].filter(Boolean).map(s => s.toLowerCase());
-      return (allAttendance || []).filter(a => {
+      return (allAttendanceRef.current || []).filter(a => {
         const aIds = [
           toIdText(a.userId),
           toIdText(a.staffId),
@@ -132,7 +133,7 @@ export default function EmployeeProfileDialog({
     // Attempt direct API fetch for this specific employee first to ensure fresh data
     const fetchAttendance = async () => {
       try {
-        const targetId = toIdText(employee.userId || employee.StaffId || employee.id);
+        const targetId = empUserId || empStaffId || empUsername;
         if (targetId && targetId !== '[object Object]') {
           const res = await authFetch(`/api/attendance/user/${encodeURIComponent(targetId)}`);
           if (res.ok) {
@@ -158,7 +159,7 @@ export default function EmployeeProfileDialog({
     return () => {
       isMounted = false;
     };
-  }, [open, employee, allAttendance, empUserId, empStaffId, empUsername]);
+  }, [open, empUserId, empStaffId, empUsername]);
 
   // Fetch Payroll Preview for selected month
   useEffect(() => {
@@ -493,17 +494,8 @@ export default function EmployeeProfileDialog({
               </div>
             </div>
 
-            {/* Back / Close Action */}
+            {/* Close Action */}
             <div className="flex items-center gap-2 self-start shrink-0">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={onClose}
-                className="gap-1.5 rounded-xl border-[#D5E5D7] dark:border-[#203A42] bg-background dark:bg-[#10252D] text-muted-foreground hover:text-foreground dark:hover:text-[#E8F0F4] hover:bg-secondary dark:hover:bg-[#142E35] transition-colors cursor-pointer text-xs font-semibold shadow-2xs"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back</span>
-              </Button>
               <Button
                 variant="ghost"
                 size="icon"

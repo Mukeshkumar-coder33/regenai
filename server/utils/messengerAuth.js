@@ -359,9 +359,15 @@ export async function getAuthorizedContacts(actor, onlineUserIds = new Set(), op
   const companyOid = mongoose.isValidObjectId(actor.companyId)
     ? new mongoose.Types.ObjectId(actor.companyId)
     : actor.companyId;
+  const compDoc = await Company.findById(companyOid).select('ownerId').lean().catch(() => null);
+  const ownerId = compDoc?.ownerId ? String(compDoc.ownerId).trim() : '';
+
+  const companyOrOwnerMatch = ownerId
+    ? { $or: [{ companyId: { $in: [actor.companyId, companyOid] } }, { userId: ownerId }] }
+    : { companyId: { $in: [actor.companyId, companyOid] } };
 
   const peerQuery = {
-    companyId: { $in: [actor.companyId, companyOid] },
+    ...companyOrOwnerMatch,
     userId: { $ne: actor.userId },
     status: { $ne: 'inactive' },
     ...(searchFilter || {}),

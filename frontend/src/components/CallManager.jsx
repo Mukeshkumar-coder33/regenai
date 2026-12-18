@@ -3,10 +3,22 @@ import { getSocket } from '../hooks/useSocket';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { Phone, PhoneCall, PhoneOff, Video, VideoOff, Mic, MicOff, Users, AlertCircle, RotateCw } from 'lucide-react';
+import { Phone, PhoneCall, PhoneOff, Video, VideoOff, Mic, MicOff, Users, AlertCircle, RotateCw, SlidersHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 import { useUpdateNotificationAction } from '../hooks/useQueries';
-import { getSafeMediaStream, stopMediaStream, parseMediaError } from '../lib/mediaUtils';
+import {
+  getSafeMediaStream,
+  stopMediaStream,
+  parseMediaError,
+  getSavedMediaDevicePreferences,
+  saveMediaDevicePreferences,
+  applyAudioOutputDevice,
+  acquireSingleTrack,
+  enumerateMediaDevices,
+  subscribeToDeviceChanges,
+  getTrackDeviceId,
+} from '../lib/mediaUtils';
+import MediaDeviceSettingsDialog from './MediaDeviceSettingsDialog';
 
 const ICE_SERVERS = {
   iceServers: [
@@ -17,7 +29,7 @@ const ICE_SERVERS = {
 };
 
 /** Tile for a remote participant in a Team Meeting */
-function ParticipantTile({ participant }) {
+function ParticipantTile({ participant, speakerId = '' }) {
   const videoRef = useRef(null);
   const audioRef = useRef(null);
   const [hasVideoTrack, setHasVideoTrack] = useState(false);
@@ -44,6 +56,12 @@ function ParticipantTile({ participant }) {
       }
     }
   }, [participant.stream]);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      applyAudioOutputDevice(audioRef.current, speakerId);
+    }
+  }, [speakerId, participant.stream]);
 
   return (
     <div className="relative aspect-video rounded-xl bg-zinc-900 border border-white/10 overflow-hidden flex items-center justify-center">
@@ -83,6 +101,12 @@ export default function CallManager({ userProfile }) {
 
   // Device & Permission Error Modal state
   const [mediaError, setMediaError] = useState(null);
+
+  // External USB / Audio-Video Device Selection State
+  const [deviceSettingsOpen, setDeviceSettingsOpen] = useState(false);
+  const [selectedCameraId, setSelectedCameraId] = useState(() => getSavedMediaDevicePreferences().cameraId);
+  const [selectedMicId, setSelectedMicId] = useState(() => getSavedMediaDevicePreferences().microphoneId);
+  const [selectedSpeakerId, setSelectedSpeakerId] = useState(() => getSavedMediaDevicePreferences().speakerId);
 
   // Team Meeting States
   const [meetingState, setMeetingState] = useState('idle'); // 'idle' | 'joining' | 'in_meeting'
@@ -214,6 +238,167 @@ export default function CallManager({ userProfile }) {
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
+  // ─── External USB Device Switching (Live Call / Meeting) ──────────
+
+  const switchActiveTrack = useCallback(async (kind, deviceId) => {
+    const isCallOrMeetingActive =
+      callStateRef.current === 'connected' ||
+      callStateRef.current === 'calling' ||
+      meetingStateRef.current === 'in_meeting';
+
+    if (!isCallOrMeetingActive || !localStreamRef.current) {
+      return;
+    }
+
+    try {
+      const { stream: tempStream, track: newTrack } = await acquireSingleTrack({ kind, deviceId });
+      const currentStream = localStreamRef.current;
+
+      // Preserve current mute / camera-off state
+      if (kind === 'audio') {
+        const muted = callStateRef.current !== 'idle' ? isMuted : meetingMuted;
+        newTrack.enabled = !muted;
+      } else {
+        const videoOff = callStateRef.current !== 'idle' ? isVideoOff : meetingVideoOff;
+        newTrack.enabled = !videoOff;
+      }
+
+      // Replace outgoing track on 1-to-1 PeerConnection
+      const pc = peerConnectionRef.current;
+      if (pc && pc.signalingState !== 'closed') {
+        const senders = pc.getSenders ? pc.getSenders() : [];
+        const sender = senders.find((s) => s.track && s.track.kind === kind);
+        if (sender) {
+          await sender.replaceTrack(newTrack);
+        } else {
+          pc.addTrack(newTrack, currentStream);
+        }
+      }
+
+      // Replace outgoing track on all Team Meeting Mesh PeerConnections
+      const meetingPeers = meetingPeersRef.current || {};
+      await Promise.all(
+        Object.values(meetingPeers).map(async (mPc) => {
+          if (!mPc || mPc.signalingState === 'closed') return;
+          const mSender = (mPc.getSenders ? mPc.getSenders() : []).find(
+            (s) => s.track && s.track.kind === kind
+          );
+          if (mSender) {
+            await mSender.replaceTrack(newTrack);
+          }
+        })
+      );
+
+      // Stop and remove old tracks ONLY after successful replacement
+      const oldTracks = kind === 'video'
+        ? currentStream.getVideoTracks()
+        : currentStream.getAudioTracks();
+      oldTracks.forEach((oldT) => {
+        try {
+          currentStream.removeTrack(oldT);
+        } catch {}
+        try {
+          oldT.stop();
+        } catch {}
+      });
+      currentStream.addTrack(newTrack);
+
+      // Update local preview elements
+      if (kind === 'video') {
+        if (localVideoRef.current) localVideoRef.current.srcObject = currentStream;
+        if (meetingLocalVideoRef.current) meetingLocalVideoRef.current.srcObject = currentStream;
+      }
+
+      // Clean up temporary wrapper stream without stopping newTrack
+      try {
+        tempStream.removeTrack(newTrack);
+      } catch {}
+    } catch (err) {
+      console.warn(`[CallManager] Failed to switch ${kind} device:`, err);
+      const parsed = parseMediaError(err, kind === 'video' ? 'video' : 'audio');
+      toast.error(parsed.message);
+    }
+  }, [isMuted, isVideoOff, meetingMuted, meetingVideoOff]);
+
+  const handleSelectCamera = useCallback((deviceId) => {
+    setSelectedCameraId(deviceId);
+    saveMediaDevicePreferences({ cameraId: deviceId });
+    switchActiveTrack('video', deviceId);
+  }, [switchActiveTrack]);
+
+  const handleSelectMicrophone = useCallback((deviceId) => {
+    setSelectedMicId(deviceId);
+    saveMediaDevicePreferences({ microphoneId: deviceId });
+    switchActiveTrack('audio', deviceId);
+  }, [switchActiveTrack]);
+
+  const handleSelectSpeaker = useCallback((deviceId) => {
+    setSelectedSpeakerId(deviceId);
+    saveMediaDevicePreferences({ speakerId: deviceId });
+    if (remoteAudioRef.current) applyAudioOutputDevice(remoteAudioRef.current, deviceId);
+    if (remoteVideoRef.current) applyAudioOutputDevice(remoteVideoRef.current, deviceId);
+  }, []);
+
+  // Apply saved speaker (setSinkId) whenever call connects or speaker preference changes
+  useEffect(() => {
+    if (callState === 'connected') {
+      if (remoteAudioRef.current) applyAudioOutputDevice(remoteAudioRef.current, selectedSpeakerId);
+      if (remoteVideoRef.current) applyAudioOutputDevice(remoteVideoRef.current, selectedSpeakerId);
+    }
+  }, [callState, selectedSpeakerId]);
+
+  // Listen for Messenger "Audio & Video Devices" button event
+  useEffect(() => {
+    const onOpenSettings = () => setDeviceSettingsOpen(true);
+    window.addEventListener('open-call-device-settings', onOpenSettings);
+    return () => window.removeEventListener('open-call-device-settings', onOpenSettings);
+  }, []);
+
+  // Watch USB plug/unplug events during active calls and fall back gracefully if current device disconnects
+  useEffect(() => {
+    const unsub = subscribeToDeviceChanges(async () => {
+      try {
+        const enumerated = await enumerateMediaDevices({ requestPermissionsIfMissing: false });
+        const stream = localStreamRef.current;
+        const isActive =
+          callStateRef.current === 'connected' ||
+          callStateRef.current === 'calling' ||
+          meetingStateRef.current === 'in_meeting';
+
+        if (!isActive || !stream) return;
+
+        const audioTrack = stream.getAudioTracks()[0];
+        const activeMicId = getTrackDeviceId(audioTrack);
+        const micDisconnected =
+          (audioTrack && audioTrack.readyState === 'ended') ||
+          (activeMicId && enumerated.audioInputs.length > 0 && !enumerated.audioInputs.some((d) => d.deviceId === activeMicId));
+
+        if (micDisconnected && enumerated.audioInputs.length > 0) {
+          const fallbackMic = enumerated.audioInputs[0];
+          setSelectedMicId(fallbackMic.deviceId);
+          saveMediaDevicePreferences({ microphoneId: fallbackMic.deviceId });
+          await switchActiveTrack('audio', fallbackMic.deviceId);
+          toast.info(`Switched microphone to ${fallbackMic.label}`);
+        }
+
+        const videoTrack = stream.getVideoTracks()[0];
+        const activeCamId = getTrackDeviceId(videoTrack);
+        const camDisconnected =
+          (videoTrack && videoTrack.readyState === 'ended') ||
+          (activeCamId && enumerated.videoInputs.length > 0 && !enumerated.videoInputs.some((d) => d.deviceId === activeCamId));
+
+        if (camDisconnected && enumerated.videoInputs.length > 0) {
+          const fallbackCam = enumerated.videoInputs[0];
+          setSelectedCameraId(fallbackCam.deviceId);
+          saveMediaDevicePreferences({ cameraId: fallbackCam.deviceId });
+          await switchActiveTrack('video', fallbackCam.deviceId);
+          toast.info(`Switched camera to ${fallbackCam.label}`);
+        }
+      } catch {}
+    });
+    return unsub;
+  }, [switchActiveTrack]);
+
   // ─── 1-to-1 Call Actions ──────────────────────────────────────────
 
   // User initiates an outgoing call
@@ -234,9 +419,13 @@ export default function CallManager({ userProfile }) {
       const { stream } = await getSafeMediaStream({
         mediaType,
         allowAudioFallback: true,
+        allowVideoOnlyFallback: true,
         onAudioFallback: () => {
           effectiveMediaType = 'voice';
           toast.info('No camera detected. Connecting as voice call.');
+        },
+        onVideoOnlyFallback: () => {
+          toast.info('No microphone detected. Connecting in video-only mode.');
         },
       });
       localStreamRef.current = stream;
@@ -385,9 +574,13 @@ export default function CallManager({ userProfile }) {
       const { stream } = await getSafeMediaStream({
         mediaType: effectiveMediaType,
         allowAudioFallback: true,
+        allowVideoOnlyFallback: true,
         onAudioFallback: () => {
           effectiveMediaType = 'voice';
           toast.info('No camera detected. Connecting as voice call.');
+        },
+        onVideoOnlyFallback: () => {
+          toast.info('No microphone detected. Connecting in video-only mode.');
         },
       });
       localStreamRef.current = stream;
@@ -593,9 +786,13 @@ export default function CallManager({ userProfile }) {
       const { stream } = await getSafeMediaStream({
         mediaType: effectiveMediaType,
         allowAudioFallback: true,
+        allowVideoOnlyFallback: true,
         onAudioFallback: () => {
           effectiveMediaType = 'voice';
           toast.info('No camera detected. Joining meeting in audio mode.');
+        },
+        onVideoOnlyFallback: () => {
+          toast.info('No microphone detected. Joining meeting in video-only mode.');
         },
       });
       localStreamRef.current = stream;
@@ -1183,6 +1380,16 @@ export default function CallManager({ userProfile }) {
             )}
 
             <Button
+              variant="outline"
+              size="lg"
+              className="rounded-full h-14 w-14 p-0 border-white/20 bg-white/10 hover:bg-white/20 text-white"
+              onClick={() => setDeviceSettingsOpen(true)}
+              title="Audio & Video Devices"
+            >
+              <SlidersHorizontal className="h-5 w-5" />
+            </Button>
+
+            <Button
               variant="destructive"
               size="lg"
               className="rounded-full h-14 w-14 p-0 bg-red-600 hover:bg-red-700 shadow-xl"
@@ -1326,7 +1533,7 @@ export default function CallManager({ userProfile }) {
                 </div>
               ) : (
                 meetingParticipants.map((p) => (
-                  <ParticipantTile key={p.userId} participant={p} />
+                  <ParticipantTile key={p.userId} participant={p} speakerId={selectedSpeakerId} />
                 ))
               )}
             </div>
@@ -1371,6 +1578,15 @@ export default function CallManager({ userProfile }) {
               title={meetingVideoOff ? 'Camera On' : 'Camera Off'}
             >
               {meetingVideoOff ? <VideoOff className="h-5 w-5" /> : <Video className="h-5 w-5" />}
+            </Button>
+            <Button
+              variant="outline"
+              size="lg"
+              className="rounded-full h-12 w-12 p-0 border-white/20 bg-white/10 text-white hover:bg-white/20"
+              onClick={() => setDeviceSettingsOpen(true)}
+              title="Audio & Video Devices"
+            >
+              <SlidersHorizontal className="h-5 w-5" />
             </Button>
             <Button
               variant="destructive"
@@ -1456,6 +1672,23 @@ export default function CallManager({ userProfile }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* ─── Audio & Video Device Settings Dialog ───────────────────────── */}
+      <MediaDeviceSettingsDialog
+        open={deviceSettingsOpen}
+        onClose={() => setDeviceSettingsOpen(false)}
+        selectedCameraId={selectedCameraId}
+        selectedMicId={selectedMicId}
+        selectedSpeakerId={selectedSpeakerId}
+        onSelectCamera={handleSelectCamera}
+        onSelectMicrophone={handleSelectMicrophone}
+        onSelectSpeaker={handleSelectSpeaker}
+        isCallActive={
+          callState === 'connected' ||
+          callState === 'calling' ||
+          meetingState === 'in_meeting'
+        }
+      />
     </>
   );
 }

@@ -100,13 +100,34 @@ export async function syncMongoUserToPg(mongoUser, rawPassword = null) {
       }
     }
 
-    // Only match by email if the existing row is not already bound to a different ReGen userId
+    // Match by email if the existing PG row is unbound, has the same userId,
+    // or its previous ReGen userId was deleted from MongoDB.
     if (!existingPgUser && email) {
-      const byEmail = await query('SELECT id, email, phone, "passwordHash", "isBlocked", "extraData" FROM "User" WHERE email = $1', [email]);
+      const byEmail = await query('SELECT id, email, phone, "passwordHash", "isBlocked", "extraData" FROM "User" WHERE LOWER(email) = LOWER($1)', [email]);
       if (byEmail.rows.length > 0) {
         const rowUserId = byEmail.rows[0].extraData?.userId;
         if (!rowUserId || rowUserId === userId) {
           existingPgUser = byEmail.rows[0];
+        } else {
+          const stillInMongo = await User.exists({ $or: [{ userId: rowUserId }, { StaffId: rowUserId }] });
+          if (!stillInMongo) {
+            existingPgUser = byEmail.rows[0];
+          }
+        }
+      }
+    }
+
+    if (!existingPgUser && phone) {
+      const byPhone = await query('SELECT id, email, phone, "passwordHash", "isBlocked", "extraData" FROM "User" WHERE phone = $1', [phone]);
+      if (byPhone.rows.length > 0) {
+        const rowUserId = byPhone.rows[0].extraData?.userId;
+        if (!rowUserId || rowUserId === userId) {
+          existingPgUser = byPhone.rows[0];
+        } else {
+          const stillInMongo = await User.exists({ $or: [{ userId: rowUserId }, { StaffId: rowUserId }] });
+          if (!stillInMongo) {
+            existingPgUser = byPhone.rows[0];
+          }
         }
       }
     }

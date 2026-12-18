@@ -185,6 +185,19 @@ export const getOrCreateConversation = async (req, res) => {
       }
     }
 
+    // Re-add missing participant if a deleted employee was re-added and matched by directKey
+    if (convo) {
+      const existingSet = new Set((convo.participants || []).map(normalizeId));
+      const missing = participants.filter((p) => !existingSet.has(normalizeId(p)));
+      if (missing.length > 0) {
+        convo = await Conversation.findByIdAndUpdate(
+          convo._id,
+          { $addToSet: { participants: { $each: participants } } },
+          { new: true }
+        );
+      }
+    }
+
     const convoObj = convo.toObject ? convo.toObject() : { ...convo };
     delete convoObj.userKeys;
     if (convo.publicKeys) {
@@ -391,7 +404,7 @@ export const getMyConversations = async (req, res) => {
           .map((pid) => profileMap.get(normalizeId(pid)) || { userId: pid, name: pid, role: '', online: onlineSet.has(pid) });
         const compInfo = c.companyId ? companyMap.get(String(c.companyId)) : null;
         let otherPeer = !c.isGroup
-          ? participantDetails.find((p) => p.userId !== myId) || participantDetails[0] || null
+          ? (participantDetails.find((p) => p.userId && p.userId !== myId) || null)
           : null;
         if (c.scope === 'company_support') {
           otherPeer = actor.isSuperAdmin
@@ -432,7 +445,12 @@ export const getMyConversations = async (req, res) => {
       })
     );
 
-    res.status(200).json(result);
+    const filteredResult = result.filter((c) => {
+      if (c.isGroup || c.scope === 'company_support') return true;
+      return Boolean(c.otherUser && c.otherUser.userId && c.otherUser.userId !== myId);
+    });
+
+    res.status(200).json(filteredResult);
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

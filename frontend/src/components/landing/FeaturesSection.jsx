@@ -28,84 +28,84 @@ const FEATURES = [
     category: 'workforce',
     tag: 'Workforce',
     title: 'Employee Management',
-    description: 'Manage employee profiles, roles, departments and company information.',
+    description: 'Profiles, roles, departments & company setup.',
   },
   {
     icon: Clock,
     category: 'workforce',
     tag: 'Attendance',
     title: 'Attendance Management',
-    description: 'Clock-in and clock-out, location-based attendance, and attendance history.',
+    description: 'GPS & WFH clock-in, clock-out & shift logs.',
   },
   {
     icon: CheckSquare,
     category: 'operations',
     tag: 'Productivity',
     title: 'Task Management',
-    description: 'Assign tasks, track progress, and manage responsibilities.',
+    description: 'Assign tasks, track deadlines & progress.',
   },
   {
     icon: CalendarCheck2,
     category: 'workforce',
     tag: 'HR',
     title: 'Leave Management',
-    description: 'Submit, review, approve, and track leave requests.',
+    description: 'Submit, review & approve leave requests.',
   },
   {
     icon: CalendarClock,
     category: 'operations',
     tag: 'Shifts',
     title: 'Smart Scheduling',
-    description: 'Manage employee schedules, shifts, and working days.',
+    description: 'Manage shifts, schedules & working days.',
   },
   {
     icon: CalendarDays,
     category: 'operations',
     tag: 'Planning',
     title: 'Calendar Management',
-    description: 'Organize company events, meetings, and important dates.',
+    description: 'Company events, holidays & key dates.',
   },
   {
     icon: MessageSquare,
     category: 'communication',
     tag: 'Messaging',
     title: 'Messenger',
-    description: 'Team messaging, media sharing, and real-time communication.',
+    description: 'Real-time team chats & media sharing.',
   },
   {
     icon: PhoneCall,
     category: 'communication',
     tag: 'Calling',
     title: 'Voice & Video Calls',
-    description: 'Communicate with your team through integrated calling.',
+    description: '1-to-1 and group calls on web & mobile.',
   },
   {
     icon: TrendingUp,
     category: 'operations',
     tag: 'Sales',
     title: 'Sales Management',
-    description: 'Manage sales records and business activities.',
+    description: 'Track sales records & daily activity.',
   },
   {
     icon: FileSpreadsheet,
     category: 'finance',
     tag: 'Payroll',
     title: 'Payroll & Reports',
-    description: 'Access payroll-related information and business reports.',
+    description: 'Salary breakdowns & Excel reports.',
   },
   {
     icon: BarChart3,
     category: 'finance',
     tag: 'Insights',
     title: 'Workforce Analytics',
-    description: 'Understand attendance, workforce activity, and operational performance.',
+    description: 'Attendance & performance insights.',
   },
   {
     icon: Building2,
     category: 'finance',
     tag: 'Admin',
     title: 'Company Management',
-    description: 'Manage company settings, policies, and office information.',
+    description: 'Policies, settings & office controls.',
   },
 ];
 
@@ -120,7 +120,7 @@ export default function FeaturesSection() {
   return (
     <section
       id="features"
-      className="bg-white dark:bg-[#0F1F29] py-16 sm:py-24 border-b border-[#E5EFE7] dark:border-[#1E3542] scroll-mt-16 transition-colors duration-200"
+      className="bg-gradient-to-br from-[#EAF4EC] via-[#F2F8F3] to-[#E2F0E5] dark:from-[#0F1F29] dark:via-[#0F1F29] dark:to-[#0F1F29] py-16 sm:py-24 border-b border-[#CBE0CF] dark:border-[#1E3542] scroll-mt-[70px] transition-colors duration-200"
     >
       <div className="w-full px-4 sm:px-6 lg:px-10 xl:px-14 2xl:px-20">
         <div className="mx-auto max-w-2xl text-center space-y-3">
@@ -131,7 +131,7 @@ export default function FeaturesSection() {
             Everything You Need to Manage Your Workplace
           </h2>
           <p className="text-sm sm:text-base text-[#374F43] dark:text-[#CBD5E1]">
-            Every essential tool for HR, operations, team communication, and business reporting in one cohesive workspace.
+            HR, operations, communication, and reports in one workspace.
           </p>
         </div>
 

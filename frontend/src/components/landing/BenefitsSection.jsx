@@ -4,20 +4,20 @@ const STEPS = [
   {
     number: '01',
     icon: Building2,
-    title: 'Set Up Your Company',
-    description: 'Register your company and configure your workspace.',
+    title: 'Set Up Company',
+    description: 'Register your company and configure shifts.',
   },
   {
     number: '02',
     icon: Users,
-    title: 'Manage Your Workforce',
-    description: 'Add employees, organize teams, and configure operations.',
+    title: 'Add Workforce',
+    description: 'Onboard staff, roles, and departments.',
   },
   {
     number: '03',
     icon: Sparkles,
     title: 'Work Smarter',
-    description: 'Manage attendance, tasks, communication, schedules, and reports from one platform.',
+    description: 'Run attendance, tasks, chat, and reports.',
   },
 ];
 
@@ -35,7 +35,7 @@ export default function BenefitsSection() {
   return (
     <section
       id="benefits"
-      className="bg-white dark:bg-[#0F1F29] py-8 sm:py-12 lg:py-10 xl:py-14 2xl:py-16 lg:min-h-[calc(100vh-4rem)] flex items-center border-b border-[#E5EFE7] dark:border-[#1E3542] scroll-mt-16 transition-colors duration-200"
+      className="bg-gradient-to-br from-[#EAF4EC] via-[#F2F8F3] to-[#E2F0E5] dark:from-[#0F1F29] dark:via-[#0F1F29] dark:to-[#0F1F29] py-8 sm:py-12 lg:py-10 xl:py-14 2xl:py-16 lg:min-h-[calc(100vh-4.375rem)] flex items-center border-b border-[#CBE0CF] dark:border-[#1E3542] scroll-mt-[70px] transition-colors duration-200"
     >
       <div className="w-full px-4 sm:px-6 lg:px-10 xl:px-14 2xl:px-20 space-y-7 lg:space-y-8 xl:space-y-12">
         {/* Part 1: How ReGen Works */}
@@ -59,7 +59,7 @@ export default function BenefitsSection() {
               return (
                 <div
                   key={step.number}
-                  className="relative rounded-2xl border border-[#D5E5D7] dark:border-[#243B47] bg-[#F8FBF8] dark:bg-[#11222C] p-5 sm:p-6 shadow-xs flex flex-col justify-between transition-all hover:border-[#15966A]/60 dark:hover:border-[#34D399]/60"
+                  className="relative rounded-2xl border border-[#C6DEC9] dark:border-[#243B47] bg-white dark:bg-[#11222C] p-5 sm:p-6 shadow-xs flex flex-col justify-between transition-all duration-200 hover:-translate-y-1 hover:border-[#15966A]/60 dark:hover:border-[#34D399]/60 hover:shadow-lg"
                 >
                   <div>
                     <div className="flex items-center justify-between mb-4">
@@ -93,9 +93,7 @@ export default function BenefitsSection() {
               Built for Modern Teams &amp; Growing Businesses
             </h2>
             <p className="text-sm sm:text-[15px] text-[#374F43] dark:text-[#CBD5E1] leading-relaxed">
-              ReGen brings together employee operations, location-verified attendance,
-              task coordination, and real-time team messaging so managers and staff stay
-              aligned every day.
+              Keep managers and staff aligned with unified attendance, tasks, and team chat.
             </p>
           </div>
 
@@ -104,7 +102,7 @@ export default function BenefitsSection() {
               {BENEFITS.map((benefit, idx) => (
                 <div
                   key={benefit}
-                  className={`flex items-center gap-3 rounded-2xl border border-[#D5E5D7] dark:border-[#243B47] bg-[#F5FAF5]/70 dark:bg-[#11222C] p-3.5 sm:p-4 ${
+                  className={`flex items-center gap-3 rounded-2xl border border-[#C6DEC9] dark:border-[#243B47] bg-white dark:bg-[#11222C] p-3.5 sm:p-4 shadow-2xs ${
                     idx === BENEFITS.length - 1 ? 'sm:col-span-2' : ''
                   }`}
                 >

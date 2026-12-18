@@ -337,7 +337,7 @@ export default function ModulesSection() {
   return (
     <section
       id="modules"
-      className="bg-white dark:bg-[#0F1F29] py-8 sm:py-10 lg:py-12 xl:py-14 border-b border-[#E5EFE7] dark:border-[#1E3542] scroll-mt-16 transition-colors duration-200"
+      className="bg-gradient-to-br from-[#EAF4EC] via-[#F2F8F3] to-[#E2F0E5] dark:from-[#0F1F29] dark:via-[#0F1F29] dark:to-[#0F1F29] py-8 sm:py-10 lg:py-12 xl:py-14 border-b border-[#CBE0CF] dark:border-[#1E3542] scroll-mt-[70px] transition-colors duration-200"
     >
       <div className="w-full px-4 sm:px-6 lg:px-10 xl:px-14 2xl:px-20">
         <div className="mx-auto max-w-2xl text-center space-y-2.5">

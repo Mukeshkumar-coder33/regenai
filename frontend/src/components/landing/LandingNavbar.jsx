@@ -42,13 +42,13 @@ export default function LandingNavbar({
 
   return (
     <header
-      className={`fixed top-0 left-0 right-0 z-50 w-full transition-all duration-200 ${
+      className={`fixed top-0 left-0 right-0 z-50 w-full transition-all duration-200 bg-gradient-to-r from-[#E2F0E5]/95 via-[#EAF4EC]/95 to-[#DFEEE2]/95 dark:from-[#071117]/95 dark:via-[#071117]/95 dark:to-[#071117]/95 backdrop-blur-xl border-b-2 ${
         scrolled
-          ? 'bg-white/95 dark:bg-[#071117]/95 backdrop-blur-xl border-b border-[#D5E5D7] dark:border-[#1E3542] shadow-lg shadow-black/5 dark:shadow-black/40'
-          : 'bg-[#F5FAF5]/90 dark:bg-[#071117]/85 backdrop-blur-xl border-b border-[#E5EFE7]/70 dark:border-[#162934]/70'
+          ? 'border-[#B6D4BC] dark:border-[#1E3542] shadow-md shadow-[#087A57]/8 dark:shadow-black/40'
+          : 'border-[#C5DEC9] dark:border-[#162934]/70'
       }`}
     >
-      <div className="flex h-16 w-full items-center justify-between px-4 sm:px-6 lg:px-10 xl:px-12">
+      <div className="flex h-20 w-full items-center justify-between px-4 sm:px-6 lg:px-10 xl:px-12">
         {/* Left: ReGen Logo & Branding */}
         <a
           href="#home"
@@ -82,10 +82,10 @@ export default function LandingNavbar({
                 key={link.id}
                 href={link.href}
                 onClick={(e) => handleSectionClick(e, link)}
-                className={`px-4 py-2 rounded-xl text-sm font-medium transition-all duration-150 ${
+                className={`px-4 py-2 rounded-xl text-sm font-medium transition-all duration-150 border ${
                   isActive
-                    ? 'bg-[#087A57]/10 dark:bg-[#10B981]/15 text-[#087A57] dark:text-[#34D399] font-semibold'
-                    : 'text-[#374F43] dark:text-[#CBD5E1] hover:text-[#183B2B] dark:hover:text-[#F8FAFC] hover:bg-[#E8F1E8]/70 dark:hover:bg-[#132631]'
+                    ? 'bg-white/85 dark:bg-[#10B981]/15 text-[#087A57] dark:text-[#34D399] border-[#9CC6A6] dark:border-[#10B981]/30 font-semibold shadow-2xs'
+                    : 'border-transparent text-[#183B2B] dark:text-[#CBD5E1] hover:text-[#087A57] dark:hover:text-[#F8FAFC] hover:bg-white/55 dark:hover:bg-[#132631]'
                 }`}
               >
                 {link.label}
@@ -101,7 +101,7 @@ export default function LandingNavbar({
             onClick={onToggleTheme}
             aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
             title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="inline-flex h-10 items-center gap-2 rounded-xl border border-[#D5E5D7] dark:border-[#243B47] bg-white dark:bg-[#11222C] px-3.5 text-xs font-semibold text-[#183B2B] dark:text-[#E2E8F0] hover:bg-[#E8F1E8] dark:hover:bg-[#18303E] transition-colors cursor-pointer"
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-[#CBE0CF] dark:border-[#243B47] bg-[#F5FAF6] dark:bg-[#11222C] px-3.5 text-xs font-semibold text-[#183B2B] dark:text-[#E2E8F0] hover:bg-[#DDF1E2] dark:hover:bg-[#18303E] transition-colors cursor-pointer"
           >
             {isDark ? (
               <>
@@ -132,7 +132,7 @@ export default function LandingNavbar({
             type="button"
             onClick={onToggleTheme}
             aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#D5E5D7] dark:border-[#243B47] bg-white dark:bg-[#11222C] text-[#183B2B] dark:text-[#F8FAFC] transition-colors cursor-pointer"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#CBE0CF] dark:border-[#243B47] bg-[#F5FAF6] dark:bg-[#11222C] text-[#183B2B] dark:text-[#F8FAFC] transition-colors cursor-pointer"
           >
             {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-[#087A57]" />}
           </button>
@@ -151,7 +151,7 @@ export default function LandingNavbar({
 
       {/* Mobile Menu Drawer */}
       {mobileOpen && (
-        <div className="lg:hidden border-t border-[#D5E5D7] dark:border-[#1E3542] bg-white dark:bg-[#071117] px-4 py-4 shadow-2xl">
+        <div className="lg:hidden border-t border-[#C5DEC9] dark:border-[#1E3542] bg-[#E5F2E8] dark:bg-[#071117] px-4 py-4 shadow-2xl">
           <nav className="flex flex-col space-y-1">
             {NAV_LINKS.map((link) => {
               const isActive = activeSection === link.id;
@@ -162,8 +162,8 @@ export default function LandingNavbar({
                   onClick={(e) => handleSectionClick(e, link)}
                   className={`px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${
                     isActive
-                      ? 'bg-[#087A57]/10 dark:bg-[#10B981]/15 text-[#087A57] dark:text-[#34D399] font-semibold'
-                      : 'text-[#183B2B] dark:text-[#E2E8F0] hover:bg-[#E8F1E8] dark:hover:bg-[#132631]'
+                      ? 'bg-[#DDF1E2] dark:bg-[#10B981]/15 text-[#087A57] dark:text-[#34D399] font-semibold'
+                      : 'text-[#183B2B] dark:text-[#E2E8F0] hover:bg-[#DDF1E2]/70 dark:hover:bg-[#132631]'
                   }`}
                 >
                   {link.label}

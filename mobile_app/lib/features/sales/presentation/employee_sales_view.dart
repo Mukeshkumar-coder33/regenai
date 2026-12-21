@@ -4,8 +4,15 @@ import '../data/sales_service.dart';
 
 class EmployeeSalesView extends StatefulWidget {
   final VoidCallback? onOpenDrawer;
+  final bool isCompanyRole;
+  final bool embedded;
 
-  const EmployeeSalesView({super.key, this.onOpenDrawer});
+  const EmployeeSalesView({
+    super.key,
+    this.onOpenDrawer,
+    this.isCompanyRole = false,
+    this.embedded = false,
+  });
 
   @override
   State<EmployeeSalesView> createState() => _EmployeeSalesViewState();
@@ -445,21 +452,23 @@ class _EmployeeSalesViewState extends State<EmployeeSalesView> {
     final data = _data;
 
     return Scaffold(
-      appBar: AppBar(
-        leading: widget.onOpenDrawer != null
-            ? IconButton(
-                icon: const Icon(Icons.menu_rounded),
-                onPressed: widget.onOpenDrawer,
-              )
-            : null,
-        title: const Text('Sales'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: _load,
-          ),
-        ],
-      ),
+      appBar: widget.embedded
+          ? null
+          : AppBar(
+              leading: widget.onOpenDrawer != null
+                  ? IconButton(
+                      icon: const Icon(Icons.menu_rounded),
+                      onPressed: widget.onOpenDrawer,
+                    )
+                  : null,
+              title: const Text('Sales'),
+              actions: [
+                IconButton(
+                  icon: const Icon(Icons.refresh_rounded),
+                  onPressed: _load,
+                ),
+              ],
+            ),
       floatingActionButton: FloatingActionButton.extended(
         backgroundColor: _primary,
         foregroundColor: Colors.white,
@@ -769,7 +778,7 @@ class _EmployeeSalesViewState extends State<EmployeeSalesView> {
                                               ),
                                             ),
                                           ),
-                                          if (data?.allowEmployeeEdit ?? true)
+                                          if (widget.isCompanyRole || (data?.allowEmployeeEdit ?? true))
                                             IconButton(
                                               icon: const Icon(Icons.edit_outlined, size: 19),
                                               onPressed: () => _openFormSheet(existing: entry),

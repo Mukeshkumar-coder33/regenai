@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../data/sales_model.dart';
 import '../data/sales_service.dart';
+import 'employee_sales_view.dart';
 
 class CompanySalesView extends StatefulWidget {
   final VoidCallback? onOpenDrawer;
@@ -35,6 +36,7 @@ class _CompanySalesViewState extends State<CompanySalesView> {
 
   int _selectedYear = DateTime.now().year;
   int _selectedMonth = DateTime.now().month;
+  int _activeTab = 0;
 
   @override
   void initState() {
@@ -119,29 +121,46 @@ class _CompanySalesViewState extends State<CompanySalesView> {
           e.employeeId.toLowerCase().contains(q);
     }).toList();
 
-    return Scaffold(
-      appBar: AppBar(
-        leading: widget.onOpenDrawer != null
-            ? IconButton(
-                icon: const Icon(Icons.menu_rounded),
-                onPressed: widget.onOpenDrawer,
-              )
-            : null,
-        title: Text(
-          data != null
-              ? 'Company Sales • ${data.monthName} ${data.year}'
-              : 'Company Sales',
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: _load,
+    return DefaultTabController(
+      length: 2,
+      initialIndex: _activeTab,
+      child: Scaffold(
+        appBar: AppBar(
+          leading: widget.onOpenDrawer != null
+              ? IconButton(
+                  icon: const Icon(Icons.menu_rounded),
+                  onPressed: widget.onOpenDrawer,
+                )
+              : null,
+          title: Text(
+            _activeTab == 1
+                ? 'My Sales'
+                : data != null
+                    ? 'Company Sales • ${data.monthName} ${data.year}'
+                    : 'Company Sales',
           ),
-        ],
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator(color: _primary))
-          : _error != null
+          actions: [
+            if (_activeTab == 0)
+              IconButton(
+                icon: const Icon(Icons.refresh_rounded),
+                onPressed: _load,
+              ),
+          ],
+          bottom: TabBar(
+            indicatorColor: _primary,
+            labelColor: _primary,
+            onTap: (index) => setState(() => _activeTab = index),
+            tabs: const [
+              Tab(text: 'Company Sales'),
+              Tab(text: 'My Sales & Calendar'),
+            ],
+          ),
+        ),
+        body: _activeTab == 1
+            ? const EmployeeSalesView(isCompanyRole: true, embedded: true)
+            : _loading
+                ? const Center(child: CircularProgressIndicator(color: _primary))
+                : _error != null
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(24),
@@ -353,6 +372,7 @@ class _CompanySalesViewState extends State<CompanySalesView> {
                     ],
                   ),
                 ),
+      ),
     );
   }
 

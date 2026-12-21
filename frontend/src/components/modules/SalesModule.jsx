@@ -195,7 +195,7 @@ function SalesFormModal({ open, onClose, initialEntry, defaultDate, onSubmit, is
   );
 }
 
-function EmployeeSalesView({ salesSettings }) {
+function EmployeeSalesView({ salesSettings, isCompanyRole = false }) {
   const { data, isLoading, isError, error } = useGetMySales();
   const createMutation = useCreateSalesEntry();
   const updateMutation = useUpdateSalesEntry();
@@ -208,12 +208,14 @@ function EmployeeSalesView({ salesSettings }) {
   const year = data?.year || new Date().getFullYear();
   const month = data?.month || new Date().getMonth() + 1;
   const todayDate = data?.todayDate || new Date().toISOString().slice(0, 10);
-  const allowEdit = data?.allowEmployeeEdit ?? salesSettings?.allowEmployeeEdit ?? true;
+  const allowEdit = isCompanyRole || (data?.allowEmployeeEdit ?? salesSettings?.allowEmployeeEdit ?? true);
 
   const dayTotalsMap = useMemo(() => {
     const map = new Map();
     for (const group of data?.groupedByDate || []) {
-      map.set(group.date, {
+      const groupDate = group.date || group.salesDate;
+      if (!groupDate) continue;
+      map.set(groupDate, {
         count: group.totalEntries,
         qty: group.totalProducts,
         entries: group.entries || [],
@@ -227,7 +229,7 @@ function EmployeeSalesView({ salesSettings }) {
     const groups = data?.groupedByDate || [];
     if (!selectedDay) return groups;
     const target = `${year}-${pad2(month)}-${pad2(selectedDay)}`;
-    return groups.filter((g) => g.date === target);
+    return groups.filter((g) => (g.date || g.salesDate) === target);
   }, [data, selectedDay, year, month]);
 
   const handleSave = async (payload) => {
@@ -411,13 +413,15 @@ function EmployeeSalesView({ salesSettings }) {
         </Card>
       ) : (
         <div className="space-y-4">
-          {filteredGroups.map((group) => (
-            <Card key={group.date} className="rounded-2xl border-border overflow-hidden">
+          {filteredGroups.map((group) => {
+            const groupDate = group.date || group.salesDate;
+            return (
+            <Card key={groupDate} className="rounded-2xl border-border overflow-hidden">
               <div className="px-5 py-3 bg-secondary/40 border-b border-border flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <CalendarIcon className="w-4 h-4 text-[#0D9488]" />
-                  <span className="text-sm font-bold text-foreground">{group.date}</span>
-                  {group.date === todayDate && (
+                  <span className="text-sm font-bold text-foreground">{groupDate}</span>
+                  {groupDate === todayDate && (
                     <Badge className="bg-[#0D9488]/15 text-[#0D9488] border-[#0D9488]/30 text-[10px]">
                       Today
                     </Badge>
@@ -478,7 +482,8 @@ function EmployeeSalesView({ salesSettings }) {
                 ))}
               </CardContent>
             </Card>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -579,10 +584,12 @@ function CompanySalesView() {
           </Card>
         ) : (
           <div className="space-y-4">
-            {detailData.groupedByDate.map((group) => (
-              <Card key={group.date} className="rounded-2xl border-border overflow-hidden">
+            {detailData.groupedByDate.map((group) => {
+              const groupDate = group.date || group.salesDate;
+              return (
+              <Card key={groupDate} className="rounded-2xl border-border overflow-hidden">
                 <div className="px-5 py-3 bg-secondary/40 border-b border-border flex items-center justify-between">
-                  <span className="text-sm font-bold text-foreground">{group.date}</span>
+                  <span className="text-sm font-bold text-foreground">{groupDate}</span>
                   <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
                     {group.totalEntries} entries • {group.totalProducts} products • ₹{Number(group.totalPrice || 0).toLocaleString('en-IN')}
                   </span>
@@ -614,7 +621,8 @@ function CompanySalesView() {
                   ))}
                 </CardContent>
               </Card>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -755,6 +763,7 @@ function CompanySalesView() {
 
 export default function SalesModule({ userProfile }) {
   const { data: salesSettings, isLoading } = useGetSalesSettings();
+  const [companyTab, setCompanyTab] = useState('company');
   const isCompanyRole =
     hasUserRole(userProfile, 'owner') ||
     hasUserRole(userProfile, 'admin') ||
@@ -780,9 +789,42 @@ export default function SalesModule({ userProfile }) {
     );
   }
 
-  return isCompanyRole ? (
-    <CompanySalesView />
-  ) : (
-    <EmployeeSalesView salesSettings={salesSettings} />
+  if (!isCompanyRole) {
+    return <EmployeeSalesView salesSettings={salesSettings} />;
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="inline-flex rounded-xl border border-border bg-secondary/40 p-1 gap-1">
+        <button
+          type="button"
+          onClick={() => setCompanyTab('company')}
+          className={`px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors ${
+            companyTab === 'company'
+              ? 'bg-[#0D9488] text-white shadow-xs'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          Company Sales
+        </button>
+        <button
+          type="button"
+          onClick={() => setCompanyTab('my-sales')}
+          className={`px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors ${
+            companyTab === 'my-sales'
+              ? 'bg-[#0D9488] text-white shadow-xs'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          My Sales &amp; Calendar
+        </button>
+      </div>
+
+      {companyTab === 'company' ? (
+        <CompanySalesView />
+      ) : (
+        <EmployeeSalesView salesSettings={salesSettings} isCompanyRole={true} />
+      )}
+    </div>
   );
 }

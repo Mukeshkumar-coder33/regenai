@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
-import { useGetAllHolidays, useAddHoliday, useUpdateHoliday, useDeleteHoliday, useGetAllLeaveRequests, useGetUserLeaveRequests, useApplyLeave, useUpdateLeaveRequest, useGetAllUsers, useGetAllEvents, useAddEvent, useUpdateEvent, useDeleteEvent, useGetCompanyInfo, useGetPayrollSettings, useGetUserAttendance } from '../../hooks/useQueries';
+import { useGetAllHolidays, useAddHoliday, useUpdateHoliday, useDeleteHoliday, useGetAllLeaveRequests, useGetUserLeaveRequests, useApplyLeave, useUpdateLeaveRequest, useGetAllUsers, useGetAllEvents, useAddEvent, useUpdateEvent, useDeleteEvent, useGetCompanyInfo, useGetPayrollSettings, useUpdatePayrollSettings, useGetUserAttendance } from '../../hooks/useQueries';
 import { useCustomAuth } from '../../hooks/useCustomAuth';
 import { useIsMobile } from '../../hooks/use-mobile';
 import { Button } from '@/components/ui/button';
@@ -44,7 +44,7 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
   const { data: events = [], isLoading: eventsLoading } = useGetAllEvents();
   const { data: myAttendance = [] } = useGetUserAttendance((userProfile?.userId || userProfile?.id) || null);
   const { data: companyInfo } = useGetCompanyInfo();
-  const { data: payrollSettings } = useGetPayrollSettings();
+  const { data: payrollSettings, isLoading: payrollSettingsLoading, isFetching: payrollSettingsFetching, refetch: refetchPayrollSettings } = useGetPayrollSettings();
 
   const myAttendanceByDate = useMemo(() => {
     const map = new Map();
@@ -74,6 +74,7 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
   const addHoliday = useAddHoliday();
   const updateHoliday = useUpdateHoliday();
   const deleteHoliday = useDeleteHoliday();
+  const updatePayrollSettings = useUpdatePayrollSettings();
   const applyLeave = useApplyLeave();
   const updateLeaveReq = useUpdateLeaveRequest();
   const addEvent = useAddEvent();
@@ -81,6 +82,100 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
   const deleteEvent = useDeleteEvent();
 
   const [isHolidayDialogOpen, setIsHolidayDialogOpen] = useState(false);
+  const [isWorkPolicyDialogOpen, setIsWorkPolicyDialogOpen] = useState(false);
+  const [workPolicyForm, setWorkPolicyForm] = useState({
+    checkInTime: '',
+    checkOutTime: '',
+    workingHoursPerDay: '',
+    workingDaysPerWeek: 5,
+    breakTime: '',
+    casualBreakTime: '',
+    graceMinutes: 0,
+  });
+
+  useEffect(() => {
+    const s = payrollSettings?.settings || payrollSettings;
+    if (!s) return;
+    setWorkPolicyForm({
+      checkInTime: String(s.checkInTime || ''),
+      checkOutTime: String(s.checkOutTime || ''),
+      workingHoursPerDay: s.workingHoursPerDay != null ? String(s.workingHoursPerDay) : '',
+      workingDaysPerWeek: Number(s.workingDaysPerWeek ?? 5),
+      breakTime: s.breakTime != null ? String(s.breakTime) : '',
+      casualBreakTime: s.casualBreakTime != null ? String(s.casualBreakTime) : '',
+      graceMinutes: Number(s.graceMinutes ?? 0),
+    });
+  }, [payrollSettings, isWorkPolicyDialogOpen]);
+
+  const to12hParts = (hhmm) => {
+    const [hStr, mStr] = String(hhmm || '09:30').split(':');
+    let h = parseInt(hStr, 10);
+    const m = String(parseInt(mStr, 10) || 0).padStart(2, '0');
+    if (Number.isNaN(h)) h = 9;
+    const period = h >= 12 ? 'PM' : 'AM';
+    let h12 = h % 12;
+    if (h12 === 0) h12 = 12;
+    return { hour12: String(h12).padStart(2, '0'), minute: m, period };
+  };
+
+  const to24hString = (hour12, minute, period) => {
+    let h = parseInt(hour12, 10) || 12;
+    const m = String(parseInt(minute, 10) || 0).padStart(2, '0');
+    if (period === 'PM' && h < 12) h += 12;
+    if (period === 'AM' && h === 12) h = 0;
+    return `${String(h).padStart(2, '0')}:${m}`;
+  };
+
+  const recalculatePolicyHours = (inTime, outTime) => {
+    const [inH, inM] = String(inTime || '09:30').split(':').map(Number);
+    const [outH, outM] = String(outTime || '18:30').split(':').map(Number);
+    if ([inH, inM, outH, outM].some(Number.isNaN)) return null;
+    let diff = (outH * 60 + outM) - (inH * 60 + inM);
+    if (diff <= 0) diff += 24 * 60;
+    const hrs = Math.round((diff / 60) * 10) / 10;
+    return Number.isInteger(hrs) ? String(hrs) : hrs.toFixed(1);
+  };
+
+  const handleSaveWorkPolicy = async (e) => {
+    e.preventDefault();
+    const daysPerWeek = Number(workPolicyForm.workingDaysPerWeek) || 5;
+    const offDays =
+      daysPerWeek === 4 ? [0, 5, 6] :
+      daysPerWeek === 5 ? [0, 6] :
+      daysPerWeek === 6 ? [0] : [];
+    const payload = {
+      checkInTime: workPolicyForm.checkInTime || '09:30',
+      checkOutTime: workPolicyForm.checkOutTime || '18:30',
+      workingHoursPerDay: parseFloat(workPolicyForm.workingHoursPerDay) || 8,
+      workingDaysPerWeek: daysPerWeek,
+      breakTime: parseInt(workPolicyForm.breakTime, 10) || 60,
+      casualBreakTime: parseInt(workPolicyForm.casualBreakTime, 10) || 15,
+      weeklyOffDays: offDays,
+      graceMinutes: Number(workPolicyForm.graceMinutes) || 0,
+    };
+    try {
+      await updatePayrollSettings.mutateAsync(payload);
+      try {
+        const compId = userProfile?.companyId || userProfile?.tenantId || 'global';
+        const lsPayload = JSON.stringify({
+          checkInTime: payload.checkInTime,
+          checkOutTime: payload.checkOutTime,
+          daysPerWeek: String(payload.workingDaysPerWeek),
+          workingHours: String(payload.workingHoursPerDay),
+          graceMinutes: String(payload.graceMinutes),
+          breakTime: String(payload.breakTime),
+          casualBreakTime: String(payload.casualBreakTime),
+        });
+        localStorage.setItem(`company_work_schedule_${compId}`, lsPayload);
+        localStorage.setItem('company_work_schedule', lsPayload);
+        window.dispatchEvent(new Event('company_work_schedule_updated'));
+      } catch (_) {}
+      toast.success('Work schedule and break policy updated successfully');
+      setIsWorkPolicyDialogOpen(false);
+    } catch (err) {
+      toast.error(err?.message || 'Failed to update work policy');
+    }
+  };
   const [isEventDialogOpen, setIsEventDialogOpen] = useState(false);
   const [isLeaveDialogOpen, setIsLeaveDialogOpen] = useState(false);
   const [isCellDialogOpen, setIsCellDialogOpen] = useState(false);
@@ -802,6 +897,21 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
               </p>
             </div>
           </div>
+          {isCompanyPortal && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                refetchPayrollSettings?.();
+                setIsWorkPolicyDialogOpen(true);
+              }}
+              className="self-start sm:self-auto h-9 px-3.5 rounded-xl border-[#DFE8EC] dark:border-[#2A3D48] bg-white dark:bg-[#15232D] text-[#172B3A] dark:text-[#E8F0F4] hover:border-[#0D9488] hover:text-[#0D9488] dark:hover:text-[#14B8A6] gap-2 shadow-2xs"
+            >
+              <Clock className="w-4 h-4 text-[#0D9488] dark:text-[#14B8A6]" />
+              <span className="font-semibold text-xs sm:text-sm">Work Policy</span>
+            </Button>
+          )}
         </div>
       )}
 
@@ -2200,6 +2310,170 @@ export default function CalendarModule({ userProfile = {}, portalType, initialUs
                 </div>
               )}
             </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Work Schedule & Break Policy Dialog (Company Role) */}
+      <Dialog open={isWorkPolicyDialogOpen} onOpenChange={setIsWorkPolicyDialogOpen}>
+        <DialogContent className="max-w-md rounded-2xl border-[#DFE8EC] dark:border-[#2A3D48] bg-white dark:bg-[#15232D] p-5">
+          <DialogHeader className="space-y-1">
+            <DialogTitle className="flex items-center gap-2 text-base text-[#172B3A] dark:text-[#E8F0F4]">
+              <Clock className="w-4 h-4 text-[#0D9488] dark:text-[#14B8A6]" />
+              <span>Work Schedule &amp; Break Policy</span>
+            </DialogTitle>
+            <p className="text-[11px] text-[#64748B] dark:text-[#A6B5C0]">
+              Configure work timings, weekly working days, and break limits.
+            </p>
+          </DialogHeader>
+          {(payrollSettingsLoading || (payrollSettingsFetching && !workPolicyForm.checkInTime)) ? (
+            <div className="py-8 text-center text-xs text-[#64748B] dark:text-[#A6B5C0]">
+              Loading work schedule from server...
+            </div>
+          ) : (
+          <form onSubmit={handleSaveWorkPolicy} className="space-y-3 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {[
+                { key: 'checkInTime', label: 'Check-In' },
+                { key: 'checkOutTime', label: 'Check-Out' },
+              ].map(({ key, label }) => {
+                const parts = to12hParts(workPolicyForm[key]);
+                const updateTimePart = (nextParts) => {
+                  const next24 = to24hString(nextParts.hour12, nextParts.minute, nextParts.period);
+                  setWorkPolicyForm((prev) => {
+                    const nextIn = key === 'checkInTime' ? next24 : prev.checkInTime;
+                    const nextOut = key === 'checkOutTime' ? next24 : prev.checkOutTime;
+                    return {
+                      ...prev,
+                      [key]: next24,
+                      workingHoursPerDay: recalculatePolicyHours(nextIn, nextOut) || prev.workingHoursPerDay,
+                    };
+                  });
+                };
+                return (
+                  <div key={key} className="space-y-1">
+                    <Label className="text-xs font-semibold">{label}</Label>
+                    <div className="grid grid-cols-[1fr_1fr_auto] gap-1">
+                      <select
+                        aria-label={`${label} hour`}
+                        value={parts.hour12}
+                        onChange={(e) => updateTimePart({ ...parts, hour12: e.target.value })}
+                        className="h-9 rounded-lg border border-input bg-background px-2 text-xs font-semibold text-foreground"
+                      >
+                        {Array.from({ length: 12 }, (_, idx) => String(idx + 1).padStart(2, '0')).map((hr) => (
+                          <option key={hr} value={hr}>{hr}</option>
+                        ))}
+                      </select>
+                      <select
+                        aria-label={`${label} minute`}
+                        value={parts.minute}
+                        onChange={(e) => updateTimePart({ ...parts, minute: e.target.value })}
+                        className="h-9 rounded-lg border border-input bg-background px-2 text-xs font-semibold text-foreground"
+                      >
+                        {Array.from({ length: 60 }, (_, idx) => String(idx).padStart(2, '0')).map((mn) => (
+                          <option key={mn} value={mn}>{mn}</option>
+                        ))}
+                      </select>
+                      <select
+                        aria-label={`${label} AM/PM`}
+                        value={parts.period}
+                        onChange={(e) => updateTimePart({ ...parts, period: e.target.value })}
+                        className="h-9 rounded-lg border border-input bg-background px-2 text-xs font-semibold text-foreground"
+                      >
+                        <option value="AM">AM</option>
+                        <option value="PM">PM</option>
+                      </select>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="space-y-1">
+              <Label htmlFor="wp-hours" className="text-xs font-semibold">Working Hours / Day</Label>
+              <Input
+                id="wp-hours"
+                type="number"
+                step="0.5"
+                min="1"
+                max="24"
+                className="h-9 text-xs"
+                value={workPolicyForm.workingHoursPerDay}
+                onChange={(e) => setWorkPolicyForm((prev) => ({ ...prev, workingHoursPerDay: e.target.value }))}
+                required
+              />
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">Working Days / Week</Label>
+              <div className="grid grid-cols-4 gap-1.5">
+                {[4, 5, 6, 7].map((days) => {
+                  const isSel = Number(workPolicyForm.workingDaysPerWeek) === days;
+                  return (
+                    <button
+                      key={days}
+                      type="button"
+                      onClick={() => setWorkPolicyForm((prev) => ({ ...prev, workingDaysPerWeek: days }))}
+                      className={cn(
+                        'py-1.5 rounded-lg text-xs font-semibold border transition-colors',
+                        isSel
+                          ? 'bg-[#0D9488] text-white border-[#0D9488]'
+                          : 'bg-[#F4F8FA] dark:bg-[#1D303B] text-[#172B3A] dark:text-[#E8F0F4] border-[#DFE8EC] dark:border-[#2A3D48] hover:border-[#0D9488]'
+                      )}
+                    >
+                      {days} Days
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="p-2.5 rounded-xl bg-[#F4F8FA] dark:bg-[#1D303B]/60 border border-[#DFE8EC] dark:border-[#2A3D48] space-y-2">
+              <p className="text-[11px] font-semibold text-[#172B3A] dark:text-[#E8F0F4]">
+                Break Limits &amp; Delay Deductions
+              </p>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <Label htmlFor="wp-lunch" className="text-[11px] font-medium">Lunch (Mins)</Label>
+                  <Input
+                    id="wp-lunch"
+                    type="number"
+                    min="0"
+                    className="h-8.5 text-xs"
+                    value={workPolicyForm.breakTime}
+                    onChange={(e) => setWorkPolicyForm((prev) => ({ ...prev, breakTime: e.target.value }))}
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="wp-casual" className="text-[11px] font-medium">Casual (Mins)</Label>
+                  <Input
+                    id="wp-casual"
+                    type="number"
+                    min="0"
+                    className="h-8.5 text-xs"
+                    value={workPolicyForm.casualBreakTime}
+                    onChange={(e) => setWorkPolicyForm((prev) => ({ ...prev, casualBreakTime: e.target.value }))}
+                    required
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="outline" size="sm" onClick={() => setIsWorkPolicyDialogOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={updatePayrollSettings.isPending}
+                className="bg-[#0D9488] hover:bg-[#0F766E] text-white"
+              >
+                {updatePayrollSettings.isPending ? 'Saving...' : 'Save Policy'}
+              </Button>
+            </div>
+          </form>
           )}
         </DialogContent>
       </Dialog>

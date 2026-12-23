@@ -1263,6 +1263,7 @@ export function useUpdateCompanyOfficeLocation() {
       queryClient.invalidateQueries({ queryKey: ['companyInfo'] });
       queryClient.invalidateQueries({ queryKey: ['companies'] });
       queryClient.invalidateQueries({ queryKey: ['currentUserProfile'] });
+      queryClient.invalidateQueries({ queryKey: ['attendance'] });
     },
   });
 }
@@ -1311,8 +1312,11 @@ export function useGetPayrollSettings(options = {}) {
           workingDaysPerWeek: 5,
         };
       }
-      return res.json();
+      const data = await res.json();
+      return data?.settings && typeof data.settings === 'object' ? { ...data.settings, leavePolicy: data.leavePolicy } : data;
     },
+    staleTime: 0,
+    refetchOnMount: 'always',
     retry: false,
     ...options,
   });
@@ -1335,6 +1339,10 @@ export function useUpdatePayrollSettings() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['payroll'] });
+      queryClient.invalidateQueries({ queryKey: ['companyInfo'] });
+      queryClient.invalidateQueries({ queryKey: ['holidays'] });
+      queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['policies'] });
     },
   });
 }
@@ -1390,6 +1398,10 @@ export function useFinalizePayroll() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['payroll'] });
+      queryClient.invalidateQueries({ queryKey: ['companyInfo'] });
+      queryClient.invalidateQueries({ queryKey: ['holidays'] });
+      queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['policies'] });
     },
   });
 }
@@ -1466,6 +1478,10 @@ export function useAddPayrollAdjustment() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['payroll'] });
+      queryClient.invalidateQueries({ queryKey: ['companyInfo'] });
+      queryClient.invalidateQueries({ queryKey: ['holidays'] });
+      queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['policies'] });
     },
   });
 }
@@ -1500,6 +1516,10 @@ export function useDeletePayrollAdjustment() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['payroll'] });
+      queryClient.invalidateQueries({ queryKey: ['companyInfo'] });
+      queryClient.invalidateQueries({ queryKey: ['holidays'] });
+      queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['policies'] });
     },
   });
 }

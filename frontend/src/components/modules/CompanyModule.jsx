@@ -1153,16 +1153,20 @@ export default function CompanyModule({ userProfile }) {
             </CardHeader>
             <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 p-4 sm:p-6">
                 {/* Office Attendance Geofence Status Card */}
+                {(() => {
+                  const officeRadius =
+                    Number(currentCompany?.officeLocation?.radius ?? currentCompany?.attendanceLocation?.radius ?? 5) || 5;
+                  return (
                 <div className="md:col-span-2 p-4 rounded-2xl border border-border bg-secondary/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
                         <MapPin className="w-4 h-4 text-emerald-500" />
-                        Office Attendance Geofence (5 Metres)
+                        Office Attendance Geofence ({officeRadius} {officeRadius === 1 ? 'Metre' : 'Metres'})
                       </span>
                       {currentCompany?.officeLocation?.latitude != null ? (
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-                          Active · 5m Radius
+                          Active · {officeRadius}m Radius
                         </span>
                       ) : (
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30">
@@ -1188,6 +1192,8 @@ export default function CompanyModule({ userProfile }) {
                     </Button>
                   )}
                 </div>
+                  );
+                })()}
 
                 {/* Sales Management Module Toggle Card */}
                 {(isAdmin || isOwner) && (

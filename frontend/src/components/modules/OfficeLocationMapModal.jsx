@@ -47,6 +47,9 @@ export default function OfficeLocationMapModal({
   const [selectedLat, setSelectedLat] = useState(initialLocation?.latitude ?? 11.016844);
   const [selectedLng, setSelectedLng] = useState(initialLocation?.longitude ?? 76.955832);
   const [officeAddress, setOfficeAddress] = useState(initialLocation?.address || '');
+  const [radiusMeters, setRadiusMeters] = useState(
+    String(Number(initialLocation?.radius) > 0 ? Number(initialLocation.radius) : 5)
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
@@ -68,8 +71,22 @@ export default function OfficeLocationMapModal({
         setSelectedLat(11.016844);
         setSelectedLng(76.955832);
       }
+      const initR = Number(initialLocation?.radius);
+      setRadiusMeters(String(Number.isFinite(initR) && initR > 0 ? initR : 5));
     }
   }, [isOpen, initialLocation]);
+
+  const parsedRadius = Number(radiusMeters);
+  const displayRadius =
+    Number.isFinite(parsedRadius) && parsedRadius >= 1 && parsedRadius <= 50000
+      ? Math.round(parsedRadius * 100) / 100
+      : 5;
+
+  useEffect(() => {
+    if (circleRef.current && Number.isFinite(parsedRadius) && parsedRadius >= 1 && parsedRadius <= 50000) {
+      circleRef.current.setRadius(parsedRadius);
+    }
+  }, [parsedRadius]);
 
   // Center map on coordinates with animation and size invalidation
   const panToCoords = (lat, lng, zoom = 19) => {
@@ -143,7 +160,8 @@ export default function OfficeLocationMapModal({
         title: 'Office Location',
       }).addTo(map);
 
-      const configuredRadius = Number(existingLocation?.radius) > 0 ? Number(existingLocation.radius) : 5;
+      const initR = Number(initialLocation?.radius);
+      const configuredRadius = Number.isFinite(initR) && initR > 0 ? initR : 5;
       // Attendance geofence visual circle
       const circle = L.circle([initLat, initLng], {
         radius: configuredRadius,
@@ -327,7 +345,12 @@ export default function OfficeLocationMapModal({
       return;
     }
 
-    const configuredRadius = Number(existingLocation?.radius) > 0 ? Number(existingLocation.radius) : 5;
+    const rawR = Number(radiusMeters);
+    if (!Number.isFinite(rawR) || rawR < 1 || rawR > 50000) {
+      toast.error('Please enter a valid geofence radius between 1 and 50,000 metres.');
+      return;
+    }
+    const configuredRadius = Math.round(rawR * 100) / 100;
     try {
       await updateOfficeLocationMutation.mutateAsync({
         companyId: compId,
@@ -363,7 +386,7 @@ export default function OfficeLocationMapModal({
               </div>
               <div>
                 <DialogTitle className="text-base sm:text-lg font-bold text-foreground">
-                  Set Office Location & 5-Metre Geofence
+                  Set Office Location &amp; {displayRadius}-Metre Geofence
                 </DialogTitle>
                 <DialogDescription className="text-xs text-muted-foreground">
                   {companyName} — Track current location, search an address, or click/drag on the map.
@@ -371,7 +394,7 @@ export default function OfficeLocationMapModal({
               </div>
             </div>
             <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[11px] font-bold px-2.5 py-1 hidden sm:inline-flex">
-              5m Radius Locked
+              {displayRadius}m Radius
             </Badge>
           </div>
         </DialogHeader>
@@ -462,10 +485,10 @@ export default function OfficeLocationMapModal({
           <div className="absolute top-3 right-3 z-[400] bg-background/95 backdrop-blur-md border border-border rounded-xl p-2.5 shadow-lg text-xs space-y-1 pointer-events-none max-w-[210px]">
             <div className="flex items-center gap-1.5 font-bold text-emerald-600 dark:text-emerald-400">
               <ShieldCheck className="w-4 h-4" />
-              <span>5m Active Geofence</span>
+              <span>{displayRadius}m Active Geofence</span>
             </div>
             <p className="text-[11px] text-muted-foreground leading-tight">
-              Green circle shows the exact 5-metre boundary employees must be inside to check-in/out.
+              Green circle shows the exact {displayRadius}-metre boundary employees must be inside to check-in/out.
             </p>
             {gpsAccuracy != null && (
               <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold pt-0.5">
@@ -475,18 +498,51 @@ export default function OfficeLocationMapModal({
           </div>
         </div>
 
-        {/* Coordinates Display & Address Confirmation */}
+        {/* Coordinates Display, Radius & Address Confirmation */}
         <div className="p-4 sm:p-5 border-t border-border bg-card space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1">
               <Label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-                Selected Latitude & Longitude
+                Selected Latitude &amp; Longitude
               </Label>
               <div className="flex items-center gap-2 p-2 rounded-xl bg-secondary/50 border border-border text-xs font-mono font-bold text-foreground">
                 <MapPin className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                 <span className="truncate">
                   {selectedLat?.toFixed(6)}, {selectedLng?.toFixed(6)}
                 </span>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <Label htmlFor="office-radius-input" className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                Geofence Radius (Metres)
+              </Label>
+              <div className="flex items-center gap-1.5">
+                <Input
+                  id="office-radius-input"
+                  type="number"
+                  min={1}
+                  max={50000}
+                  step="1"
+                  value={radiusMeters}
+                  onChange={(e) => setRadiusMeters(e.target.value)}
+                  placeholder="e.g. 50"
+                  className="h-9 text-xs font-semibold rounded-xl bg-background border-border"
+                />
+                {[5, 50, 100].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setRadiusMeters(String(preset))}
+                    className={`h-9 px-2 rounded-xl text-[11px] font-semibold border transition-colors shrink-0 ${
+                      displayRadius === preset
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-secondary/50 text-foreground border-border hover:border-emerald-500'
+                    }`}
+                  >
+                    {preset}m
+                  </button>
+                ))}
               </div>
             </div>
 

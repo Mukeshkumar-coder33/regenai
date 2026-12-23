@@ -655,7 +655,19 @@ class _DashboardScreenState extends State<DashboardScreen>
       body: Column(
         children: [
           const OfflineStatusBanner(),
-          Expanded(child: _buildLazyCachedBody(_activePageId)),
+          Expanded(
+            child: ValueListenableBuilder<bool>(
+              valueListenable: ConnectivityService.instance.isOnline,
+              builder: (context, online, child) {
+                return MediaQuery.removePadding(
+                  context: context,
+                  removeTop: !online,
+                  child: child!,
+                );
+              },
+              child: _buildLazyCachedBody(_activePageId),
+            ),
+          ),
         ],
       ),
       bottomNavigationBar:

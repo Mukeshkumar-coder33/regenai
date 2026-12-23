@@ -149,36 +149,72 @@ class OfflineStatusBanner extends StatelessWidget {
       builder: (context, online, _) {
         if (online) return const SizedBox.shrink();
         return Material(
-          color: const Color(0xFFB45309),
+          color: const Color(0xFF1E293B),
           child: SafeArea(
             bottom: false,
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            top: true,
+            child: Container(
+              width: double.infinity,
+              decoration: const BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: Color(0xFFF59E0B), width: 1.5),
+                ),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
               child: Row(
                 children: [
-                  const Icon(Icons.cloud_off_rounded, color: Colors.white, size: 16),
-                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF59E0B).withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Icon(
+                      Icons.cloud_off_rounded,
+                      color: Color(0xFFFBBF24),
+                      size: 14,
+                    ),
+                  ),
+                  const SizedBox(width: 9),
                   const Expanded(
                     child: Text(
-                      'Offline mode • Showing cached data. Edits & uploads disabled.',
+                      'Offline mode • Cached data only',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: Colors.white,
+                        color: Color(0xFFF8FAFC),
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
+                        letterSpacing: 0.1,
                       ),
                     ),
                   ),
-                  TextButton(
-                    onPressed: () =>
+                  const SizedBox(width: 8),
+                  InkWell(
+                    onTap: () =>
                         ConnectivityService.instance.checkBackendReachability(),
-                    style: TextButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    borderRadius: BorderRadius.circular(999),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF59E0B).withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: const Color(0xFFFBBF24).withValues(alpha: 0.5),
+                        ),
+                      ),
+                      child: const Text(
+                        'Retry',
+                        style: TextStyle(
+                          color: Color(0xFFFDE68A),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
-                    child: const Text('Retry', style: TextStyle(fontSize: 12)),
                   ),
                 ],
               ),

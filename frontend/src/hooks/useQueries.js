@@ -2,6 +2,16 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useActor } from './useActor';
 import { Principal } from '@dfinity/principal';
 import { authFetch } from '../lib/utils';
+import { getIsOnline } from './useOnlineStatus';
+import {
+  getActiveCacheScope,
+  getDmConversationsCache,
+  getDmMessagesCache,
+  getTeamMessagesCache,
+  replaceDmConversationsCache,
+  upsertDmMessagesCache,
+  upsertTeamMessagesCache,
+} from '../lib/offlineCache';
 
 // Helper to scope query keys by active portal view
 export function getQueryPortalScope() {
@@ -144,7 +154,8 @@ export function useGetAllTasks() {
       return actor.getAllTasks();
     },
     enabled: !!actor && !isFetching,
-    refetchInterval: 3000,
+    refetchInterval: () => (getIsOnline() ? 3000 : false),
+    refetchIntervalInBackground: false,
   });
 }
 
@@ -373,7 +384,8 @@ export function useGetAllAttendance() {
       return actor.getAllAttendance();
     },
     enabled: !!actor && !isFetching,
-    refetchInterval: 5000, // 5s dynamic auto-sync
+    refetchInterval: () => (getIsOnline() ? 5000 : false), // 5s dynamic auto-sync
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
   });
 }
@@ -446,7 +458,8 @@ export function useGetUserAttendance(userId) {
       return actor.getUserAttendance(userId);
     },
     enabled: !!actor && !isFetching && !!userId,
-    refetchInterval: 5000, // 5s dynamic auto-sync
+    refetchInterval: () => (getIsOnline() ? 5000 : false), // 5s dynamic auto-sync
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
   });
 }
@@ -500,14 +513,34 @@ export function useUpdateAttendance() {
 }
 
 // Message Queries
-export function useGetAllMessages() {
+export function useGetAllMessages({ limit = 50 } = {}) {
   const { actor, isFetching } = useActor();
+  const queryClient = useQueryClient();
 
   return useQuery({
     queryKey: ['messages'],
     queryFn: async () => {
+      const scope = getActiveCacheScope();
+      if (scope && !queryClient.getQueryData(['messages'])) {
+        const cached = await getTeamMessagesCache(scope, { limit });
+        if (cached.length > 0 && !getIsOnline()) {
+          return cached;
+        }
+      }
       if (!actor) return [];
-      return actor.getAllMessages();
+      try {
+        const msgs = await actor.getAllMessages({ limit });
+        if (scope && Array.isArray(msgs) && msgs.length > 0) {
+          void upsertTeamMessagesCache(scope, msgs);
+        }
+        return msgs;
+      } catch (err) {
+        if (scope) {
+          const cached = await getTeamMessagesCache(scope, { limit });
+          if (cached.length > 0) return cached;
+        }
+        throw err;
+      }
     },
     enabled: !!actor && !isFetching,
   });
@@ -595,23 +628,108 @@ export function useGetMyConversations() {
   return useQuery({
     queryKey: ['dm-conversations', portalScope],
     queryFn: async () => {
+      const scope = getActiveCacheScope();
+      if (!getIsOnline() && scope) {
+        const cached = await getDmConversationsCache(scope);
+        if (cached.length > 0) return cached;
+      }
       if (!actor) return [];
-      return actor.getMyConversations();
+      try {
+        const convos = await actor.getMyConversations();
+        if (scope && Array.isArray(convos)) {
+          void replaceDmConversationsCache(scope, convos);
+        }
+        return convos;
+      } catch (err) {
+        if (scope) {
+          const cached = await getDmConversationsCache(scope);
+          if (cached.length > 0) return cached;
+        }
+        throw err;
+      }
     },
     enabled: !!actor,
   });
 }
 
-export function useGetConversationMessages(conversationId) {
+export function useGetConversationMessages(conversationId, { limit = 40 } = {}) {
   const { actor } = useActor();
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: ['dm-messages', conversationId],
     queryFn: async () => {
-      if (!actor || !conversationId) return [];
-      return actor.getConversationMessages(conversationId);
+      if (!conversationId) return [];
+      const scope = getActiveCacheScope();
+      if (scope && !queryClient.getQueryData(['dm-messages', conversationId])) {
+        const cached = await getDmMessagesCache(scope, conversationId, { limit });
+        if (cached.length > 0) {
+          queryClient.setQueryData(['dm-messages', conversationId], cached);
+          if (!getIsOnline()) return cached;
+        }
+      }
+      if (!actor) return [];
+      try {
+        const msgs = await actor.getConversationMessages(conversationId, { limit });
+        if (scope && Array.isArray(msgs) && msgs.length > 0) {
+          void upsertDmMessagesCache(scope, conversationId, msgs);
+        }
+        const existing = queryClient.getQueryData(['dm-messages', conversationId]);
+        if (Array.isArray(existing) && existing.length > msgs.length) {
+          const mergedMap = new Map();
+          for (const m of existing) {
+            const id = String(m?._id || m?.id || m?.clientMessageId || '');
+            if (id) mergedMap.set(id, m);
+          }
+          for (const m of msgs) {
+            const id = String(m?._id || m?.id || m?.clientMessageId || '');
+            if (id) mergedMap.set(id, m);
+          }
+          return Array.from(mergedMap.values()).sort(
+            (a, b) => new Date(a.createdAt || a.timestamp || 0) - new Date(b.createdAt || b.timestamp || 0)
+          );
+        }
+        return msgs;
+      } catch (err) {
+        if (scope) {
+          const cached = await getDmMessagesCache(scope, conversationId, { limit });
+          if (cached.length > 0) return cached;
+        }
+        throw err;
+      }
     },
     enabled: !!actor && !!conversationId,
   });
+}
+
+export function useLoadOlderConversationMessages() {
+  const { actor } = useActor();
+  const queryClient = useQueryClient();
+
+  return async (conversationId, beforeIso, limit = 40) => {
+    if (!actor || !conversationId || !beforeIso || !getIsOnline()) return [];
+    const older = await actor.getConversationMessages(conversationId, { limit, before: beforeIso });
+    const scope = getActiveCacheScope();
+    if (scope && Array.isArray(older) && older.length > 0) {
+      void upsertDmMessagesCache(scope, conversationId, older);
+    }
+    if (Array.isArray(older) && older.length > 0) {
+      queryClient.setQueryData(['dm-messages', conversationId], (prev = []) => {
+        const mergedMap = new Map();
+        for (const m of older) {
+          const id = String(m?._id || m?.id || m?.clientMessageId || '');
+          if (id) mergedMap.set(id, m);
+        }
+        for (const m of prev) {
+          const id = String(m?._id || m?.id || m?.clientMessageId || '');
+          if (id) mergedMap.set(id, m);
+        }
+        return Array.from(mergedMap.values()).sort(
+          (a, b) => new Date(a.createdAt || a.timestamp || 0) - new Date(b.createdAt || b.timestamp || 0)
+        );
+      });
+    }
+    return older;
+  };
 }
 
 export function useGetOrCreateConversation() {
@@ -737,7 +855,7 @@ export function useGetSupportDirectory(q = '', options = {}) {
       return actor.getSupportDirectory(q);
     },
     enabled: !!actor && !isFetching && (options.enabled !== false),
-    refetchInterval: 20000,
+    refetchInterval: () => (getIsOnline() ? 20000 : false),
   });
 }
 
@@ -1686,7 +1804,7 @@ export function useGetEmployeePolicyStatus() {
       }
       return res.json();
     },
-    refetchInterval: 10000,
+    refetchInterval: () => (getIsOnline() ? 10000 : false),
   });
 }
 
@@ -2500,7 +2618,7 @@ export function useGetMyWfhRequests(enabled = true) {
       if (!res.ok) throw new Error(data?.message || 'Failed to load your WFH requests');
       return data;
     },
-    refetchInterval: 30000,
+    refetchInterval: () => (getIsOnline() ? 30000 : false),
   });
 }
 
@@ -2514,7 +2632,7 @@ export function useGetMyWfhStatus(enabled = true) {
       if (!res.ok) throw new Error(data?.message || 'Failed to check WFH status');
       return data;
     },
-    refetchInterval: 30000,
+    refetchInterval: () => (getIsOnline() ? 30000 : false),
   });
 }
 
@@ -2564,7 +2682,7 @@ export function useGetCompanyWfhRequests(enabled = true) {
       if (!res.ok) throw new Error(data?.message || 'Failed to load company WFH requests');
       return data;
     },
-    refetchInterval: 20000,
+    refetchInterval: () => (getIsOnline() ? 20000 : false),
   });
 }
 

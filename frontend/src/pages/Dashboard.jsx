@@ -76,6 +76,14 @@ const getInitialModule = () => {
     return pathSegment;
   }
 
+  try {
+    const rawUser = localStorage.getItem('current_user');
+    const parsed = rawUser ? JSON.parse(rawUser) : null;
+    const uid = parsed?.userId || parsed?.id || '';
+    const saved = uid ? localStorage.getItem(`regen_last_module_${uid}`) : null;
+    if (saved) return saved;
+  } catch {}
+
   return 'home';
 };
 
@@ -84,6 +92,15 @@ export default function Dashboard({ userProfile }) {
   const { logout } = useCustomAuth();
   const queryClient = useQueryClient();
   const [activeModule, setActiveModule] = useState(getInitialModule);
+
+  useEffect(() => {
+    try {
+      const uid = userProfile?.userId || userProfile?.id || '';
+      if (uid && activeModule) {
+        localStorage.setItem(`regen_last_module_${uid}`, activeModule);
+      }
+    } catch {}
+  }, [activeModule, userProfile?.userId, userProfile?.id]);
   const isMobile = useIsMobile();
   const [showNotif, setShowNotif] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);

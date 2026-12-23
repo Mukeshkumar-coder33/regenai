@@ -35,8 +35,11 @@ class GeofenceException implements Exception {
 /// work schedules, company roster, and calendar holidays.
 class AttendanceService {
   final http.Client _client;
+  final bool _hasCustomClient;
 
-  AttendanceService({http.Client? client}) : _client = client ?? SharedHttpClient.instance;
+  AttendanceService({http.Client? client})
+      : _client = client ?? SharedHttpClient.instance,
+        _hasCustomClient = client != null;
 
   Future<Map<String, String>> _getHeaders() async {
     final token = await SessionStorage.getToken();
@@ -138,6 +141,7 @@ class AttendanceService {
   }) async {
     final user = await SessionStorage.getUserSession();
     final userId = user?.userId ?? user?.id ?? '';
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/attendance');
     final now = DateTime.now();
@@ -212,6 +216,7 @@ class AttendanceService {
     DateTime? locationTimestamp,
     bool isMock = false,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/attendance/$attendanceId');
     final now = DateTime.now();
@@ -268,6 +273,7 @@ class AttendanceService {
     DateTime? locationTimestamp,
     bool isMock = false,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/attendance/$attendanceId');
     final now = DateTime.now();
@@ -322,6 +328,7 @@ class AttendanceService {
     DateTime? locationTimestamp,
     bool isMock = false,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/attendance/$attendanceId');
     final now = DateTime.now();
@@ -385,6 +392,7 @@ class AttendanceService {
 
   /// Update Work Schedule & Shift Settings (`PUT /api/payroll/settings`)
   Future<WorkScheduleModel> updateWorkSchedule(WorkScheduleModel schedule) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/payroll/settings');
 
@@ -424,6 +432,7 @@ class AttendanceService {
     required String date,
     String? description,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     headers['x-portal-view'] = 'ems';
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/holidays');
@@ -465,6 +474,7 @@ class AttendanceService {
     String? description,
     bool salaryDeduction = false,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     headers['x-portal-view'] = 'ems';
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/holidays');
@@ -505,6 +515,7 @@ class AttendanceService {
 
   /// Delete Company Holiday or Event (`DELETE /api/holidays/:id`)
   Future<bool> deleteHoliday(String id) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     headers['x-portal-view'] = 'ems';
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/holidays/$id');
@@ -575,6 +586,7 @@ class AttendanceService {
     double radius = 5,
     bool enabled = true,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final body = jsonEncode({
       'latitude': latitude,

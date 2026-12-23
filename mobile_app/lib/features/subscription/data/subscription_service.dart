@@ -8,9 +8,11 @@ import 'subscription_model.dart';
 
 class SubscriptionService {
   final http.Client _client;
+  final bool _hasCustomClient;
 
   SubscriptionService({http.Client? client})
-      : _client = client ?? SharedHttpClient.instance;
+      : _client = client ?? SharedHttpClient.instance,
+        _hasCustomClient = client != null;
 
   Future<Map<String, String>> _getHeaders({bool isSuperAdmin = false}) async {
     final token = await SessionStorage.getToken();
@@ -36,6 +38,7 @@ class SubscriptionService {
   }
 
   Future<SubscriptionStateModel> activateTrial() async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final uri = Uri.parse('${AppConfig.activeBaseUrl}/api/subscription/activate-trial');
     final res = await _client
@@ -46,6 +49,7 @@ class SubscriptionService {
   }
 
   Future<Map<String, dynamic>> createOrder(String planCode) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final uri = Uri.parse('${AppConfig.activeBaseUrl}/api/subscription/create-order');
     final res = await _client
@@ -60,6 +64,7 @@ class SubscriptionService {
     required String razorpayPaymentId,
     required String razorpaySignature,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final uri = Uri.parse('${AppConfig.activeBaseUrl}/api/subscription/verify-payment');
     final res = await _client

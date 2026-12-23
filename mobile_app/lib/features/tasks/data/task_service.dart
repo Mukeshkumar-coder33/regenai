@@ -17,8 +17,11 @@ import 'task_model.dart';
 /// - `PUT/DELETE /api/projects/:id`
 class TaskService {
   final http.Client _client;
+  final bool _hasCustomClient;
 
-  TaskService({http.Client? client}) : _client = client ?? SharedHttpClient.instance;
+  TaskService({http.Client? client})
+      : _client = client ?? SharedHttpClient.instance,
+        _hasCustomClient = client != null;
 
   Future<Map<String, String>> _getHeaders({bool isSuperAdmin = false}) async {
     final token = await SessionStorage.getToken();
@@ -54,6 +57,7 @@ class TaskService {
 
   /// 2. Create Task
   Future<TaskModel> createTask(TaskModel task) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/tasks');
 
@@ -76,6 +80,7 @@ class TaskService {
 
   /// 3. Update Task
   Future<TaskModel> updateTask(String id, Map<String, dynamic> updates) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/tasks/$id');
 
@@ -198,6 +203,7 @@ class TaskService {
 
   /// 5. Delete Task
   Future<bool> deleteTask(String id) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/tasks/$id');
 
@@ -228,6 +234,7 @@ class TaskService {
 
   /// 7. Create Project
   Future<ProjectModel> createProject(ProjectModel project) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/projects');
 
@@ -250,6 +257,7 @@ class TaskService {
 
   /// 8. Update Project
   Future<ProjectModel?> updateProject(String id, Map<String, dynamic> updates) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/projects/$id');
 
@@ -272,6 +280,7 @@ class TaskService {
 
   /// 9. Delete Project
   Future<bool> deleteProject(String id) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/projects/$id');
 

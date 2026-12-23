@@ -16,8 +16,11 @@ import 'notification_model.dart';
 /// - `DELETE /api/notifications/:id`
 class NotificationService {
   final http.Client _client;
+  final bool _hasCustomClient;
 
-  NotificationService({http.Client? client}) : _client = client ?? SharedHttpClient.instance;
+  NotificationService({http.Client? client})
+      : _client = client ?? SharedHttpClient.instance,
+        _hasCustomClient = client != null;
 
   Future<Map<String, String>> _getHeaders() async {
     final token = await SessionStorage.getToken();
@@ -55,6 +58,7 @@ class NotificationService {
 
   /// 2. Mark single notification as read
   Future<bool> markAsRead(String id, {String? mongoId}) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/notifications/$id/read');
 
@@ -81,6 +85,7 @@ class NotificationService {
 
   /// 3. Mark all notifications as read
   Future<bool> markAllAsRead(String userId) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/notifications/user/$userId/read-all');
 
@@ -94,6 +99,7 @@ class NotificationService {
 
   /// 4. Clear all notifications
   Future<bool> clearAll(String userId) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     bool success = false;
     try {
@@ -113,6 +119,7 @@ class NotificationService {
 
   /// 5. Delete specific notification
   Future<bool> deleteNotification(String id) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/notifications/$id');
 

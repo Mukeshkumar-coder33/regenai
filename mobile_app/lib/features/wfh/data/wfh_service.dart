@@ -9,9 +9,11 @@ import 'wfh_models.dart';
 
 class WfhService {
   final http.Client _client;
+  final bool _hasCustomClient;
 
   WfhService({http.Client? client})
-      : _client = client ?? SharedHttpClient.instance;
+      : _client = client ?? SharedHttpClient.instance,
+        _hasCustomClient = client != null;
 
   Future<Map<String, String>> _getHeaders() async {
     final token = await SessionStorage.getToken();
@@ -87,6 +89,7 @@ class WfhService {
     required String endDate,
     required String reason,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/wfh/request');
     try {
@@ -119,6 +122,7 @@ class WfhService {
     required String requestedEndDate,
     required String reason,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse(
       '${AppConfig.activeBaseUrl}/api/wfh/$requestId/extension',
@@ -178,6 +182,7 @@ class WfhService {
 
   /// Company: toggle WFH feature enabled/disabled
   Future<bool> updateSettings({required bool enabled}) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/wfh/settings');
     try {
@@ -201,6 +206,7 @@ class WfhService {
 
   /// Company: approve a pending WFH request
   Future<WfhRequestModel> approveRequest(String requestId) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse(
       '${AppConfig.activeBaseUrl}/api/wfh/$requestId/approve',
@@ -226,6 +232,7 @@ class WfhService {
     String requestId, {
     String? rejectionReason,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse(
       '${AppConfig.activeBaseUrl}/api/wfh/$requestId/reject',
@@ -255,6 +262,7 @@ class WfhService {
 
   /// Company: approve a pending WFH extension request
   Future<WfhRequestModel> approveExtension(String requestId) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse(
       '${AppConfig.activeBaseUrl}/api/wfh/$requestId/extension/approve',
@@ -280,6 +288,7 @@ class WfhService {
     String requestId, {
     String? rejectionReason,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse(
       '${AppConfig.activeBaseUrl}/api/wfh/$requestId/extension/reject',

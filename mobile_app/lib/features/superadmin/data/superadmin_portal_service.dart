@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import '../../../app/app_config.dart';
+import '../../../core/network/shared_http_client.dart';
 import '../../../core/storage/session_storage.dart';
 
 class SuperAdminPortalService {
@@ -47,6 +48,7 @@ class SuperAdminPortalService {
   }
 
   Future<Map<String, dynamic>> _deleteJson(String path, [Map<String, dynamic>? body]) async {
+    SharedHttpClient.ensureOnlineForMutation();
     final headers = await _authHeaders();
     final uri = _buildUri(path);
     final res = await http
@@ -201,6 +203,7 @@ class SuperAdminPortalService {
     String planCode,
     Map<String, dynamic> body,
   ) async {
+    SharedHttpClient.ensureOnlineForMutation();
     final headers = await _authHeaders();
     final uri = _buildUri('/api/superadmin/subscriptions/plans/$planCode');
     final res = await http

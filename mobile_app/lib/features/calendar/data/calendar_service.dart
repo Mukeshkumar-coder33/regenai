@@ -9,8 +9,11 @@ import 'holiday_model.dart';
 /// Calendar and Holidays Service connecting with ReGen backend
 class CalendarService {
   final http.Client _client;
+  final bool _hasCustomClient;
 
-  CalendarService({http.Client? client}) : _client = client ?? SharedHttpClient.instance;
+  CalendarService({http.Client? client})
+      : _client = client ?? SharedHttpClient.instance,
+        _hasCustomClient = client != null;
 
   /// Fetch company events & official holidays based on logged-in role
   Future<List<CalendarEventModel>> fetchEvents({
@@ -68,6 +71,7 @@ class CalendarService {
     required UserModel user,
     required CalendarEventModel event,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     try {
       final url = Uri.parse('${AppConfig.activeBaseUrl}/api/holidays');
       final isCompanyEvent = event.category.toLowerCase() == 'event';
@@ -109,6 +113,7 @@ class CalendarService {
     required UserModel user,
     required String eventId,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     try {
       final url = Uri.parse('${AppConfig.activeBaseUrl}/api/holidays/$eventId');
       final response = await _client.delete(

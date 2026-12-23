@@ -716,12 +716,12 @@ app.post('/api/auth/change-password', authLimiter, async (req, res) => {
     if (!user) return res.status(404).json({ message: 'User not found' });
 
     const stored = user.password ? String(user.password) : '';
-    let ok = false;
-    if (stored.startsWith('$2')) {
-      ok = await bcrypt.compare(currentPassword, stored);
-    } else {
-      ok = stored === currentPassword;
+    if (!stored.startsWith('$2')) {
+      return res.status(403).json({
+        message: 'Legacy password format requires a password reset. Please use Forgot Password (OTP) or contact your administrator.',
+      });
     }
+    const ok = await bcrypt.compare(currentPassword, stored);
     if (!ok) return res.status(401).json({ message: 'Invalid current password' });
 
     user.password = await bcrypt.hash(newPassword, 10);
@@ -807,9 +807,12 @@ app.post('/api/auth/reset-link', authLimiter, async (req, res) => {
     if (!admin) return res.status(401).json({ message: 'Invalid admin credentials' });
 
     const adminStored = admin.password ? String(admin.password) : '';
-    const adminOk = adminStored.startsWith('$2')
-      ? await bcrypt.compare(adminPassword, adminStored)
-      : (adminStored === adminPassword);
+    if (!adminStored.startsWith('$2')) {
+      return res.status(403).json({
+        message: 'Legacy admin password format requires a password reset before generating reset links.',
+      });
+    }
+    const adminOk = await bcrypt.compare(adminPassword, adminStored);
     if (!adminOk) return res.status(401).json({ message: 'Invalid admin credentials' });
     if (!['admin', 'owner', 'param'].includes(String(admin.role))) {
       return res.status(403).json({ message: 'Forbidden' });

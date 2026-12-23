@@ -4,6 +4,7 @@ import {
   useGetMessengerContacts,
   useGetMyConversations,
   useGetConversationMessages,
+  useLoadOlderConversationMessages,
   useGetOrCreateConversation,
   useSendDirectMessage,
   useMarkConversationRead,
@@ -13,6 +14,7 @@ import {
 } from '../../hooks/useQueries';
 import { useActor } from '../../hooks/useActor';
 import { useCustomAuth } from '../../hooks/useCustomAuth';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { getSocket } from '../../hooks/useSocket';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
@@ -438,8 +440,47 @@ export default function PrivateChatModule({ userProfile }) {
 
   const myId = toIdText(userProfile?.userId || userProfile?.id || userProfile?.username || '');
   const markedReadRef = useRef(null);
+  const messagesContainerRef = useRef(null);
+  const [hasMoreOlder, setHasMoreOlder] = useState(true);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const { isOnline } = useOnlineStatus();
+  const loadOlderMessages = useLoadOlderConversationMessages();
 
   const { data: rawMessages = EMPTY_ARRAY, error: messagesError, refetch: refetchMessages } = useGetConversationMessages(activeConvoId);
+
+  useEffect(() => {
+    setHasMoreOlder(true);
+    setLoadingOlder(false);
+  }, [activeConvoId]);
+
+  const handleMessagesScroll = useCallback(async () => {
+    const el = messagesContainerRef.current;
+    if (!el || !activeConvoId || !hasMoreOlder || loadingOlder || !isOnline) return;
+    if (el.scrollTop > 80) return;
+    if (!Array.isArray(rawMessages) || rawMessages.length === 0) return;
+    const oldest = rawMessages[0];
+    const beforeIso = oldest?.createdAt || oldest?.timestamp;
+    if (!beforeIso) return;
+
+    setLoadingOlder(true);
+    const prevHeight = el.scrollHeight;
+    const prevTop = el.scrollTop;
+    try {
+      const older = await loadOlderMessages(activeConvoId, new Date(beforeIso).toISOString(), 40);
+      if (!Array.isArray(older) || older.length < 40) {
+        setHasMoreOlder(false);
+      }
+      requestAnimationFrame(() => {
+        if (messagesContainerRef.current) {
+          const delta = messagesContainerRef.current.scrollHeight - prevHeight;
+          if (delta > 0) messagesContainerRef.current.scrollTop = prevTop + delta;
+        }
+      });
+    } catch {
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [activeConvoId, hasMoreOlder, loadingOlder, isOnline, rawMessages, loadOlderMessages]);
 
   const parseKeyJwk = useCallback((raw) => {
     if (!raw) return null;
@@ -820,6 +861,10 @@ export default function PrivateChatModule({ userProfile }) {
   // ─── Send message ──────────────────────────────────────────────
   const handleSend = async (e) => {
     e.preventDefault();
+    if (!isOnline) {
+      toast.error('You are offline. Reconnect to send messages.');
+      return;
+    }
     if ((!content.trim() && files.length === 0) || !activeConvoId) return;
 
     try {
@@ -1440,7 +1485,18 @@ export default function PrivateChatModule({ userProfile }) {
             )}
 
             {/* Messages Scroll Area */}
-            <div className="flex-1 overflow-y-auto p-3 sm:p-5 md:p-6 space-y-3 sm:space-y-4 min-h-0">
+            <div
+              ref={messagesContainerRef}
+              onScroll={handleMessagesScroll}
+              className="flex-1 overflow-y-auto p-3 sm:p-5 md:p-6 space-y-3 sm:space-y-4 min-h-0"
+            >
+              {loadingOlder && (
+                <div className="flex justify-center py-2">
+                  <span className="text-[11px] text-muted-foreground bg-secondary/70 px-3 py-1 rounded-full">
+                    Loading older messages...
+                  </span>
+                </div>
+              )}
               {groupedMessages.map((item, i) => {
                 if (item.type === 'date') {
                   return (

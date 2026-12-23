@@ -3,6 +3,7 @@ import { useCustomAuth } from './useCustomAuth';
 import { Principal } from '@dfinity/principal';
 import { hasUserRole, safeRandomUUID } from '../lib/utils';
 import { apiFetch, resolveMediaUrl } from '../lib/backendConfig';
+import { getActiveCacheScope, getQueryCache } from '../lib/offlineCache';
 
 // Helper to handle BigInt serialization
 const JSON_stringify = (data) => {
@@ -554,10 +555,25 @@ export const createHttpActor = (identity) => {
     getCallerUserProfile: async () => {
       const token = getAuthToken();
       if (!token) return null;
+      const currentUser = localStorage.getItem('current_user');
+      const scope = getActiveCacheScope();
+      const profileCacheKey = JSON.stringify(['currentUserProfile', currentUser, token]);
+
       try {
         const res = await apiFetch(`${API_BASE}/users/me`, { headers: getHeaders() });
-        if (res.status === 401 || res.status === 403) {
-          return null;
+        if (res.status === 401) {
+          const authErr = new Error('Unauthorized');
+          authErr.status = 401;
+          throw authErr;
+        }
+        if (res.status === 403) {
+          if (scope) {
+            const cached = await getQueryCache(scope, profileCacheKey);
+            if (cached?.data) return cached.data;
+          }
+          const forbErr = new Error('Forbidden');
+          forbErr.status = 403;
+          throw forbErr;
         }
         const me = await handleResponse(res);
         if (!me) return null;
@@ -568,25 +584,21 @@ export const createHttpActor = (identity) => {
           salary: me.salary ? BigInt(me.salary) : undefined
         };
       } catch (err) {
+        if (err?.status === 401 || err?.status === 403) {
+          throw err;
+        }
         const msg = String(err?.message || '').toLowerCase();
-        if (msg.includes('invalid session') || msg.includes('token') || msg.includes('unauthorized') || msg.includes('access token required')) {
+        if (msg.includes('invalid session') || msg.includes('unauthorized') || msg.includes('access token required')) {
           throw err;
         }
-        // fallback for legacy paths if not an auth error
-        try {
-          const users = await fetchJson(`${API_BASE}/users`, []);
-          const pid = localStorage.getItem('current_user') || localStorage.getItem('active_sa_id') || (identity?.getPrincipal ? identity.getPrincipal().toText() : '');
-          const user = users.find((u) => u.userId === pid || u.username === pid);
-          if (!user) return null;
-          return {
-            ...user,
-            avatar: normalizeAvatar(user.avatar),
-            role: typeof user.role === 'string' ? { [user.role]: null } : user.role,
-            salary: user.salary ? BigInt(user.salary) : undefined
-          };
-        } catch {
-          throw err;
+        // Temporary backend outage / network timeout: preserve cached profile from IndexedDB
+        if (scope) {
+          const cached = await getQueryCache(scope, profileCacheKey);
+          if (cached?.data) {
+            return cached.data;
+          }
         }
+        throw err;
       }
     },
     saveCallerUserProfile: async (profile) => {
@@ -966,8 +978,12 @@ export const createHttpActor = (identity) => {
         }));
     },
     // Stubs for others
-    getAllMessages: async () => {
-        return fetchJson(`${API_BASE}/messages`, []);
+    getAllMessages: async ({ limit, before } = {}) => {
+        const params = new URLSearchParams();
+        if (limit) params.set('limit', limit);
+        if (before) params.set('before', before);
+        const qs = params.toString();
+        return fetchJson(`${API_BASE}/messages${qs ? '?' + qs : ''}`, []);
     },
     sendMessage: async (message) => {
         const payload = {

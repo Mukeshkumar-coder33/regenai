@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../../app/app_config.dart';
+import '../../../core/network/shared_http_client.dart';
 import '../../../core/storage/session_storage.dart';
 import '../../company/data/company_model.dart';
 
@@ -297,8 +298,11 @@ class EmployeePolicyStatus {
 
 class PolicyService {
   final http.Client _client;
+  final bool _hasCustomClient;
 
-  PolicyService({http.Client? client}) : _client = client ?? http.Client();
+  PolicyService({http.Client? client})
+      : _client = client ?? http.Client(),
+        _hasCustomClient = client != null;
 
   Future<Map<String, String>> _getHeaders() async {
     final token = await SessionStorage.getToken();
@@ -345,6 +349,7 @@ class PolicyService {
 
   /// 2. Employee: Accept a Policy
   Future<bool> acceptPolicy(String policyId) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse(
       '${AppConfig.activeBaseUrl}/api/policies/$policyId/accept',
@@ -362,6 +367,7 @@ class PolicyService {
 
   /// 2b. Employee: Accept All Pending Policies
   Future<bool> acceptAllPendingPolicies(List<String> policyIds) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse(
       '${AppConfig.activeBaseUrl}/api/policies/accept-all',
@@ -383,6 +389,7 @@ class PolicyService {
 
   /// 3. Employee: Decline a Policy with Reason
   Future<bool> declinePolicy(String policyId, String reason) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse(
       '${AppConfig.activeBaseUrl}/api/policies/$policyId/decline',
@@ -424,6 +431,7 @@ class PolicyService {
 
   /// 5. Company Owner: Allow Employee to Work Forward after review
   Future<bool> allowEmployeeWorkForward(String ackId, {String? notes}) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse(
       '${AppConfig.activeBaseUrl}/api/policies/acknowledgments/$ackId/allow',
@@ -451,6 +459,7 @@ class PolicyService {
     String? effectiveDate,
     required List<CompanyPolicyItem> existingPolicies,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/company/$companyId');
 
@@ -488,6 +497,7 @@ class PolicyService {
     required String companyId,
     required Map<String, dynamic> updates,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/company/$companyId');
 
@@ -511,6 +521,7 @@ class PolicyService {
     required String companyId,
     required String gstNumber,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/company/$companyId/gst');
     final res = await _client
@@ -707,6 +718,7 @@ class PolicyService {
     bool requiresAcceptance = true,
     List<PolicySection> sections = const [],
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/policies');
     final res = await _client
@@ -749,6 +761,7 @@ class PolicyService {
     bool requiresAcceptance = true,
     List<PolicySection> sections = const [],
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/policies/$policyId');
     final res = await _client
@@ -782,6 +795,7 @@ class PolicyService {
   /// Company Owner: Publish a policy & notify active employees
   Future<({CompanyPolicyRecord policy, int notifiedCount, String message})>
   publishCompanyPolicy(String policyId, {bool bumpVersion = false}) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse(
       '${AppConfig.activeBaseUrl}/api/policies/$policyId/publish',
@@ -812,6 +826,7 @@ class PolicyService {
 
   /// Company Owner: Delete a policy (resets employee acceptances on backend)
   Future<void> deleteCompanyPolicy(String policyId) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/policies/$policyId');
     final res = await _client.delete(url, headers: headers).timeout(const Duration(seconds: 15));

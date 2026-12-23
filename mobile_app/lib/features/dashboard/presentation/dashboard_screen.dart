@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 
 import '../../../core/navigation/bottom_nav_customizer.dart';
 import '../../../core/navigation/role_menu_registry.dart';
+import '../../../core/network/connectivity_service.dart';
+import '../../../core/storage/local_cache_db.dart';
 import '../../../core/storage/session_storage.dart';
 import '../../../core/theme/celadon_colors.dart';
 import '../../attendance/presentation/attendance_view.dart';
@@ -131,12 +133,31 @@ class _DashboardScreenState extends State<DashboardScreen>
       }
     }
     _bottomNavSlots = List<String>.from(_defaultSlotIds);
-    _loadRoleBottomNavSlots();
+    _loadRoleBottomNavSlots().then((_) => _restoreLastVisitedPage());
+    ConnectivityService.instance.addReconnectListener(_onConnectivityRestored);
     _initRealtimeCommunication(_currentUser);
     unawaited(_verifySessionInBackground());
     if (!_currentUser.isCompanyAdmin && !_currentUser.isSuperAdmin) {
       _checkPolicyStatus();
     }
+  }
+
+  void _onConnectivityRestored() {
+    if (!mounted) return;
+    unawaited(_verifySessionInBackground());
+    if (!_currentUser.isCompanyAdmin && !_currentUser.isSuperAdmin) {
+      unawaited(_checkPolicyStatus());
+    }
+  }
+
+  Future<void> _restoreLastVisitedPage() async {
+    if (DashboardNavigation.pendingTargetPage != null) return;
+    final scope = SessionStorage.buildScopeKey(_currentUser);
+    final savedPage = await SessionStorage.getLastVisitedPage(scope);
+    if (!mounted || savedPage == null || savedPage.isEmpty || savedPage == 'home') {
+      return;
+    }
+    _navigateToPage(savedPage);
   }
 
   @override
@@ -152,6 +173,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    ConnectivityService.instance.removeReconnectListener(_onConnectivityRestored);
     if (DashboardNavigation.navigateToPage == _navigateToPage) {
       DashboardNavigation.navigateToPage = null;
     }
@@ -236,8 +258,32 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   Future<void> _checkPolicyStatus() async {
     setState(() => _isLoadingPolicy = true);
+    final scope = SessionStorage.buildScopeKey(_currentUser);
     try {
       final status = await _policyService.getEmployeePolicyStatus();
+      if (!status.fetchFailed &&
+          !status.hasBlockedPolicy &&
+          status.pendingPolicies.isEmpty &&
+          scope.isNotEmpty) {
+        unawaited(
+          LocalCacheDb.instance.putJson(scope, 'policy_compliant', {'ok': true}),
+        );
+      }
+      if (status.fetchFailed && !ConnectivityService.instance.online && scope.isNotEmpty) {
+        final cached = await LocalCacheDb.instance.getJson(scope, 'policy_compliant');
+        if (cached != null && mounted) {
+          setState(() {
+            _policyStatus = const EmployeePolicyStatus(
+              hasBlockedPolicy: false,
+              blockedPolicies: [],
+              pendingPolicies: [],
+              fetchFailed: false,
+            );
+            _isLoadingPolicy = false;
+          });
+          return;
+        }
+      }
       if (mounted) {
         setState(() {
           _policyStatus = status;
@@ -249,12 +295,18 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
   }
 
+  void _persistLastPage(String pageId) {
+    final scope = SessionStorage.buildScopeKey(_currentUser);
+    unawaited(SessionStorage.saveLastVisitedPage(scope, pageId));
+  }
+
   void _navigateToTab(int index) {
     if (index >= 0 && index < _bottomNavSlots.length) {
       setState(() {
         _currentTabIndex = index;
         _overridePageId = null;
       });
+      _persistLastPage(_bottomNavSlots[index]);
       return;
     }
     setState(() {
@@ -281,6 +333,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (pageId != 'messenger') {
       _messengerInChat = false;
     }
+    _persistLastPage(pageId);
     final slotIdx = _bottomNavSlots.indexOf(pageId);
     if (slotIdx != -1) {
       setState(() {
@@ -599,7 +652,12 @@ class _DashboardScreenState extends State<DashboardScreen>
         currentTabIndex: _currentTabIndex,
         currentPageId: _activePageId,
       ),
-      body: _buildLazyCachedBody(_activePageId),
+      body: Column(
+        children: [
+          const OfflineStatusBanner(),
+          Expanded(child: _buildLazyCachedBody(_activePageId)),
+        ],
+      ),
       bottomNavigationBar:
           (_overridePageId != null ||
               (_activePageId == 'messenger' && _messengerInChat))

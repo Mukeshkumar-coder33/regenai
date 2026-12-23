@@ -204,7 +204,24 @@ export const getAllMessages = async (req, res) => {
     const myId = req.user?.userId || req.user?.id || req.user?.StaffId;
     const filter = { companyId: req.companyId };
     if (myId) filter.deletedFor = { $ne: myId };
-    const msgs = await Message.find(filter).sort({ createdAt: 1 });
+
+    const rawLimit = req.query?.limit ? parseInt(String(req.query.limit), 10) : 0;
+    const before = req.query?.before ? new Date(String(req.query.before)) : null;
+    const hasValidBefore = before && !Number.isNaN(before.getTime());
+
+    if (rawLimit > 0 || hasValidBefore) {
+      const safeLimit = Math.min(Math.max(rawLimit || 50, 1), 200);
+      if (hasValidBefore) {
+        filter.createdAt = { $lt: before };
+      }
+      const msgs = await Message.find(filter)
+        .sort({ createdAt: -1 })
+        .limit(safeLimit)
+        .lean();
+      return res.status(200).json(msgs.reverse());
+    }
+
+    const msgs = await Message.find(filter).sort({ createdAt: 1 }).lean();
     res.status(200).json(msgs);
   } catch (error) {
     res.status(500).json({ message: error.message });

@@ -793,9 +793,12 @@ export const updateUser = async (req, res) => {
     // Verify current password if employee supplied it when changing password
     if (passwordChanged && rawCurrentPassword !== null) {
       const storedHash = existingUser.password ? String(existingUser.password) : '';
-      const ok = storedHash.startsWith('$2')
-        ? await bcrypt.compare(rawCurrentPassword, storedHash)
-        : storedHash === rawCurrentPassword;
+      if (!storedHash.startsWith('$2')) {
+        return res.status(403).json({
+          message: 'Legacy password format requires a password reset. Please use Forgot Password (OTP) or contact your administrator.',
+        });
+      }
+      const ok = await bcrypt.compare(rawCurrentPassword, storedHash);
       if (!ok) {
         return res.status(401).json({ message: 'Current password is incorrect' });
       }

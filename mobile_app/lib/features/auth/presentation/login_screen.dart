@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../app/app_config.dart';
+import '../../../core/network/connectivity_service.dart';
 import '../../../core/theme/celadon_colors.dart';
 import '../../../core/widgets/server_connection_dialog.dart';
 import '../../dashboard/presentation/dashboard_screen.dart';
@@ -71,6 +72,21 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (!_formKey.currentState!.validate()) {
       return;
+    }
+
+    if (!ConnectivityService.instance.online) {
+      final reachable = await ConnectivityService.instance.checkBackendReachability();
+      if (!reachable && mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('Internet connection is required to sign in.'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        return;
+      }
     }
 
     final success = await _authController.login(

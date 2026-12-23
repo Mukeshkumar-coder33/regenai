@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'app/app.dart';
 import 'app/app_config.dart';
+import 'core/network/connectivity_service.dart';
 import 'features/dashboard/presentation/dashboard_navigation.dart';
 import 'features/messenger/data/call_notification_service.dart';
 import 'features/messenger/data/communication_diagnostics.dart';
@@ -16,6 +17,7 @@ void main() async {
     AppConfig.initCustomUrl(autoProbe: false),
   ]);
   unawaited(AppConfig.resolveBestBackend());
+  unawaited(ConnectivityService.instance.initialize());
   // Initialize FCM background handler & notification channels concurrently with frame 1.
   unawaited(FcmPushService.registerBackgroundHandlerEarly());
   unawaited(

@@ -12,8 +12,11 @@ import '../../auth/data/user_model.dart';
 /// and fetching current profile data from the ReGen backend (`/api/users`).
 class ProfileService {
   final http.Client _client;
+  final bool _hasCustomClient;
 
-  ProfileService({http.Client? client}) : _client = client ?? SharedHttpClient.instance;
+  ProfileService({http.Client? client})
+      : _client = client ?? SharedHttpClient.instance,
+        _hasCustomClient = client != null;
 
   /// Fetch full fresh profile from backend
   Future<UserModel> fetchUserProfile(String userId, String token) async {
@@ -80,6 +83,7 @@ class ProfileService {
     String? password,
     String? currentPassword,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/users/$userId');
 
     final Map<String, dynamic> payload = {

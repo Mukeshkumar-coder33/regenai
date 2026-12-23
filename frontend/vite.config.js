@@ -63,7 +63,20 @@ export default defineConfig({
   build: {
     emptyOutDir: true,
     sourcemap: false,
-    minify: 'esbuild'
+    minify: 'esbuild',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('recharts') || id.includes('d3-')) return 'charts-vendor';
+          if (id.includes('three')) return 'three-vendor';
+          if (id.includes('socket.io-client') || id.includes('engine.io-client')) return 'socket-vendor';
+          if (id.includes('@tanstack')) return 'query-vendor';
+          if (id.includes('lucide-react')) return 'icons-vendor';
+          if (id.includes('@radix-ui')) return 'radix-vendor';
+        }
+      }
+    }
   },
 
   css: {

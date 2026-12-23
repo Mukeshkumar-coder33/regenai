@@ -19,8 +19,11 @@ class SalesService {
 
   static SalesSettings? cachedSettings;
   final http.Client _client;
+  final bool _hasCustomClient;
 
-  SalesService({http.Client? client}) : _client = client ?? SharedHttpClient.instance;
+  SalesService({http.Client? client})
+      : _client = client ?? SharedHttpClient.instance,
+        _hasCustomClient = client != null;
 
   Future<Map<String, String>> _getHeaders() async {
     final token = await SessionStorage.getToken();
@@ -53,6 +56,7 @@ class SalesService {
     bool? enabled,
     bool? allowEmployeeEdit,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final uri = Uri.parse('${AppConfig.activeBaseUrl}/api/company/settings/sales');
     final body = <String, dynamic>{};
@@ -90,6 +94,7 @@ class SalesService {
     required String customerAddress,
     String? salesDate,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final uri = Uri.parse('${AppConfig.activeBaseUrl}/api/sales');
     final idempotencyKey =
@@ -126,6 +131,7 @@ class SalesService {
     required String customerAddress,
     String? salesDate,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final uri = Uri.parse('${AppConfig.activeBaseUrl}/api/sales/$id');
     final res = await _client

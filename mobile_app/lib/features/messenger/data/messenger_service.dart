@@ -1,7 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import '../../../app/app_config.dart';
+import '../../../core/network/connectivity_service.dart';
+import '../../../core/network/shared_http_client.dart';
+import '../../../core/storage/local_cache_db.dart';
 import '../../../core/storage/session_storage.dart';
 import '../../auth/data/user_model.dart';
 import 'messenger_model.dart';
@@ -10,6 +14,7 @@ import 'messenger_model.dart';
 /// and `/api/notifications` endpoints with strict role-based scoping.
 class MessengerService {
   final http.Client _client;
+  final bool _hasCustomClient;
   static final Map<String, Map<String, String>> _convoKeysCache = {};
 
   /// Purges in-memory keys cache across user logout and role switching
@@ -20,13 +25,50 @@ class MessengerService {
   Map<String, String>? getCachedKeys(String conversationId) =>
       _convoKeysCache[conversationId];
 
-  void cacheKeys(String conversationId, Map<String, String> keys) {
-    if (conversationId.isEmpty) return;
+  void cacheKeys(String conversationId, Map<String, String> keys, {UserModel? user}) {
+    if (conversationId.isEmpty || keys.isEmpty) return;
     final existing = _convoKeysCache.putIfAbsent(conversationId, () => {});
     existing.addAll(keys);
+    final mergedSnapshot = Map<String, String>.from(existing);
+    unawaited(() async {
+      final scopeKey = user != null
+          ? SessionStorage.buildScopeKey(user)
+          : await SessionStorage.getCurrentScopeKey();
+      if (scopeKey.isNotEmpty) {
+        await LocalCacheDb.instance.putJson(
+          scopeKey,
+          'dm_keys_$conversationId',
+          mergedSnapshot,
+        );
+      }
+    }());
   }
 
-  MessengerService({http.Client? client}) : _client = client ?? http.Client();
+  Future<Map<String, String>> getPersistedKeys({
+    required UserModel user,
+    required String conversationId,
+  }) async {
+    final mem = _convoKeysCache[conversationId];
+    if (mem != null && mem.isNotEmpty) return Map<String, String>.from(mem);
+    final scopeKey = SessionStorage.buildScopeKey(user);
+    if (scopeKey.isEmpty || conversationId.isEmpty) return const {};
+    final snap = await LocalCacheDb.instance.getJson(scopeKey, 'dm_keys_$conversationId');
+    if (snap?.data is Map) {
+      final restored = <String, String>{};
+      (snap!.data as Map).forEach((k, v) {
+        if (v != null) restored[k.toString()] = v.toString();
+      });
+      if (restored.isNotEmpty) {
+        _convoKeysCache.putIfAbsent(conversationId, () => {}).addAll(restored);
+      }
+      return restored;
+    }
+    return const {};
+  }
+
+  MessengerService({http.Client? client})
+      : _client = client ?? http.Client(),
+        _hasCustomClient = client != null;
 
   Future<Map<String, String>> _getHeaders({required UserModel user}) async {
     final storedToken = await SessionStorage.getToken();
@@ -44,12 +86,35 @@ class MessengerService {
   /// - Super Admin: active company owners/admins across the platform
   /// - Company Admin/Owner: own-company employees + platform Super Admin
   /// - Employee: own-company employees + own company owner/admin
+  Future<List<MessengerContactModel>> getCachedAuthorizedContacts({
+    required UserModel user,
+    String query = '',
+  }) async {
+    final scopeKey = SessionStorage.buildScopeKey(user);
+    if (scopeKey.isEmpty) return [];
+    final cacheKey = 'dm_contacts_${query.trim().toLowerCase()}';
+    final snap = await LocalCacheDb.instance.getJson(scopeKey, cacheKey);
+    if (snap?.data is List) {
+      return (snap!.data as List)
+          .whereType<Map<String, dynamic>>()
+          .map(MessengerContactModel.fromJson)
+          .toList();
+    }
+    return [];
+  }
+
   Future<List<MessengerContactModel>> getAuthorizedContacts({
     required UserModel user,
     String query = '',
   }) async {
-    final headers = await _getHeaders(user: user);
+    final scopeKey = SessionStorage.buildScopeKey(user);
     final trimmed = query.trim();
+    final cacheKey = 'dm_contacts_${trimmed.toLowerCase()}';
+    if (!ConnectivityService.instance.online && scopeKey.isNotEmpty) {
+      return getCachedAuthorizedContacts(user: user, query: trimmed);
+    }
+
+    final headers = await _getHeaders(user: user);
     final qs = trimmed.isNotEmpty ? '?q=${Uri.encodeQueryComponent(trimmed)}' : '';
     final dmContactsUrl = Uri.parse('${AppConfig.activeBaseUrl}/api/dm/contacts$qs');
 
@@ -58,33 +123,73 @@ class MessengerService {
       if (res.statusCode == 200) {
         final raw = jsonDecode(res.body);
         if (raw is List) {
-          return raw
-              .whereType<Map<String, dynamic>>()
-              .map(MessengerContactModel.fromJson)
-              .toList();
+          final maps = raw.whereType<Map<String, dynamic>>().toList();
+          if (scopeKey.isNotEmpty) {
+            unawaited(LocalCacheDb.instance.putJson(scopeKey, cacheKey, maps));
+          }
+          return maps.map(MessengerContactModel.fromJson).toList();
         }
       }
       return [];
     } catch (_) {
+      if (scopeKey.isNotEmpty) {
+        return getCachedAuthorizedContacts(user: user, query: trimmed);
+      }
       return [];
     }
   }
 
-  /// Fetch Team Chat messages (`GET /api/messages`)
-  Future<List<TeamMessageModel>> getTeamMessages({required UserModel user}) async {
+  /// Read cached Team Chat messages from SQLite immediately.
+  Future<List<TeamMessageModel>> getCachedTeamMessages({
+    required UserModel user,
+    int limit = 50,
+    int? beforeMs,
+  }) async {
+    final scopeKey = SessionStorage.buildScopeKey(user);
+    if (scopeKey.isEmpty) return [];
+    final rows = await LocalCacheDb.instance.getTeamMessages(
+      scopeKey,
+      limit: limit,
+      beforeMs: beforeMs,
+    );
+    return rows.map(TeamMessageModel.fromJson).toList();
+  }
+
+  /// Fetch Team Chat messages (`GET /api/messages`) preserving original signature.
+  Future<List<TeamMessageModel>> getTeamMessages({required UserModel user}) =>
+      getTeamMessagesPaginated(user: user, limit: 50);
+
+  /// Fetch Team Chat messages (`GET /api/messages`) with optional pagination.
+  Future<List<TeamMessageModel>> getTeamMessagesPaginated({
+    required UserModel user,
+    int limit = 50,
+    String? before,
+  }) async {
+    final scopeKey = SessionStorage.buildScopeKey(user);
+    if (!ConnectivityService.instance.online && scopeKey.isNotEmpty) {
+      return getCachedTeamMessages(user: user, limit: limit);
+    }
+
     final headers = await _getHeaders(user: user);
-    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/messages');
+    final query = <String, String>{'limit': '$limit'};
+    if (before != null && before.isNotEmpty) query['before'] = before;
+    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/messages')
+        .replace(queryParameters: query);
     try {
       final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) {
         final list = jsonDecode(res.body) as List<dynamic>;
-        return list
-            .whereType<Map<String, dynamic>>()
-            .map(TeamMessageModel.fromJson)
-            .toList();
+        final maps = list.whereType<Map<String, dynamic>>().toList();
+        if (scopeKey.isNotEmpty && maps.isNotEmpty) {
+          unawaited(LocalCacheDb.instance.upsertTeamMessages(scopeKey, maps));
+        }
+        return maps.map(TeamMessageModel.fromJson).toList();
       }
       return [];
     } catch (_) {
+      if (scopeKey.isNotEmpty) {
+        return getCachedTeamMessages(user: user, limit: limit);
+      }
       return [];
     }
   }
@@ -98,6 +203,7 @@ class MessengerService {
     List<Map<String, dynamic>>? attachments,
     String? clientMessageId,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders(user: user);
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/messages');
     _teamMsgSeq = (_teamMsgSeq + 1) & 0xFFFF;
@@ -169,8 +275,40 @@ class MessengerService {
     }
   }
 
+  /// Read cached 1:1 and Group conversations from SQLite immediately.
+  Future<List<DmConversationModel>> getCachedConversations({
+    required UserModel user,
+  }) async {
+    final scopeKey = SessionStorage.buildScopeKey(user);
+    if (scopeKey.isEmpty) return [];
+    final rows = await LocalCacheDb.instance.getConversations(scopeKey);
+    final myId = user.userId.isNotEmpty ? user.userId : user.id;
+    final myIdentities = [user.userId, user.id, user.username];
+    final sortedRows = List<Map<String, dynamic>>.from(rows)
+      ..sort((a, b) {
+        final ta = DateTime.tryParse((a['updatedAt'] ?? '').toString()) ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        final tb = DateTime.tryParse((b['updatedAt'] ?? '').toString()) ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        return tb.compareTo(ta);
+      });
+    final convos = sortedRows
+        .map((item) => DmConversationModel.fromJson(
+              item,
+              currentUserId: myId,
+              currentIdentities: myIdentities,
+            ))
+        .toList();
+    return convos;
+  }
+
   /// Fetch my 1:1 and Group conversations (`GET /api/dm/conversations`)
   Future<List<DmConversationModel>> getConversations({required UserModel user}) async {
+    final scopeKey = SessionStorage.buildScopeKey(user);
+    if (!ConnectivityService.instance.online && scopeKey.isNotEmpty) {
+      return getCachedConversations(user: user);
+    }
+
     final headers = await _getHeaders(user: user);
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/dm/conversations');
     final myId = user.userId.isNotEmpty ? user.userId : user.id;
@@ -181,19 +319,22 @@ class MessengerService {
         final list = raw is List
             ? raw
             : (raw is Map && raw['conversations'] is List ? raw['conversations'] as List : []);
-        for (final item in list.whereType<Map<String, dynamic>>()) {
+        final maps = list.whereType<Map<String, dynamic>>().toList();
+        for (final item in maps) {
           final cId = (item['_id'] ?? item['id'] ?? item['conversationId'] ?? '').toString();
           if (cId.isNotEmpty && item['publicKeys'] is Map) {
             final kMap = <String, String>{};
             (item['publicKeys'] as Map).forEach((k, v) {
               if (v != null) kMap[k.toString()] = v.toString();
             });
-            cacheKeys(cId, kMap);
+            cacheKeys(cId, kMap, user: user);
           }
         }
+        if (scopeKey.isNotEmpty) {
+          unawaited(LocalCacheDb.instance.replaceConversations(scopeKey, maps));
+        }
         final myIdentities = [user.userId, user.id, user.username];
-        return list
-            .whereType<Map<String, dynamic>>()
+        return maps
             .map((item) => DmConversationModel.fromJson(
                   item,
                   currentUserId: myId,
@@ -203,6 +344,9 @@ class MessengerService {
       }
       return [];
     } catch (_) {
+      if (scopeKey.isNotEmpty) {
+        return getCachedConversations(user: user);
+      }
       return [];
     }
   }
@@ -274,14 +418,59 @@ class MessengerService {
     }
   }
 
-  /// Fetch messages in a 1:1 or Group conversation (`GET /api/dm/conversations/:id/messages`)
+  /// Read cached DM messages from SQLite immediately.
+  Future<List<DirectMessageModel>> getCachedDirectMessages({
+    required UserModel user,
+    required String conversationId,
+    int limit = 40,
+    int? beforeMs,
+  }) async {
+    final scopeKey = SessionStorage.buildScopeKey(user);
+    if (scopeKey.isEmpty || conversationId.isEmpty) return [];
+    final rows = await LocalCacheDb.instance.getDmMessages(
+      scopeKey,
+      conversationId,
+      limit: limit,
+      beforeMs: beforeMs,
+    );
+    return rows.map(DirectMessageModel.fromJson).toList();
+  }
+
+  /// Fetch DM messages (`GET /api/dm/conversations/:id/messages`) preserving original signature.
   Future<List<DirectMessageModel>> getDirectMessages({
     required UserModel user,
     required String conversationId,
+  }) =>
+      getDirectMessagesPaginated(
+        user: user,
+        conversationId: conversationId,
+        limit: 40,
+      );
+
+  /// Fetch paginated messages in a 1:1 or Group conversation (`GET /api/dm/conversations/:id/messages`)
+  Future<List<DirectMessageModel>> getDirectMessagesPaginated({
+    required UserModel user,
+    required String conversationId,
+    int limit = 40,
+    String? before,
   }) async {
+    final scopeKey = SessionStorage.buildScopeKey(user);
+    if (!ConnectivityService.instance.online && scopeKey.isNotEmpty) {
+      final beforeMs = before != null ? DateTime.tryParse(before)?.millisecondsSinceEpoch : null;
+      return getCachedDirectMessages(
+        user: user,
+        conversationId: conversationId,
+        limit: limit,
+        beforeMs: beforeMs,
+      );
+    }
+
     final headers = await _getHeaders(user: user);
     headers['x-skip-auto-read'] = '1';
-    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/dm/conversations/$conversationId/messages');
+    final query = <String, String>{'limit': '$limit'};
+    if (before != null && before.isNotEmpty) query['before'] = before;
+    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/dm/conversations/$conversationId/messages')
+        .replace(queryParameters: query);
     try {
       final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) {
@@ -292,20 +481,30 @@ class MessengerService {
             decoded.forEach((k, v) {
               if (v != null) keys[k.toString()] = v.toString();
             });
-            cacheKeys(conversationId, keys);
+            cacheKeys(conversationId, keys, user: user);
           } catch (_) {}
         }
         final raw = jsonDecode(res.body);
         final list = raw is List
             ? raw
             : (raw is Map && raw['messages'] is List ? raw['messages'] as List : []);
-        return list
-            .whereType<Map<String, dynamic>>()
-            .map(DirectMessageModel.fromJson)
-            .toList();
+        final maps = list.whereType<Map<String, dynamic>>().toList();
+        if (scopeKey.isNotEmpty && maps.isNotEmpty) {
+          unawaited(LocalCacheDb.instance.upsertDmMessages(scopeKey, conversationId, maps));
+        }
+        return maps.map(DirectMessageModel.fromJson).toList();
       }
       return [];
     } catch (_) {
+      if (scopeKey.isNotEmpty) {
+        final beforeMs = before != null ? DateTime.tryParse(before)?.millisecondsSinceEpoch : null;
+        return getCachedDirectMessages(
+          user: user,
+          conversationId: conversationId,
+          limit: limit,
+          beforeMs: beforeMs,
+        );
+      }
       return [];
     }
   }
@@ -318,6 +517,7 @@ class MessengerService {
     required String fileName,
     required String mimeType,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final storedToken = await SessionStorage.getToken();
     final token = user.token.isNotEmpty ? user.token : (storedToken ?? '');
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/dm/upload');
@@ -365,6 +565,7 @@ class MessengerService {
     String iv = '',
     List<Map<String, dynamic>>? attachments,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders(user: user);
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/dm/conversations/$conversationId/messages');
     final msgId = 'dm-${DateTime.now().millisecondsSinceEpoch}';

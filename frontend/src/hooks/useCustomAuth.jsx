@@ -8,6 +8,7 @@ import {
   initBackendConfig,
   isSessionValidForCurrentEnvironment,
 } from '../lib/backendConfig';
+import { clearAllOfflineCaches } from '../lib/offlineCache';
 
 const CustomAuthContext = createContext(undefined);
 
@@ -35,29 +36,38 @@ export const CustomAuthProvider = ({ children }) => {
 
       if (token && currentUsername && envValid) {
         let serverSessionValid = false;
+        let explicitlyUnauthorized = false;
         try {
-          if (getActiveBackendMode() === 'local') {
+          if (getActiveBackendMode() === 'local' && navigator.onLine !== false) {
             const healthRes = await apiFetch('/api/health', { cache: 'no-store' });
             const healthData = await healthRes.json().catch(() => ({}));
-            if (!healthRes.ok || healthData?.authServerReachable === false) {
+            if (healthRes.ok && healthData?.authServerReachable === false) {
               clearEnvironmentAuthSession();
+              void clearAllOfflineCaches();
               setIdentity(null);
               setIsAuthenticated(false);
               setIsLoggingIn(false);
               return;
             }
           }
-          const meRes = await apiFetch('/api/users/me', {
-            headers: { Authorization: `Bearer ${token}` },
-            cache: 'no-store',
-          });
-          serverSessionValid = meRes.ok;
+          if (navigator.onLine === false) {
+            serverSessionValid = true;
+          } else {
+            const meRes = await apiFetch('/api/users/me', {
+              headers: { Authorization: `Bearer ${token}` },
+              cache: 'no-store',
+            });
+            serverSessionValid = meRes.ok;
+            explicitlyUnauthorized = meRes.status === 401 || meRes.status === 403;
+          }
         } catch {
-          serverSessionValid = false;
+          // Network/offline error: preserve existing session for offline read-only viewing
+          serverSessionValid = true;
         }
 
-        if (!serverSessionValid) {
+        if (!serverSessionValid && explicitlyUnauthorized) {
           clearEnvironmentAuthSession();
+          void clearAllOfflineCaches();
           setIdentity(null);
           setIsAuthenticated(false);
           setIsLoggingIn(false);
@@ -233,6 +243,7 @@ export const CustomAuthProvider = ({ children }) => {
       }
     } catch (_) {}
     clearEnvironmentAuthSession();
+    void clearAllOfflineCaches();
     try { sessionStorage.clear(); } catch (_) {}
     setIdentity(null);
     setIsAuthenticated(false);

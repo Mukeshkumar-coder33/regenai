@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
+import '../../../core/network/connectivity_service.dart';
 import '../../../core/theme/celadon_colors.dart';
 import '../../../core/utils/json_normalizer.dart';
 import '../../../core/widgets/regen_page_header.dart';
@@ -75,6 +76,8 @@ class _MessengerViewState extends State<MessengerView>
   bool _isLoadingSupportDirectory = false;
   String? _supportDirectoryError;
   bool _isLoadingDm = false;
+  bool _isLoadingOlderDm = false;
+  bool _hasMoreDmMessages = true;
   SecretKey? _activeSharedKey;
   bool _e2eActive = false;
 
@@ -138,6 +141,13 @@ class _MessengerViewState extends State<MessengerView>
     if (!_scrollController.hasClients) return;
     final max = _scrollController.position.maxScrollExtent;
     final current = _scrollController.position.pixels;
+    if (current <= 100 &&
+        _activeConversation != null &&
+        _hasMoreDmMessages &&
+        !_isLoadingOlderDm &&
+        !_isLoadingDm) {
+      unawaited(_loadOlderDmMessages());
+    }
     final atBottom = (max - current) <= 60;
     if (atBottom != _isAtBottom) {
       setState(() {
@@ -732,8 +742,90 @@ class _MessengerViewState extends State<MessengerView>
     }
   }
 
+  Future<void> _loadOlderDmMessages() async {
+    final conv = _activeConversation;
+    if (conv == null || _isLoadingOlderDm || !_hasMoreDmMessages) return;
+    final currentMsgs = _directMessages
+        .where((m) => m.conversationId == conv.conversationId)
+        .toList();
+    if (currentMsgs.isEmpty) return;
+
+    setState(() => _isLoadingOlderDm = true);
+    final prevMaxExtent =
+        _scrollController.hasClients ? _scrollController.position.maxScrollExtent : 0.0;
+    final prevOffset =
+        _scrollController.hasClients ? _scrollController.position.pixels : 0.0;
+
+    try {
+      final oldest = currentMsgs.first;
+      final beforeIso = oldest.timestamp;
+      if (beforeIso.isEmpty) return;
+      final olderRaw = await _messengerService.getDirectMessagesPaginated(
+        user: widget.user,
+        conversationId: conv.conversationId,
+        limit: 40,
+        before: beforeIso,
+      );
+      if (!mounted || _activeConversation?.conversationId != conv.conversationId) return;
+      if (olderRaw.length < 40) {
+        _hasMoreDmMessages = false;
+      }
+      if (olderRaw.isNotEmpty) {
+        final decrypted = await _decryptMessageList(olderRaw, _activeSharedKey);
+        if (!mounted || _activeConversation?.conversationId != conv.conversationId) return;
+        setState(() {
+          _directMessages = _mergeDirectMessages(_directMessages, decrypted);
+        });
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_scrollController.hasClients) {
+            final newMaxExtent = _scrollController.position.maxScrollExtent;
+            final delta = newMaxExtent - prevMaxExtent;
+            if (delta > 0) {
+              _scrollController.jumpTo(prevOffset + delta);
+            }
+          }
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _isLoadingOlderDm = false);
+    }
+  }
+
   Future<void> _loadMessengerData() async {
-    setState(() => _isLoading = true);
+    // Immediately hydrate cached conversations & team messages from SQLite
+    try {
+      final cachedResults = await Future.wait([
+        _showTeamChannelTab
+            ? _messengerService.getCachedTeamMessages(user: widget.user, limit: 50)
+            : Future.value(<TeamMessageModel>[]),
+        _messengerService.getCachedConversations(user: widget.user),
+        _messengerService.getCachedAuthorizedContacts(user: widget.user),
+      ]);
+      if (mounted &&
+          ((cachedResults[0] as List).isNotEmpty ||
+              (cachedResults[1] as List).isNotEmpty ||
+              (cachedResults[2] as List).isNotEmpty)) {
+        setState(() {
+          if ((cachedResults[0] as List).isNotEmpty) {
+            _teamMessages = cachedResults[0] as List<TeamMessageModel>;
+          }
+          if ((cachedResults[1] as List).isNotEmpty) {
+            _conversations = cachedResults[1] as List<DmConversationModel>;
+          }
+          if ((cachedResults[2] as List).isNotEmpty) {
+            _contacts = (cachedResults[2] as List<MessengerContactModel>)
+                .where((c) => c.userId != _myUserId)
+                .toList();
+          }
+          _isLoading = false;
+        });
+      } else {
+        setState(() => _isLoading = true);
+      }
+    } catch (_) {
+      setState(() => _isLoading = true);
+    }
+
     try {
       final results = await Future.wait([
         _showTeamChannelTab
@@ -744,8 +836,14 @@ class _MessengerViewState extends State<MessengerView>
       ]);
       if (!mounted) return;
       setState(() {
-        _teamMessages = results[0] as List<TeamMessageModel>;
-        _conversations = results[1] as List<DmConversationModel>;
+        final fetchedTeam = results[0] as List<TeamMessageModel>;
+        final fetchedConvos = results[1] as List<DmConversationModel>;
+        if (fetchedTeam.isNotEmpty || ConnectivityService.instance.online) {
+          _teamMessages = _mergeTeamMessages(_teamMessages, fetchedTeam);
+        }
+        if (fetchedConvos.isNotEmpty || ConnectivityService.instance.online) {
+          _conversations = fetchedConvos;
+        }
         _contacts = results[2] as List<MessengerContactModel>;
         _isLoading = false;
       });
@@ -1043,6 +1141,18 @@ class _MessengerViewState extends State<MessengerView>
     }
 
     try {
+      final persistedKeys = await _messengerService.getPersistedKeys(
+        user: widget.user,
+        conversationId: conv.conversationId,
+      );
+      if (persistedKeys.isNotEmpty) {
+        final mergedKeys = Map<String, String>.from(persistedKeys)..addAll(conv.publicKeys);
+        conv = conv.copyWith(publicKeys: mergedKeys);
+        if (mounted && _activeConversation?.conversationId == conv.conversationId) {
+          _activeConversation = conv;
+        }
+      }
+
       String? activeLocalPub;
       // 1. First check if server has our persistent keypair for this conversation
       final serverMyKey = await _messengerService.getUserConversationKey(
@@ -1256,14 +1366,37 @@ class _MessengerViewState extends State<MessengerView>
       _e2eActive = false;
       _isAtBottom = true;
       _unreadBelowCount = 0;
+      _hasMoreDmMessages = true;
+      _isLoadingOlderDm = false;
     });
     _notifyChatState();
 
     await _setupE2eForConversation(conv);
+
+    // Immediately show cached messages from SQLite if available
+    final cachedRaw = await _messengerService.getCachedDirectMessages(
+      user: widget.user,
+      conversationId: conv.conversationId,
+      limit: 40,
+    );
+    if (cachedRaw.isNotEmpty && mounted && _activeConversation?.conversationId == conv.conversationId) {
+      final cachedDecrypted = await _decryptMessageList(cachedRaw, _activeSharedKey);
+      if (mounted && _activeConversation?.conversationId == conv.conversationId) {
+        setState(() {
+          _directMessages = _mergeDirectMessages(_directMessages, cachedDecrypted);
+          _isLoadingDm = false;
+        });
+        _scrollToBottom();
+      }
+    }
+
     final rawMsgs = await _messengerService.getDirectMessages(
       user: widget.user,
       conversationId: conv.conversationId,
     );
+    if (rawMsgs.length < 40) {
+      _hasMoreDmMessages = false;
+    }
 
     final freshKeys = _messengerService.getCachedKeys(conv.conversationId);
     if (freshKeys != null && freshKeys.isNotEmpty) {
@@ -1292,6 +1425,7 @@ class _MessengerViewState extends State<MessengerView>
   }
 
   Future<void> _handleSendText({String? overrideText}) async {
+    if (!OfflineGuard.ensureOnline(context, actionLabel: 'send messages')) return;
     final text = (overrideText ?? _messageController.text).trim();
     if (text.isEmpty || _isSending) return;
 

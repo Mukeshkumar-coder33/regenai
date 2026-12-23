@@ -1,8 +1,12 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../app/app_config.dart';
 import '../../features/auth/data/user_model.dart';
+import 'local_cache_db.dart';
 
 /// Result of non-blocking background token verification.
 class SessionValidationResult {
@@ -24,13 +28,38 @@ class SessionStorage {
   static const String _userSessionKey = 'regen_user_session';
   static const String _sessionServerKey = 'regen_session_server_url';
   static const String _sessionEnvKey = 'regen_session_env';
+  static const String _lastPagePrefix = 'regen_last_page_';
+
+  static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
+  static bool get _useSecureStorage =>
+      !kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST');
 
   static String _currentEnvLabel() =>
       AppConfig.isCurrentlyUsingLocal ? 'local' : 'company';
 
+  /// Builds a strict user+company+environment isolation key for local caches.
+  static String buildScopeKey(UserModel? user) {
+    if (user == null) return '';
+    final env = _currentEnvLabel();
+    final company = (user.companyId ?? 'global').trim();
+    final uid = user.id.trim();
+    if (uid.isEmpty) return '';
+    return '${env}_${company}_$uid';
+  }
+
+  static Future<String> getCurrentScopeKey() async {
+    final user = await getUserSession();
+    return buildScopeKey(user);
+  }
+
   /// Saves the authenticated user, token, and the backend server URL & environment that issued it.
   static Future<void> saveSession(UserModel user, {String? serverUrl}) async {
     final prefs = await SharedPreferences.getInstance();
+    if (_useSecureStorage) {
+      try {
+        await _secureStorage.write(key: _tokenKey, value: user.token);
+      } catch (_) {}
+    }
     await prefs.setString(_tokenKey, user.token);
     await prefs.setString(_userSessionKey, jsonEncode(user.toJson()));
     final normalizedServer = AppConfig.normalizeServerUrl(serverUrl ?? AppConfig.activeBaseUrl);
@@ -74,6 +103,16 @@ class SessionStorage {
 
   /// Retrieves only the JWT token for network headers
   static Future<String?> getToken() async {
+    if (_useSecureStorage) {
+      try {
+        final secureToken = await _secureStorage.read(key: _tokenKey);
+        if (secureToken != null && secureToken.isNotEmpty) {
+          return secureToken;
+        }
+      } catch (_) {
+        // Fallback to SharedPreferences
+      }
+    }
     final prefs = await SharedPreferences.getInstance();
     return prefs.getString(_tokenKey);
   }
@@ -126,8 +165,11 @@ class SessionStorage {
         if (response.statusCode == 200) {
           return const SessionValidationResult(valid: true, unauthorized: false);
         }
-        if (response.statusCode == 401 || response.statusCode == 403) {
+        if (response.statusCode == 401) {
           return const SessionValidationResult(valid: false, unauthorized: true);
+        }
+        if (response.statusCode == 403) {
+          return const SessionValidationResult(valid: false, unauthorized: false);
         }
         return const SessionValidationResult(valid: false, unauthorized: false);
       } finally {
@@ -149,13 +191,31 @@ class SessionStorage {
     return res.valid;
   }
 
-  /// Clears stored credentials on logout or environment switch
+  static Future<void> saveLastVisitedPage(String scopeKey, String pageId) async {
+    if (scopeKey.isEmpty || pageId.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('$_lastPagePrefix$scopeKey', pageId);
+  }
+
+  static Future<String?> getLastVisitedPage(String scopeKey) async {
+    if (scopeKey.isEmpty) return null;
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString('$_lastPagePrefix$scopeKey');
+  }
+
+  /// Clears stored credentials and local caches on logout or environment switch
   static Future<void> clearSession() async {
     final prefs = await SharedPreferences.getInstance();
+    if (_useSecureStorage) {
+      try {
+        await _secureStorage.delete(key: _tokenKey);
+      } catch (_) {}
+    }
     await prefs.remove(_tokenKey);
     await prefs.remove(_userSessionKey);
     await prefs.remove(_sessionServerKey);
     await prefs.remove(_sessionEnvKey);
+    await LocalCacheDb.instance.clearAll();
   }
 }
 

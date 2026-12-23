@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
+import '../../../core/network/connectivity_service.dart';
 import '../../../core/network/shared_http_client.dart';
 import '../../../app/app_config.dart';
+import '../../../core/storage/local_cache_db.dart';
 import '../../../core/storage/session_storage.dart';
 import '../../attendance/data/attendance_model.dart';
 import '../../auth/data/auth_service.dart';
@@ -17,8 +20,72 @@ import 'leave_model.dart';
 /// using authenticated requests with Bearer tokens.
 class DashboardService {
   final http.Client _client;
+  final bool _hasCustomClient;
 
-  DashboardService({http.Client? client}) : _client = client ?? SharedHttpClient.instance;
+  DashboardService({http.Client? client})
+      : _client = client ?? SharedHttpClient.instance,
+        _hasCustomClient = client != null;
+
+  Future<List<T>> _fetchListCached<T>(
+    String path,
+    String cacheKey,
+    T Function(Map<String, dynamic>) fromJson,
+    String errorPrefix, {
+    bool isSuperAdmin = false,
+  }) async {
+    final scopeKey = _hasCustomClient ? '' : await SessionStorage.getCurrentScopeKey();
+    final scopedCacheKey = isSuperAdmin ? 'sa_$cacheKey' : cacheKey;
+
+    if (!_hasCustomClient && !ConnectivityService.instance.online && scopeKey.isNotEmpty) {
+      final snap = await LocalCacheDb.instance.getJson(scopeKey, scopedCacheKey);
+      if (snap != null && snap.data is List) {
+        return (snap.data as List)
+            .whereType<Map<String, dynamic>>()
+            .map(fromJson)
+            .toList();
+      }
+    }
+
+    final headers = await _getHeaders(isSuperAdmin: isSuperAdmin);
+    final url = Uri.parse('${AppConfig.activeBaseUrl}$path');
+
+    try {
+      final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 12));
+      if (!_hasCustomClient) ConnectivityService.instance.reportNetworkResult(true);
+      if (res.statusCode == 200) {
+        final List<dynamic> data = jsonDecode(res.body) as List<dynamic>;
+        if (!_hasCustomClient && scopeKey.isNotEmpty) {
+          unawaited(LocalCacheDb.instance.putJson(scopeKey, scopedCacheKey, data));
+        }
+        return data.map((json) => fromJson(json as Map<String, dynamic>)).toList();
+      }
+      throw _httpError(res, errorPrefix);
+    } on SocketException {
+      if (!_hasCustomClient) ConnectivityService.instance.reportNetworkResult(false);
+      if (scopeKey.isNotEmpty) {
+        final snap = await LocalCacheDb.instance.getJson(scopeKey, scopedCacheKey);
+        if (snap != null && snap.data is List) {
+          return (snap.data as List)
+              .whereType<Map<String, dynamic>>()
+              .map(fromJson)
+              .toList();
+        }
+      }
+      throw const AuthException(message: 'Server connection unreachable', statusCode: 0);
+    } on TimeoutException {
+      if (!_hasCustomClient) ConnectivityService.instance.reportNetworkResult(false);
+      if (scopeKey.isNotEmpty) {
+        final snap = await LocalCacheDb.instance.getJson(scopeKey, scopedCacheKey);
+        if (snap != null && snap.data is List) {
+          return (snap.data as List)
+              .whereType<Map<String, dynamic>>()
+              .map(fromJson)
+              .toList();
+        }
+      }
+      throw const AuthException(message: 'Server connection unreachable', statusCode: 0);
+    }
+  }
 
   /// Helper to get common authenticated headers
   Future<Map<String, String>> _getHeaders({bool isSuperAdmin = false}) async {
@@ -56,44 +123,38 @@ class DashboardService {
   ///
   /// For Super Admin (isSuperAdmin: true), returns all companies on the platform.
   /// For Company Owner / Employee, returns only the user's company.
-  Future<List<CompanyModel>> getCompanies({bool isSuperAdmin = false}) async {
-    final headers = await _getHeaders(isSuperAdmin: isSuperAdmin);
-    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/company');
-
-    try {
-      final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 12));
-      if (res.statusCode == 200) {
-        final List<dynamic> data = jsonDecode(res.body) as List<dynamic>;
-        return data.map((json) => CompanyModel.fromJson(json as Map<String, dynamic>)).toList();
-      }
-      throw _httpError(res, 'Failed to load companies');
-    } on SocketException {
-      throw const AuthException(message: 'Server connection unreachable', statusCode: 0);
-    }
-  }
+  Future<List<CompanyModel>> getCompanies({bool isSuperAdmin = false}) =>
+      _fetchListCached(
+        '/api/company',
+        'companies',
+        CompanyModel.fromJson,
+        'Failed to load companies',
+        isSuperAdmin: isSuperAdmin,
+      );
 
   /// Fetch Users
   ///
   /// For Super Admin, returns all platform users.
   /// For Company Owner / Employee, returns all members of the company.
-  Future<List<UserModel>> getUsers({bool isSuperAdmin = false}) async {
-    final headers = await _getHeaders(isSuperAdmin: isSuperAdmin);
-    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/users');
-
-    try {
-      final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 12));
-      if (res.statusCode == 200) {
-        final List<dynamic> data = jsonDecode(res.body) as List<dynamic>;
-        return data.map((json) => UserModel.fromJson(json as Map<String, dynamic>)).toList();
-      }
-      throw _httpError(res, 'Failed to load user list');
-    } on SocketException {
-      throw const AuthException(message: 'Server connection unreachable', statusCode: 0);
-    }
-  }
+  Future<List<UserModel>> getUsers({bool isSuperAdmin = false}) =>
+      _fetchListCached(
+        '/api/users',
+        'users',
+        UserModel.fromJson,
+        'Failed to load user list',
+        isSuperAdmin: isSuperAdmin,
+      );
 
   /// Fetch Current User Profile (/api/users/me)
   Future<UserModel> getMe() async {
+    final scopeKey = _hasCustomClient ? '' : await SessionStorage.getCurrentScopeKey();
+    if (!_hasCustomClient && !ConnectivityService.instance.online && scopeKey.isNotEmpty) {
+      final snap = await LocalCacheDb.instance.getJson(scopeKey, 'me');
+      if (snap != null && snap.data is Map<String, dynamic>) {
+        return UserModel.fromJson(snap.data as Map<String, dynamic>);
+      }
+    }
+
     final headers = await _getHeaders();
     final url = Uri.parse(AppConfig.profileUrl);
 
@@ -101,67 +162,58 @@ class DashboardService {
       final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) {
         final Map<String, dynamic> data = jsonDecode(res.body) as Map<String, dynamic>;
+        if (!_hasCustomClient && scopeKey.isNotEmpty) {
+          unawaited(LocalCacheDb.instance.putJson(scopeKey, 'me', data));
+        }
         return UserModel.fromJson(data);
       }
       throw _httpError(res, 'Failed to load profile');
     } on SocketException {
+      if (scopeKey.isNotEmpty) {
+        final snap = await LocalCacheDb.instance.getJson(scopeKey, 'me');
+        if (snap != null && snap.data is Map<String, dynamic>) {
+          return UserModel.fromJson(snap.data as Map<String, dynamic>);
+        }
+      }
+      throw const AuthException(message: 'Server connection unreachable', statusCode: 0);
+    } on TimeoutException {
+      if (scopeKey.isNotEmpty) {
+        final snap = await LocalCacheDb.instance.getJson(scopeKey, 'me');
+        if (snap != null && snap.data is Map<String, dynamic>) {
+          return UserModel.fromJson(snap.data as Map<String, dynamic>);
+        }
+      }
       throw const AuthException(message: 'Server connection unreachable', statusCode: 0);
     }
   }
 
   /// Fetch Tasks (/api/tasks)
-  Future<List<TaskModel>> getTasks() async {
-    final headers = await _getHeaders();
-    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/tasks');
-
-    try {
-      final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 10));
-      if (res.statusCode == 200) {
-        final List<dynamic> data = jsonDecode(res.body) as List<dynamic>;
-        return data.map((json) => TaskModel.fromJson(json as Map<String, dynamic>)).toList();
-      }
-      throw _httpError(res, 'Failed to load tasks');
-    } on SocketException {
-      throw const AuthException(message: 'Server connection unreachable', statusCode: 0);
-    }
-  }
+  Future<List<TaskModel>> getTasks() => _fetchListCached(
+        '/api/tasks',
+        'tasks',
+        TaskModel.fromJson,
+        'Failed to load tasks',
+      );
 
   /// Fetch Attendance Records (/api/attendance)
-  Future<List<AttendanceModel>> getAttendance() async {
-    final headers = await _getHeaders();
-    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/attendance');
-
-    try {
-      final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 10));
-      if (res.statusCode == 200) {
-        final List<dynamic> data = jsonDecode(res.body) as List<dynamic>;
-        return data.map((json) => AttendanceModel.fromJson(json as Map<String, dynamic>)).toList();
-      }
-      throw _httpError(res, 'Failed to load attendance');
-    } on SocketException {
-      throw const AuthException(message: 'Server connection unreachable', statusCode: 0);
-    }
-  }
+  Future<List<AttendanceModel>> getAttendance() => _fetchListCached(
+        '/api/attendance',
+        'attendance',
+        AttendanceModel.fromJson,
+        'Failed to load attendance',
+      );
 
   /// Fetch Leave Requests (/api/leaves)
-  Future<List<LeaveModel>> getLeaves() async {
-    final headers = await _getHeaders();
-    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/leaves');
-
-    try {
-      final res = await _client.get(url, headers: headers).timeout(const Duration(seconds: 10));
-      if (res.statusCode == 200) {
-        final List<dynamic> data = jsonDecode(res.body) as List<dynamic>;
-        return data.map((json) => LeaveModel.fromJson(json as Map<String, dynamic>)).toList();
-      }
-      throw _httpError(res, 'Failed to load leaves');
-    } on SocketException {
-      throw const AuthException(message: 'Server connection unreachable', statusCode: 0);
-    }
-  }
+  Future<List<LeaveModel>> getLeaves() => _fetchListCached(
+        '/api/leaves',
+        'leaves',
+        LeaveModel.fromJson,
+        'Failed to load leaves',
+      );
 
   /// Delete Leave Request (/api/leaves/:id)
   Future<bool> deleteLeave(String id) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/leaves/$id');
 
@@ -199,6 +251,7 @@ class DashboardService {
 
   /// Create new user / employee (/api/users)
   Future<UserModel> createUser(Map<String, dynamic> userData) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/users');
 
@@ -222,6 +275,7 @@ class DashboardService {
 
   /// Update user / employee details (/api/users/:id)
   Future<UserModel> updateUser(String id, Map<String, dynamic> userData) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/users/$id');
 
@@ -280,6 +334,7 @@ class DashboardService {
 
   /// Delete user / employee from company roster and revoke access (/api/users/:id)
   Future<void> deleteUser(String id, {String reason = ''}) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/users/$id');
 

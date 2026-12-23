@@ -17,6 +17,7 @@ import '../../subscription/presentation/company_subscription_view.dart';
 import '../../../app/app_config.dart';
 import '../../../core/navigation/bottom_nav_customizer.dart';
 import '../../../core/navigation/role_menu_registry.dart';
+import '../../../core/network/connectivity_service.dart';
 import '../../../core/theme/celadon_colors.dart';
 import '../../../core/utils/avatar_decode_cache.dart';
 import '../../../core/widgets/brand_logo.dart';
@@ -260,6 +261,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
     _notifications = NotificationStore.instance.items.toList();
     NotificationStore.instance.addListener(_onNotifStoreChanged);
     _initRealtimeCommunication(widget.user);
+    ConnectivityService.instance.addReconnectListener(_onConnectivityRestored);
     _loadCompanyBottomNavSlots();
     _loadCompanyData();
     SalesService().getSettings(forceRefresh: true).then((s) {
@@ -268,6 +270,11 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
     SubscriptionService().getStatus().then((st) {
       if (mounted) setState(() => _subscriptionState = st);
     }).catchError((_) {});
+  }
+
+  void _onConnectivityRestored() {
+    if (!mounted) return;
+    unawaited(_loadCompanyData());
   }
 
   Future<void> _initRealtimeCommunication(UserModel user) async {
@@ -355,6 +362,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
       DashboardNavigation.onOpenWfh = null;
     }
     NotificationStore.instance.removeListener(_onNotifStoreChanged);
+    ConnectivityService.instance.removeReconnectListener(_onConnectivityRestored);
     _employeeSearchController.dispose();
     _attendanceSearchController.dispose();
     _leaveSearchController.dispose();
@@ -1743,6 +1751,7 @@ class _CompanyDashboardViewState extends State<CompanyDashboardView> {
             children: [
               // Top Common Executive Header (☰, Logo, Bell, Avatar)
               if (_activeCompanyPageId == 'home') _buildTopAppBar(),
+              const OfflineStatusBanner(),
 
               // Tab Content Body
               Expanded(

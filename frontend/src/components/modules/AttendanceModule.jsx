@@ -1,6 +1,6 @@
-import { useState, useMemo, useEffect, useCallback } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useGetAllAttendance, useGetUserAttendance, useRecordAttendance, useUpdateAttendance, useGetAllUsers, useGetAllLeaveRequests, useGetUserLeaveRequests, useApplyLeave, useUpdateLeaveRequest, useGetAllTasks, useGetPayrollSettings, useUpdatePayrollSettings, useGetMyWfhStatus } from '../../hooks/useQueries';
+import { useGetAllAttendance, useGetUserAttendance, useRecordAttendance, useUpdateAttendance, useGetAllUsers, useGetAllLeaveRequests, useGetUserLeaveRequests, useApplyLeave, useUpdateLeaveRequest, useGetAllTasks, useGetPayrollSettings, useUpdatePayrollSettings, useGetMyWfhStatus, useGetCompanyInfo } from '../../hooks/useQueries';
 import { useCustomAuth } from '../../hooks/useCustomAuth';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogTrigger, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { User, Bell, Clock, Calendar, Download, History, Filter, Search, MapPin, LogIn, LogOut, CheckCircle, ListTodo, ChevronLeft, ChevronRight, Timer, CalendarClock, Briefcase, AlertCircle, FileText, Mail, Coffee, PauseCircle, PlayCircle, AlertTriangle, Square, Home } from 'lucide-react';
 import { format } from 'date-fns';
-import { cn, safeRandomUUID, hasUserRole } from '@/lib/utils';
+import { cn, safeRandomUUID, hasUserRole, authFetch } from '@/lib/utils';
 import { toast } from 'sonner';
 import { isTaskExpired } from '@/lib/taskUtils';
 import { useScrollPagination } from '../../hooks/useScrollPagination';
@@ -166,6 +166,7 @@ export default function AttendanceModule({ userProfile }) {
   const updateLeaveReq = useUpdateLeaveRequest();
   const { data: users = [] } = useGetAllUsers();
   const { data: allTasks = [] } = useGetAllTasks();
+  const { data: companyInfo } = useGetCompanyInfo();
   
   // Mutations
   const recordAttendance = useRecordAttendance();
@@ -773,54 +774,187 @@ export default function AttendanceModule({ userProfile }) {
 
   const [isCheckingIn, setIsCheckingIn] = useState(false);
   const [isCheckingOut, setIsCheckingOut] = useState(false);
+  const checkInLockRef = useRef(false);
+  const checkOutLockRef = useRef(false);
+  const breakLockRef = useRef(false);
+  const [activeOfficeRadius, setActiveOfficeRadius] = useState(null);
 
-  const getVerifiedEmployeeLocation = () => {
-    return new Promise((resolve, reject) => {
-      if (typeof window !== 'undefined' && window.isSecureContext === false && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
-        return reject(new Error('Geolocation requires a secure connection (HTTPS or localhost).'));
+  // Haversine geodesic distance in metres (matches Flutter LocationService.distanceBetween)
+  const calculateDistanceMetres = useCallback((lat1, lon1, lat2, lon2) => {
+    const toRad = (deg) => (deg * Math.PI) / 180;
+    const R = 6371000;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+      Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return R * c;
+  }, []);
+
+  // Matches Flutter LocationService.getMaxAcceptableAccuracy(radiusMetres)
+  const getMaxAcceptableAccuracy = useCallback((radiusMetres) => {
+    const r = Number(radiusMetres) > 0 ? Number(radiusMetres) : 5;
+    return Math.min(200, Math.max(65, r * 4));
+  }, []);
+
+  // Always fetch fresh company office coordinates & radius dynamically
+  const fetchFreshOfficeLocation = useCallback(async () => {
+    const companyId =
+      userProfile?.companyId ||
+      userProfile?.tenantId ||
+      companyInfo?._id ||
+      companyInfo?.id ||
+      null;
+
+    if (companyId) {
+      try {
+        const res = await authFetch(`/api/company/${encodeURIComponent(companyId)}/attendance-location`);
+        if (res.ok) {
+          const data = await res.json();
+          const loc = data?.attendanceLocation || data?.officeLocation || null;
+          if (loc) return loc;
+        }
+      } catch {
+        // Fallback to companyInfo below if transient lookup fails
       }
+    }
 
-      if (typeof navigator === 'undefined' || !navigator.geolocation) {
-        return reject(new Error('Geolocation is not supported by your browser.'));
+    return companyInfo?.attendanceLocation || companyInfo?.officeLocation || null;
+  }, [userProfile?.companyId, userProfile?.tenantId, companyInfo]);
+
+  const getVerifiedEmployeeLocation = useCallback(async (maxAcceptableAccuracy = 65) => {
+    if (
+      typeof window !== 'undefined' &&
+      window.isSecureContext === false &&
+      window.location.hostname !== 'localhost' &&
+      window.location.hostname !== '127.0.0.1'
+    ) {
+      throw new Error('Geolocation requires a secure connection (HTTPS or localhost).');
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      throw new Error('Geolocation is not supported by your browser.');
+    }
+
+    if (navigator.permissions?.query) {
+      try {
+        const perm = await navigator.permissions.query({ name: 'geolocation' });
+        if (perm.state === 'denied') {
+          throw new Error('Location permission denied. Please allow location access in your browser/device settings and try again.');
+        }
+      } catch (permErr) {
+        if (String(permErr?.message || '').includes('denied')) throw permErr;
       }
+    }
 
-      const onPos = (position) => {
-        const { latitude, longitude, accuracy } = position.coords;
-        resolve({
-          latitude,
-          longitude,
-          accuracy,
-          timestamp: position.timestamp || Date.now(),
-          isMock: false,
-          locationStr: `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`,
-        });
-      };
+    const requestPosition = (timeoutMs) =>
+      new Promise((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(
+          (position) => {
+            const { latitude, longitude, accuracy } = position.coords || {};
+            if (
+              !Number.isFinite(latitude) ||
+              !Number.isFinite(longitude) ||
+              latitude < -90 ||
+              latitude > 90 ||
+              longitude < -180 ||
+              longitude > 180 ||
+              (latitude === 0 && longitude === 0)
+            ) {
+              return reject(new Error('Invalid GPS coordinates received. Please ensure location services are active and try again.'));
+            }
+            const ts = position.timestamp || Date.now();
+            const ageSec = Math.abs(Date.now() - ts) / 1000;
+            if (ageSec > 15) {
+              return reject(new Error('Stale GPS reading detected. Please retry to acquire a fresh location fix.'));
+            }
+            resolve({
+              latitude,
+              longitude,
+              accuracy: Number.isFinite(accuracy) ? accuracy : 0,
+              timestamp: ts,
+              isMock: false,
+              locationStr: `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`,
+            });
+          },
+          (error) => {
+            if (error.code === 1) {
+              return reject(new Error('Location permission denied. Please allow location access in your browser/device settings and try again.'));
+            }
+            if (error.code === 2) {
+              return reject(new Error('Physical location is currently unavailable. Please turn on your device GPS / Location services and try again.'));
+            }
+            if (error.code === 3) {
+              return reject(new Error('Location request timed out. Please check your GPS signal and try again.'));
+            }
+            reject(new Error('Unable to determine your physical location.'));
+          },
+          { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 0 }
+        );
+      });
 
-      navigator.geolocation.getCurrentPosition(
-        onPos,
-        (error) => {
-          if (error.code === 1) {
-            return reject(new Error('Location permission denied. Please allow location access in your browser/device settings and try again.'));
-          }
-          // Fallback to standard network accuracy if high-accuracy timed out or unavailable
-          navigator.geolocation.getCurrentPosition(
-            onPos,
-            (fallbackErr) => {
-              let msg = 'Unable to determine your physical location.';
-              if (fallbackErr.code === 2) {
-                msg = 'Physical location is currently unavailable. Please turn on your device GPS / Location services and try again.';
-              } else if (fallbackErr.code === 3) {
-                msg = 'Location request timed out. Please check your GPS signal and try again.';
-              }
-              reject(new Error(msg));
-            },
-            { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
-          );
-        },
-        { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    let bestPos = null;
+    for (let attempt = 0; attempt <= 1; attempt += 1) {
+      try {
+        const candidate = await requestPosition(attempt === 0 ? 10000 : 6000);
+        if (!bestPos || candidate.accuracy < bestPos.accuracy) {
+          bestPos = candidate;
+        }
+        if (bestPos.accuracy <= maxAcceptableAccuracy) {
+          return bestPos;
+        }
+      } catch (err) {
+        if (attempt === 1 && !bestPos) throw err;
+        if (String(err?.message || '').toLowerCase().includes('permission denied')) throw err;
+      }
+    }
+
+    if (!bestPos) {
+      throw new Error('Unable to retrieve your current location. Please enable GPS and try again.');
+    }
+    return bestPos;
+  }, []);
+
+  // Matches Flutter AttendanceView._validateGeofenceAndGetPosition
+  const validateGeofenceAndGetLocation = useCallback(async (actionName) => {
+    const officeLoc = await fetchFreshOfficeLocation();
+    const geolocationEnabled = officeLoc?.enabled !== false;
+    const rawRadius = Number(officeLoc?.radius);
+    const maxAllowed = Number.isFinite(rawRadius) && rawRadius > 0 ? rawRadius : 5;
+    setActiveOfficeRadius(maxAllowed);
+
+    const maxAllowedAcc = getMaxAcceptableAccuracy(maxAllowed);
+    const coords = await getVerifiedEmployeeLocation(maxAllowedAcc);
+
+    if (geolocationEnabled && coords.accuracy > maxAllowedAcc) {
+      throw new Error(
+        `GPS Accuracy Insufficient: Your GPS accuracy is currently ${Math.round(coords.accuracy)} metres (needs ≤ ${Math.round(maxAllowedAcc)}m). Please move to an open area or use a device with GPS and try again.`
       );
-    });
-  };
+    }
+
+    const officeLat = Number(officeLoc?.latitude);
+    const officeLon = Number(officeLoc?.longitude);
+    const hasOfficeCoords =
+      officeLoc?.latitude != null &&
+      officeLoc?.longitude != null &&
+      Number.isFinite(officeLat) &&
+      Number.isFinite(officeLon) &&
+      (officeLat !== 0 || officeLon !== 0);
+
+    if (geolocationEnabled && hasOfficeCoords) {
+      const dist = calculateDistanceMetres(coords.latitude, coords.longitude, officeLat, officeLon);
+      const effectiveAllowed = maxAllowed + Math.min(25, Math.max(0, Number(coords.accuracy) || 0));
+      if (dist > effectiveAllowed) {
+        throw new Error(
+          `Outside ${Math.round(maxAllowed)}m Geofence: Cannot perform ${actionName}. Current distance: ${dist.toFixed(1)}m (Allowed: ${Math.round(maxAllowed)}m, GPS Accuracy: ±${Math.round(coords.accuracy)}m).`
+        );
+      }
+    }
+
+    return coords;
+  }, [fetchFreshOfficeLocation, getMaxAcceptableAccuracy, getVerifiedEmployeeLocation, calculateDistanceMetres]);
 
   const handleCheckIn = async () => {
     if (!staffIdStr && !identity && !userProfile) {
@@ -831,19 +965,20 @@ export default function AttendanceModule({ userProfile }) {
       toast.info('You have already completed your shift today. Check-in will reopen tomorrow.');
       return;
     }
-    if (isCheckingIn || isCheckedIn) {
+    if (checkInLockRef.current || isCheckingIn || isCheckedIn) {
       toast.info('You are already checked in for today.');
       return;
     }
 
+    checkInLockRef.current = true;
     setIsCheckingIn(true);
     const loadingToastId = toast.loading(
       activeWfh ? 'Recording Work From Home check-in...' : 'Verifying office proximity & GPS location...'
     );
 
     try {
-      // 1. Get real-time high-accuracy device coordinates (exempt when approved WFH is active)
-      const coords = activeWfh ? null : await getVerifiedEmployeeLocation();
+      // 1. Get real-time high-accuracy device coordinates & validate geofence (exempt when approved WFH is active)
+      const coords = activeWfh ? null : await validateGeofenceAndGetLocation('Check-In');
       const now = new Date();
 
       // Evaluate if check-in is late compared to scheduled check-in time
@@ -899,6 +1034,7 @@ export default function AttendanceModule({ userProfile }) {
         duration: isGeofenceErr ? 8000 : 4000
       });
     } finally {
+      checkInLockRef.current = false;
       setIsCheckingIn(false);
     }
   };
@@ -908,15 +1044,16 @@ export default function AttendanceModule({ userProfile }) {
       toast.error('Please check in first before checking out');
       return;
     }
-    if (isCheckingOut || isCheckedOut) return;
+    if (checkOutLockRef.current || isCheckingOut || isCheckedOut) return;
 
+    checkOutLockRef.current = true;
     setIsCheckingOut(true);
     const loadingToastId = toast.loading(
       activeWfh ? 'Recording Work From Home check-out...' : 'Verifying office proximity for check-out...'
     );
 
     try {
-      const coords = activeWfh ? null : await getVerifiedEmployeeLocation();
+      const coords = activeWfh ? null : await validateGeofenceAndGetLocation('Check-Out');
       const now = new Date();
 
       await updateAttendance.mutateAsync({
@@ -943,11 +1080,12 @@ export default function AttendanceModule({ userProfile }) {
       const isGeofenceErr = errMsg.includes('metres') || errMsg.includes('away from') || errMsg.includes('attendance location') || errMsg.includes('Geofence');
       toast.error(error.message || 'Check-out failed. Please try again.', {
         description: isGeofenceErr 
-          ? 'You must be within 5m of your registered office. Click Check Out again to retry GPS verification.'
+          ? `You must be within ${Math.round(activeOfficeRadius || 5)}m of your registered office. Click Check Out again to retry GPS verification.`
           : undefined,
         duration: isGeofenceErr ? 8000 : 4000
       });
     } finally {
+      checkOutLockRef.current = false;
       setIsCheckingOut(false);
     }
   };
@@ -967,13 +1105,14 @@ export default function AttendanceModule({ userProfile }) {
       toast.warning('You are already on break. Please stop current break first.');
       return;
     }
-    if (isUpdatingBreak) return;
+    if (breakLockRef.current || isUpdatingBreak) return;
 
+    breakLockRef.current = true;
     setIsUpdatingBreak(true);
     const loadingToastId = toast.loading(activeWfh ? 'Starting break (WFH)...' : 'Verifying location for break start...');
 
     try {
-      const coords = activeWfh ? null : await getVerifiedEmployeeLocation();
+      const coords = activeWfh ? null : await validateGeofenceAndGetLocation('Start Break');
       const now = new Date();
 
       const payload = {
@@ -1001,6 +1140,7 @@ export default function AttendanceModule({ userProfile }) {
       toast.dismiss(loadingToastId);
       toast.error(err.message || 'Failed to start break');
     } finally {
+      breakLockRef.current = false;
       setIsUpdatingBreak(false);
     }
   };
@@ -1011,13 +1151,14 @@ export default function AttendanceModule({ userProfile }) {
       toast.info('No active break running');
       return;
     }
-    if (isUpdatingBreak) return;
+    if (breakLockRef.current || isUpdatingBreak) return;
 
+    breakLockRef.current = true;
     setIsUpdatingBreak(true);
     const loadingToastId = toast.loading(activeWfh ? 'Ending break (WFH)...' : 'Verifying location for break end...');
 
     try {
-      const coords = activeWfh ? null : await getVerifiedEmployeeLocation();
+      const coords = activeWfh ? null : await validateGeofenceAndGetLocation('End Break');
       const now = new Date();
       const type = todayRecord.activeBreakType;
 
@@ -1049,6 +1190,7 @@ export default function AttendanceModule({ userProfile }) {
       toast.dismiss(loadingToastId);
       toast.error(err.message || 'Failed to stop break');
     } finally {
+      breakLockRef.current = false;
       setIsUpdatingBreak(false);
     }
   };

@@ -4,10 +4,26 @@ import { resolveCompanyId } from '../utils/resolveCompanyId.js';
 import { emitToCompany } from '../socket.js';
 import { createAndSendNotification } from './notificationController.js';
 
+const HOLIDAY_MANAGER_ROLES = new Set(['owner', 'admin', 'param']);
+
+function requireHolidayManager(req, res) {
+  const role = String(req.user?.role || '').toLowerCase().trim();
+  if (!req.user || !HOLIDAY_MANAGER_ROLES.has(role)) {
+    res.status(403).json({ message: 'Only company owners and administrators can manage holidays.' });
+    return null;
+  }
+  if (!req.companyId) {
+    res.status(403).json({ message: 'Company context is required to manage holidays.' });
+    return null;
+  }
+  return req.companyId;
+}
+
 export const addHoliday = async (req, res) => {
   try {
-    const body = { ...req.body };
-    body.companyId = await resolveCompanyId(req, body);
+    const companyId = requireHolidayManager(req, res);
+    if (!companyId) return;
+    const body = { ...req.body, companyId };
     const h = new Holiday(body);
     await h.save();
     emitToCompany('payroll:change', h.companyId, { action: 'holiday_added', date: h.date });
@@ -45,10 +61,12 @@ export const addHoliday = async (req, res) => {
 
 export const updateHoliday = async (req, res) => {
   try {
+    const companyId = requireHolidayManager(req, res);
+    if (!companyId) return;
     const id = req.params.id || req.body.id;
-    const filter = { id };
-    if (req.companyId) filter.companyId = req.companyId;
-    const h = await Holiday.findOneAndUpdate(filter, req.body, { new: true });
+    const updates = { ...req.body };
+    delete updates.companyId;
+    const h = await Holiday.findOneAndUpdate({ id, companyId }, updates, { new: true });
     if (!h) return res.status(404).json({ message: 'Holiday not found' });
     emitToCompany('payroll:change', h.companyId, { action: 'holiday_updated', date: h.date });
     res.status(200).json(h);
@@ -59,10 +77,10 @@ export const updateHoliday = async (req, res) => {
 
 export const deleteHoliday = async (req, res) => {
   try {
+    const companyId = requireHolidayManager(req, res);
+    if (!companyId) return;
     const id = req.params.id;
-    const filter = { id };
-    if (req.companyId) filter.companyId = req.companyId;
-    const h = await Holiday.findOneAndDelete(filter);
+    const h = await Holiday.findOneAndDelete({ id, companyId });
     if (!h) return res.status(404).json({ message: 'Holiday not found' });
     emitToCompany('payroll:change', h.companyId, { action: 'holiday_deleted', date: h.date });
     res.status(200).json({ message: 'Holiday deleted' });
@@ -73,10 +91,11 @@ export const deleteHoliday = async (req, res) => {
 
 export const getAllHolidays = async (req, res) => {
   try {
-    const isSuperAdminView = req.headers['x-portal-view'] === 'superadmin' || req.query.portalView === 'superadmin';
-    const isEmsView = req.headers['x-portal-view'] === 'ems' || req.query.portalView === 'ems';
-    const isSuperAdmin = req.user?.role === 'param' || req.user?.role === 'admin' || isSuperAdminView;
-    const filter = (isSuperAdmin && !isEmsView) ? {} : (req.companyId ? { companyId: req.companyId } : {});
+    const isSuperAdminMode = req.user?.role === 'param' && !req.companyId;
+    if (!isSuperAdminMode && !req.companyId) {
+      return res.status(200).json([]);
+    }
+    const filter = isSuperAdminMode ? {} : { companyId: req.companyId };
     const holidays = await Holiday.find(filter).sort({ date: 1 });
     res.status(200).json(holidays);
   } catch (error) {
@@ -86,6 +105,8 @@ export const getAllHolidays = async (req, res) => {
 
 export const seedSundays = async (req, res) => {
   try {
+    const companyId = requireHolidayManager(req, res);
+    if (!companyId) return;
     const name = req.body.name || 'Sunday';
     const startDate = req.body.startDate ? String(req.body.startDate) : null;
     const endDate = req.body.endDate ? String(req.body.endDate) : null;
@@ -97,17 +118,14 @@ export const seedSundays = async (req, res) => {
     }
 
     const ops = [];
-    const companyId = req.companyId || null;
     for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
       if (d.getUTCDay() === 0) {
         const dateStr = d.toISOString().slice(0, 10);
-        const idSuffix = companyId ? `-${companyId}` : '';
-        const id = `holiday-sunday-${dateStr}${idSuffix}`;
-        const doc = { id, name, date: dateStr };
-        if (companyId) doc.companyId = companyId;
+        const id = `holiday-sunday-${dateStr}-${companyId}`;
+        const doc = { id, name, date: dateStr, companyId };
         ops.push({
           updateOne: {
-            filter: { id },
+            filter: { id, companyId },
             update: { $set: doc },
             upsert: true
           }

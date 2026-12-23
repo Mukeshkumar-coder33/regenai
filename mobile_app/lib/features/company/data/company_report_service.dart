@@ -25,8 +25,11 @@ class CompanyReportService {
     'com.mukeshkumar_coder33.regen_mobile/media_download',
   );
   final http.Client _client;
+  final bool _hasCustomClient;
 
-  CompanyReportService({http.Client? client}) : _client = client ?? SharedHttpClient.instance;
+  CompanyReportService({http.Client? client})
+      : _client = client ?? SharedHttpClient.instance,
+        _hasCustomClient = client != null;
 
   Future<Map<String, String>> _getHeaders() async {
     final token = await SessionStorage.getToken();
@@ -198,6 +201,7 @@ class CompanyReportService {
     String notes = '',
     required Map<String, String> filters,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}${_endpointPath(type, email: true)}');
 
@@ -390,6 +394,7 @@ class CompanyReportService {
     int? year,
     int? month,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/company/reports/clear/preview');
     final payload = <String, dynamic>{'category': category};
@@ -425,6 +430,7 @@ class CompanyReportService {
     int? year,
     int? month,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/company/reports/clear');
     final payload = <String, dynamic>{

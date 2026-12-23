@@ -18,8 +18,11 @@ import '../../dashboard/data/leave_model.dart';
 /// - `GET /api/leaves/balance`
 class LeaveService {
   final http.Client _client;
+  final bool _hasCustomClient;
 
-  LeaveService({http.Client? client}) : _client = client ?? SharedHttpClient.instance;
+  LeaveService({http.Client? client})
+      : _client = client ?? SharedHttpClient.instance,
+        _hasCustomClient = client != null;
 
   Future<Map<String, String>> _getHeaders() async {
     final token = await SessionStorage.getToken();
@@ -52,6 +55,7 @@ class LeaveService {
 
   /// 2. Update Company Leave Policy
   Future<LeavePolicyModel> updateLeavePolicy(Map<String, dynamic> policyData) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/leaves/policy');
 
@@ -184,6 +188,7 @@ class LeaveService {
     int? workingDays,
     Map<String, int>? allocations,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/leaves');
 
@@ -230,6 +235,7 @@ class LeaveService {
     required String status, // 'approved' or 'rejected'
     String? remarks,
   }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/leaves/$id');
 
@@ -258,6 +264,7 @@ class LeaveService {
 
   /// 8. Delete Leave Application
   Future<bool> deleteLeave(String id) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
     final url = Uri.parse('${AppConfig.activeBaseUrl}/api/leaves/$id');
 

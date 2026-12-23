@@ -1,6 +1,7 @@
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { apiFetch } from './backendConfig';
+import { getIsOnline } from '../hooks/useOnlineStatus';
 
 export function cn(...inputs) {
     return twMerge(clsx(inputs));
@@ -11,6 +12,11 @@ export function cn(...inputs) {
  * and routes through the active local/public backend with failover.
  */
 export function authFetch(url, options = {}) {
+    const method = String(options.method || 'GET').toUpperCase();
+    const isMutation = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
+    if (isMutation && !getIsOnline()) {
+        return Promise.reject(new Error('You are offline. Reconnect to perform this action.'));
+    }
     const isSuperAdminPath = typeof window !== 'undefined' && window.location.pathname.startsWith('/superadmin');
     const token = isSuperAdminPath
         ? (localStorage.getItem('sa_auth_token') || localStorage.getItem('auth_token'))

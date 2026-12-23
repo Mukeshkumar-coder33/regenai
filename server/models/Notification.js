@@ -52,5 +52,8 @@ const notificationSchema = new mongoose.Schema({
   read: { type: Boolean, default: false, index: true }
 }, { timestamps: true });
 
+notificationSchema.index({ companyId: 1, userId: 1, createdAt: -1 });
+notificationSchema.index({ targetRole: 1, createdAt: -1 });
+
 export default mongoose.model('Notification', notificationSchema);
 

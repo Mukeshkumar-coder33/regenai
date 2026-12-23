@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCustomAuth } from './hooks/useCustomAuth';
 import { useGetCallerUserProfile } from './hooks/useQueries';
 import { useSocket } from './hooks/useSocket';
+import { OfflineBanner, getIsOnline, checkBackendHealth } from './hooks/useOnlineStatus';
 import MaintenancePage from './components/MaintenancePage';
 import { apiFetch } from './lib/backendConfig';
 import { ThemeProvider, useTheme } from 'next-themes';
@@ -185,21 +186,27 @@ function AppContent() {
 
   useEffect(() => {
     if (!isAuthenticated) return;
-    // CRITICAL: Never log out during maintenance mode or when server/port is temporarily down
-    if (isMaintenance) return;
+    // CRITICAL: Never log out during maintenance mode or when offline
+    if (isMaintenance || !getIsOnline()) return;
 
     if (profileError) {
+      if (profileError?.status === 403) {
+        // HTTP 403 is an authorization error for the operation, NOT an expired session
+        return;
+      }
       const msg = String(profileError?.message || '').toLowerCase();
-      // Only logout on authentic 401 Unauthorized or invalid session, NEVER on maintenance / 503 / connection errors
-      if (msg.includes('invalid session') || msg.includes('unauthorized') || profileError?.status === 401) {
+      // Only logout on authentic 401 Unauthorized or invalid session, NEVER on 403 / maintenance / 503 / connection errors
+      if (profileError?.status === 401 || msg.includes('invalid session') || msg.includes('unauthorized')) {
         logout();
       }
       return;
     }
 
     if (isFetched && !profileLoading && !userProfile && !profileError) {
-      const timer = setTimeout(() => {
-        if (!isMaintenanceRef.current && !userProfile) {
+      const timer = setTimeout(async () => {
+        if (isMaintenanceRef.current || userProfile || !getIsOnline()) return;
+        const backendUp = await checkBackendHealth();
+        if (backendUp && !isMaintenanceRef.current && !userProfile) {
           logout();
         }
       }, 1500);
@@ -214,9 +221,12 @@ function AppContent() {
       sessionStorage.removeItem('portal_view');
     }
     return (
-      <Suspense fallback={<PageLoader message="Loading SuperAdmin..." />}>
-        <SuperAdminDashboard />
-      </Suspense>
+      <>
+        <OfflineBanner onReconnect={() => queryClient.invalidateQueries()} />
+        <Suspense fallback={<PageLoader message="Loading SuperAdmin..." />}>
+          <SuperAdminDashboard />
+        </Suspense>
+      </>
     );
   }
 
@@ -282,16 +292,22 @@ function AppContent() {
         window.history.replaceState(null, '', '/superadmin');
       }
       return (
-        <Suspense fallback={<PageLoader message="Loading SuperAdmin..." />}>
-          <SuperAdminDashboard />
-        </Suspense>
+        <>
+          <OfflineBanner onReconnect={() => queryClient.invalidateQueries()} />
+          <Suspense fallback={<PageLoader message="Loading SuperAdmin..." />}>
+            <SuperAdminDashboard />
+          </Suspense>
+        </>
       );
     }
 
     return (
-      <Suspense fallback={<PageLoader message="Loading Dashboard..." />}>
-        <Dashboard userProfile={userProfile} />
-      </Suspense>
+      <>
+        <OfflineBanner onReconnect={() => queryClient.invalidateQueries()} />
+        <Suspense fallback={<PageLoader message="Loading Dashboard..." />}>
+          <Dashboard userProfile={userProfile} />
+        </Suspense>
+      </>
     );
   }
 

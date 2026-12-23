@@ -25,4 +25,6 @@ const messageSchema = new mongoose.Schema({
   forwardBatchId: { type: String, index: true, sparse: true },
 }, { timestamps: true });
 
+messageSchema.index({ companyId: 1, createdAt: 1 });
+
 export default mongoose.model('Message', messageSchema);

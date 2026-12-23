@@ -28,12 +28,22 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const BACKUPS_DIR = path.resolve(__dirname, '..', '..', 'backups');
 
+function requireSuperAdminMode(req, res, message = 'Only Super Admin can perform this action') {
+  if (!req.user || req.user.role !== 'param') {
+    res.status(403).json({ message });
+    return false;
+  }
+  if (req.companyId) {
+    res.status(403).json({ message: 'Super Admin permissions are not available in Company Owner mode' });
+    return false;
+  }
+  return true;
+}
+
 export const createCompany = async (req, res) => {
   try {
-    // Only SuperAdmin (param) can create companies directly
-    if (!req.user || req.user.role !== 'param') {
-      return res.status(403).json({ message: 'Only SuperAdmin can create companies' });
-    }
+    // Only SuperAdmin (param) in Super Admin mode can create companies directly
+    if (!requireSuperAdminMode(req, res, 'Only SuperAdmin can create companies')) return;
 
     const ownerId = req.body.ownerId || req.user?.userId;
     if (!ownerId) return res.status(400).json({ message: 'Owner ID is required' });
@@ -57,6 +67,7 @@ export const createCompany = async (req, res) => {
  */
 export const superAdminCreateCompany = async (req, res) => {
   try {
+    if (!requireSuperAdminMode(req, res, 'Only Super Admin can create companies')) return;
     const { name, ownerName, gst, phoneNumber, email, category, about, address, city, state, zip, logo } = req.body;
     if (!name || !ownerName || !phoneNumber || !city || !category || !logo) {
       return res.status(400).json({ message: 'Company name, owner name, phone number, city, category, and company logo are required' });
@@ -200,12 +211,13 @@ export const updateCompany = async (req, res) => {
     const { id } = req.params;
     const userRole = req.user?.role;
     const userCompanyId = req.companyId ? req.companyId.toString() : null;
+    const isSuperAdminMode = userRole === 'param' && !userCompanyId;
 
-    // SuperAdmin can update any company
-    // Owners/admins can only update their own company
-    if (userRole === 'param') {
+    // SuperAdmin (in Super Admin mode) can update any company
+    // Owners/admins (or param switched to Company Owner mode) can only update their own company
+    if (isSuperAdminMode) {
       // allowed
-    } else if (userRole === 'owner' || userRole === 'admin') {
+    } else if (userRole === 'param' || userRole === 'owner' || userRole === 'admin') {
       if (!userCompanyId || userCompanyId !== id) {
         return res.status(403).json({ message: 'You can only edit your own company profile' });
       }
@@ -213,13 +225,13 @@ export const updateCompany = async (req, res) => {
       return res.status(403).json({ message: 'Only owners and admins can update company profiles' });
     }
 
-    // Prevent non-param from changing sensitive fields
+    // Prevent non-SuperAdmin-mode from changing sensitive fields
     const updates = { ...req.body };
     if (updates.phone && !updates.phoneNumber) {
       updates.phoneNumber = String(updates.phone).trim();
     }
     delete updates.phone;
-    if (userRole !== 'param') {
+    if (!isSuperAdminMode) {
       delete updates.ownerId;
       delete updates.status;
     }
@@ -276,6 +288,7 @@ export const updateCompany = async (req, res) => {
 
 export const superAdminUpdateCompany = async (req, res) => {
   try {
+    if (!requireSuperAdminMode(req, res, 'Only Super Admin can update companies via admin endpoint')) return;
     const { id } = req.params;
     const updates = { ...req.body };
     if (updates.phone && !updates.phoneNumber) {
@@ -298,6 +311,7 @@ export const superAdminUpdateCompany = async (req, res) => {
 
 export const toggleCompanyStatus = async (req, res) => {
   try {
+    if (!requireSuperAdminMode(req, res, 'Only Super Admin can toggle company status')) return;
     const { id } = req.params;
     const { otpCode } = req.body;
     if (!otpCode) return res.status(400).json({ message: 'Authenticator code is required' });
@@ -338,9 +352,7 @@ export const toggleCompanyStatus = async (req, res) => {
 
 export const getTotpQr = async (req, res) => {
   try {
-    if (!req.user || req.user.role !== 'param') {
-      return res.status(403).json({ message: 'Only Super Admin can access TOTP setup' });
-    }
+    if (!requireSuperAdminMode(req, res, 'Only Super Admin can access TOTP setup')) return;
     const secret = process.env.TOTP_SECRET;
     if (!secret) return res.status(500).json({ message: 'TOTP not configured' });
     const totp = new TOTP({ issuer: 'reGen', label: 'SuperAdmin', secret, algorithm: 'SHA1', digits: 6, period: 30 });
@@ -354,9 +366,7 @@ export const getTotpQr = async (req, res) => {
 export const deleteCompany = async (req, res) => {
   try {
     // Only SuperAdmin can delete companies
-    if (!req.user || req.user.role !== 'param') {
-      return res.status(403).json({ message: 'Only Super Admin can delete companies' });
-    }
+    if (!requireSuperAdminMode(req, res, 'Only Super Admin can delete companies')) return;
 
     const { id } = req.params;
     const { otpCode, employeeAction = 'detach', targetCompanyId } = req.body;
@@ -465,9 +475,7 @@ export const deleteCompany = async (req, res) => {
 
 export const replaceCompany = async (req, res) => {
   try {
-    if (!req.user || req.user.role !== 'param') {
-      return res.status(403).json({ message: 'Only Super Admin can replace companies' });
-    }
+    if (!requireSuperAdminMode(req, res, 'Only Super Admin can replace companies')) return;
 
     const { id } = req.params;
     const { targetCompanyId, newName, newCategory, newCity, action = 'reassign' } = req.body;
@@ -528,9 +536,7 @@ export const replaceCompany = async (req, res) => {
 
 export const listBackups = async (req, res) => {
   try {
-    if (!req.user || req.user.role !== 'param') {
-      return res.status(403).json({ message: 'Only Super Admin can view backups' });
-    }
+    if (!requireSuperAdminMode(req, res, 'Only Super Admin can view backups')) return;
     await fs.promises.mkdir(BACKUPS_DIR, { recursive: true });
     const files = await fs.promises.readdir(BACKUPS_DIR);
     const backups = [];
@@ -548,9 +554,7 @@ export const listBackups = async (req, res) => {
 
 export const downloadBackup = async (req, res) => {
   try {
-    if (!req.user || req.user.role !== 'param') {
-      return res.status(403).json({ message: 'Only Super Admin can download backups' });
-    }
+    if (!requireSuperAdminMode(req, res, 'Only Super Admin can download backups')) return;
     const { filename } = req.params;
     const { otpCode } = req.query;
     if (!otpCode) return res.status(400).json({ message: 'Authenticator code is required' });
@@ -576,9 +580,7 @@ export const downloadBackup = async (req, res) => {
 
 export const deleteBackup = async (req, res) => {
   try {
-    if (!req.user || req.user.role !== 'param') {
-      return res.status(403).json({ message: 'Only Super Admin can delete backups' });
-    }
+    if (!requireSuperAdminMode(req, res, 'Only Super Admin can delete backups')) return;
     const { filename } = req.params;
     const { otpCode } = req.body;
     if (!otpCode) return res.status(400).json({ message: 'Authenticator code is required' });
@@ -602,9 +604,7 @@ export const deleteBackup = async (req, res) => {
 
 export const restoreCompany = async (req, res) => {
   try {
-    if (!req.user || req.user.role !== 'param') {
-      return res.status(403).json({ message: 'Only Super Admin can restore companies' });
-    }
+    if (!requireSuperAdminMode(req, res, 'Only Super Admin can restore companies')) return;
 
     const { filename, otpCode } = req.body;
     if (!filename) return res.status(400).json({ message: 'Backup filename is required' });

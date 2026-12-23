@@ -292,6 +292,26 @@ export async function apiFetch(urlOrPath, options = {}) {
   if (!_initialized) {
     await initBackendConfig();
   }
+  const method = String(options?.method || 'GET').toUpperCase();
+  const isMutation = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
+  const urlStr = String(urlOrPath || '');
+  const isOffline =
+    typeof window !== 'undefined' &&
+    (navigator.onLine === false || window.__regenIsOnline === false);
+  if (isMutation && isOffline && !urlStr.includes('/api/auth/logout')) {
+    throw new Error('You are offline. Reconnect to perform this action.');
+  }
   const targetUrl = resolveApiUrl(urlOrPath);
-  return fetch(targetUrl, options);
+  try {
+    const res = await fetch(targetUrl, options);
+    if (typeof window !== 'undefined') {
+      window.__regenIsOnline = true;
+    }
+    return res;
+  } catch (err) {
+    if (typeof window !== 'undefined' && !urlStr.includes('/api/health')) {
+      window.dispatchEvent(new CustomEvent('regen:network-error'));
+    }
+    throw err;
+  }
 }

@@ -10,9 +10,11 @@ import { Eye, EyeOff, Users, TrendingUp, Briefcase, Building2, UserCheck, ArrowL
 import { useTheme } from 'next-themes';
 import Footer from '../components/Footer';
 import { apiFetch } from '../lib/backendConfig';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 
 export default function LoginPage({ resetToken: resetTokenProp }) {
   const { login, isLoggingIn } = useCustomAuth();
+  const { isOnline } = useOnlineStatus();
   const { theme, resolvedTheme, setTheme } = useTheme();
   const isDark = (resolvedTheme || theme || 'dark') !== 'light';
   const emblemSrc = isDark ? '/regen-emblem.svg' : '/regen-emblem-light.svg';
@@ -90,6 +92,10 @@ export default function LoginPage({ resetToken: resetTokenProp }) {
 
   const handleLogin = async (e) => {
     if (e) e.preventDefault();
+    if (!isOnline) {
+      toast.error('Internet connection is required to sign in.');
+      return;
+    }
     const activePortal = portal || 'company';
     const trimmedId = (loginUserId || '').trim();
     if (activePortal === 'employee' && !trimmedId.includes('@')) {
@@ -104,7 +110,7 @@ export default function LoginPage({ resetToken: resetTokenProp }) {
     } catch (error) {
       console.error("Login failed", error);
       const msg = String(error?.message || '').toLowerCase();
-      if (msg.includes('maintenance') || msg.includes('failed to fetch')) {
+      if (navigator.onLine !== false && (msg.includes('maintenance') || msg.includes('failed to fetch'))) {
         if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('server-maintenance'));
         return;
       }
@@ -196,6 +202,10 @@ export default function LoginPage({ resetToken: resetTokenProp }) {
 
   const handleRegisterCompany = async (e) => {
     e.preventDefault();
+    if (!isOnline) {
+      toast.error('Internet connection is required to register a company.');
+      return;
+    }
     if (!regVerificationToken) {
       toast.error('Please verify your company email with OTP first');
       return;

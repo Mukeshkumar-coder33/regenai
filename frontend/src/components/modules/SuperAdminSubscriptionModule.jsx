@@ -21,8 +21,11 @@ import {
   useGetSuperAdminSubTransactions,
   useGetSuperAdminCompanySubHistory,
   useGetSuperAdminRevenueReport,
+  useExtendSuperAdminCompanySubscription,
   downloadSuperAdminTransactionsExport,
 } from '../../hooks/useQueries';
+import { Label } from '@/components/ui/label';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 const fmtDt = (d) => (d ? new Date(d).toLocaleString('en-IN') : '—');
@@ -48,6 +51,12 @@ export default function SuperAdminSubscriptionModule() {
   const [granularity, setGranularity] = useState('monthly');
   const [selectedTx, setSelectedTx] = useState(null);
   const [selectedCompanyId, setSelectedCompanyId] = useState(null);
+  const [extendTargetCompany, setExtendTargetCompany] = useState(null);
+  const [extendPlanCode, setExtendPlanCode] = useState('monthly');
+  const [extendDurationValue, setExtendDurationValue] = useState('1');
+  const [extendDurationUnit, setExtendDurationUnit] = useState('months');
+  const [extendNote, setExtendNote] = useState('');
+  const extendSubMutation = useExtendSuperAdminCompanySubscription();
 
   const { data: companiesData } = useGetSuperAdminSubCompanies({
     page: compPage,
@@ -348,6 +357,19 @@ export default function SuperAdminSubscriptionModule() {
                   </div>
                   <div className="flex items-center gap-2">
                     <Badge variant="outline" className="uppercase text-xs">{c.subscriptionStatus}</Badge>
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setExtendTargetCompany(c);
+                        setExtendPlanCode(c.activePlanCode || 'trial');
+                        setExtendDurationValue('1');
+                        setExtendDurationUnit('months');
+                        setExtendNote('');
+                      }}
+                      className="rounded-xl text-xs bg-[#0D9488] hover:bg-[#0F766E] text-white"
+                    >
+                      Extend Pack
+                    </Button>
                     <Button size="sm" variant="outline" onClick={() => setSelectedCompanyId(c.companyId)} className="rounded-xl text-xs">
                       Full History
                     </Button>
@@ -468,6 +490,141 @@ export default function SuperAdminSubscriptionModule() {
           </Card>
         </div>
       )}
+
+      {/* Subscription Pack Extender Dialog */}
+      <Dialog open={Boolean(extendTargetCompany)} onOpenChange={(o) => !o && setExtendTargetCompany(null)}>
+        <DialogContent className="max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <CreditCard className="w-5 h-5 text-[#0D9488]" />
+              Subscription Pack Extender
+            </DialogTitle>
+            <DialogDescription>
+              {extendTargetCompany?.companyName} — Current: {extendTargetCompany?.activePlanName || 'None'} (Expires:{' '}
+              {extendTargetCompany?.currentPeriodEnd ? fmtDt(extendTargetCompany.currentPeriodEnd) : '—'})
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!extendTargetCompany) return;
+              const val = parseInt(extendDurationValue, 10);
+              if (!Number.isFinite(val) || val <= 0) {
+                toast.error('Please enter a positive duration');
+                return;
+              }
+              try {
+                const res = await extendSubMutation.mutateAsync({
+                  companyId: extendTargetCompany.companyId,
+                  planCode: extendPlanCode,
+                  durationValue: val,
+                  durationUnit: extendDurationUnit,
+                  note: extendNote.trim(),
+                  idempotencyKey: `ext-${extendTargetCompany.companyId}-${extendPlanCode}-${val}-${extendDurationUnit}-${Date.now()}`,
+                });
+                toast.success(`Extended ${extendTargetCompany.companyName} until ${fmtDt(res.newExpiry)}`);
+                setExtendTargetCompany(null);
+              } catch (err) {
+                toast.error(err?.message || 'Failed to extend subscription');
+              }
+            }}
+            className="space-y-3"
+          >
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">Subscription Plan</Label>
+              <select
+                value={extendPlanCode}
+                onChange={(e) => setExtendPlanCode(e.target.value)}
+                className="w-full h-9 rounded-xl border border-input bg-background px-3 text-xs font-semibold"
+              >
+                <option value="trial">Free Trial</option>
+                <option value="monthly">Monthly</option>
+                <option value="yearly">Yearly</option>
+                <option value="three_year">Three-Year Plan</option>
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">Quick Presets</Label>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { label: '15 Days', v: '15', u: 'days' },
+                  { label: '1 Month', v: '1', u: 'months' },
+                  { label: '2 Months', v: '2', u: 'months' },
+                  { label: '1 Year', v: '1', u: 'years' },
+                ].map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() => {
+                      setExtendDurationValue(p.v);
+                      setExtendDurationUnit(p.u);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+                      extendDurationValue === p.v && extendDurationUnit === p.u
+                        ? 'bg-[#0D9488] text-white border-[#0D9488]'
+                        : 'bg-secondary/40 border-border hover:border-[#0D9488]'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Custom Duration</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={3650}
+                  value={extendDurationValue}
+                  onChange={(e) => setExtendDurationValue(e.target.value)}
+                  required
+                  className="h-9 text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Unit</Label>
+                <select
+                  value={extendDurationUnit}
+                  onChange={(e) => setExtendDurationUnit(e.target.value)}
+                  className="w-full h-9 rounded-xl border border-input bg-background px-3 text-xs font-semibold"
+                >
+                  <option value="days">Days</option>
+                  <option value="months">Months</option>
+                  <option value="years">Years</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">Note (Optional)</Label>
+              <Input
+                value={extendNote}
+                onChange={(e) => setExtendNote(e.target.value)}
+                placeholder="Reason for extension..."
+                className="h-9 text-xs"
+              />
+            </div>
+
+            <DialogFooter>
+              <Button type="button" variant="outline" size="sm" onClick={() => setExtendTargetCompany(null)}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={extendSubMutation.isPending}
+                className="bg-[#0D9488] hover:bg-[#0F766E] text-white"
+              >
+                {extendSubMutation.isPending ? 'Extending...' : 'Confirm Extension'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

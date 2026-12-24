@@ -1,6 +1,8 @@
 import 'dart:math';
 
+import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../messenger/data/messenger_socket_service.dart';
 
 import '../../../core/storage/session_storage.dart';
 import '../../../core/theme/celadon_colors.dart';
@@ -49,11 +51,19 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
   int _sickAlloc = 0;
   int _currentPage = 1;
   static const int _pageSize = 5;
+  StreamSubscription? _notifSub;
 
   @override
   void initState() {
     super.initState();
     _loadAllData();
+    _notifSub = MessengerSocketService.instance.onNotification.listen((data) {
+      if (!mounted) return;
+      final type = (data['type'] ?? '').toString().toLowerCase();
+      if (type.contains('leave')) {
+        _loadAllData();
+      }
+    });
   }
 
   @override
@@ -74,6 +84,7 @@ class _LeaveRequestViewState extends State<LeaveRequestView> {
 
   @override
   void dispose() {
+    _notifSub?.cancel();
     _reasonController.dispose();
     super.dispose();
   }

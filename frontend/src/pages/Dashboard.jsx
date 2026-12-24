@@ -325,9 +325,6 @@ export default function Dashboard({ userProfile }) {
     if (!myNotifications.length) return;
     const unseen = myNotifications.filter((n) => !seenNotifications[n.id] && !n.read);
     if (!unseen.length) return;
-    if (unseen.length === 1) {
-      toast(`${unseen[0].title}: ${unseen[0].message}`);
-    }
     setSeenNotifications((prev) => {
       const next = { ...prev };
       unseen.forEach((n) => {

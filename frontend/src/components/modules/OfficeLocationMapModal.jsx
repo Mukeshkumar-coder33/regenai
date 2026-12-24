@@ -358,6 +358,7 @@ export default function OfficeLocationMapModal({
         longitude: lon,
         address: officeAddress || '',
         radius: configuredRadius,
+        enabled: initialLocation?.enabled !== false,
       });
 
       toast.success(`Office location and ${configuredRadius}-metre attendance geofence saved successfully!`);

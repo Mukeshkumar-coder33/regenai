@@ -39,6 +39,7 @@ class _CompanyLocationSettingsViewState
   double? _longitude;
   String _address = '';
   double _radiusMetres = 5.0;
+  bool _geolocationEnabled = true;
 
   @override
   void initState() {
@@ -111,20 +112,22 @@ class _CompanyLocationSettingsViewState
         widget.company.id,
       );
       if (!mounted) return;
-      if (saved != null &&
-          saved['latitude'] != null &&
-          saved['longitude'] != null) {
-        final lat = double.tryParse(saved['latitude'].toString());
-        final lon = double.tryParse(saved['longitude'].toString());
+      if (saved != null) {
+        final hasLat = saved['latitude'] != null && saved['longitude'] != null;
+        final lat = hasLat ? double.tryParse(saved['latitude'].toString()) : null;
+        final lon = hasLat ? double.tryParse(saved['longitude'].toString()) : null;
         final rad = double.tryParse((saved['radius'] ?? 5).toString()) ?? 5.0;
+        final isEnabled = saved['enabled'] != false;
         setState(() {
-          _latitude = lat;
-          _longitude = lon;
-          _address = saved['address']?.toString() ?? '';
+          _latitude = lat ?? widget.company.latitude;
+          _longitude = lon ?? widget.company.longitude;
+          _address = saved['address']?.toString() ??
+              (widget.company.attendanceAddress ?? widget.company.address ?? '');
           _radiusMetres = rad > 0 ? rad : 5.0;
           _radiusCtrl.text = _radiusMetres == _radiusMetres.roundToDouble()
               ? _radiusMetres.toInt().toString()
               : _radiusMetres.toString();
+          _geolocationEnabled = isEnabled;
           _isLoading = false;
         });
         return;
@@ -137,6 +140,7 @@ class _CompanyLocationSettingsViewState
       _address = widget.company.attendanceAddress ?? widget.company.address ?? '';
       _radiusMetres = (widget.company.radius ?? 5).toDouble();
       _radiusCtrl.text = _radiusMetres.toInt().toString();
+      _geolocationEnabled = widget.company.geolocationEnabled;
       _isLoading = false;
     });
   }
@@ -267,7 +271,7 @@ class _CompanyLocationSettingsViewState
         longitude: _longitude!,
         address: resolvedAddress,
         radius: parsedRadius,
-        enabled: true,
+        enabled: _geolocationEnabled,
       );
       if (!mounted) return;
       final serverRadius = savedLoc != null && savedLoc['radius'] != null
@@ -338,6 +342,63 @@ class _CompanyLocationSettingsViewState
                     onBack: () => Navigator.of(context).pop(_hasSaved),
                   ),
                   const SizedBox(height: 14),
+
+                  // Location-Based Attendance ON / OFF Control
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: CeladonColors.borderLight),
+                    ),
+                    child: SwitchListTile(
+                      value: _geolocationEnabled,
+                      activeThumbColor: CeladonColors.primary,
+                      title: const Text(
+                        'Location-Based Attendance',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: CeladonColors.textPrimary,
+                        ),
+                      ),
+                      subtitle: Text(
+                        _geolocationEnabled
+                            ? 'ON • Employees must be within the office geofence to check in/out or take breaks.'
+                            : 'OFF • Employees can check in/out and take breaks without GPS or geofence checks.',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: CeladonColors.textSecondary,
+                        ),
+                      ),
+                      onChanged: _isSaving
+                          ? null
+                          : (val) async {
+                              setState(() => _geolocationEnabled = val);
+                              try {
+                                await _attendanceService.updateOfficeLocation(
+                                  widget.company.id,
+                                  latitude: _latitude ?? widget.company.latitude,
+                                  longitude: _longitude ?? widget.company.longitude,
+                                  address: _address.isNotEmpty
+                                      ? _address
+                                      : (widget.company.attendanceAddress ?? widget.company.address),
+                                  radius: _radiusMetres > 0 ? _radiusMetres : 5.0,
+                                  enabled: val,
+                                );
+                                _hasSaved = true;
+                                _showMsg(
+                                  'Location-based attendance turned ${val ? 'ON' : 'OFF'}.',
+                                );
+                              } catch (e) {
+                                if (mounted) {
+                                  setState(() => _geolocationEnabled = !val);
+                                  _showMsg('Failed to update setting: $e', isError: true);
+                                }
+                              }
+                            },
+                    ),
+                  ),
+                  const SizedBox(height: 12),
 
                   // Search Bar + Use Current Location + Interactive Map
                   Container(

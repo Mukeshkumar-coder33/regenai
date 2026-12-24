@@ -65,6 +65,18 @@ export const verifyGeofenceOrThrow = async (companyId, coords, previousActions =
       ? company.attendanceLocation
       : company.officeLocation;
 
+  const isLocationExplicitlyDisabled =
+    company.attendanceLocation?.enabled === false ||
+    company.officeLocation?.enabled === false ||
+    office?.enabled === false;
+
+  if (isLocationExplicitlyDisabled) {
+    return {
+      skipped: true,
+      reason: 'COMPANY_LOCATION_DISABLED',
+    };
+  }
+
   if (!office || typeof office.latitude !== 'number' || typeof office.longitude !== 'number') {
     const err = new Error('Company office location has not been configured. Please ask your company administrator to configure it in Company Settings.');
     err.statusCode = 400;
@@ -266,15 +278,17 @@ export const recordAttendance = async (req, res) => {
           timestamp: body.locationTimestamp ?? body.coords?.timestamp ?? body.locationCoordinates?.timestamp,
           isMock: body.isMock ?? body.coords?.isMock,
         });
-        body.locationCoords = geo.coords;
-        body.actionLocations = [{
-          action: 'check_in',
-          latitude: geo.coords.latitude,
-          longitude: geo.coords.longitude,
-          accuracy: geo.coords.accuracy,
-          distance: geo.coords.distance,
-          timestamp: geo.coords.timestamp,
-        }];
+        if (!geo?.skipped && geo?.coords) {
+          body.locationCoords = geo.coords;
+          body.actionLocations = [{
+            action: 'check_in',
+            latitude: geo.coords.latitude,
+            longitude: geo.coords.longitude,
+            accuracy: geo.coords.accuracy,
+            distance: geo.coords.distance,
+            timestamp: geo.coords.timestamp,
+          }];
+        }
       }
     }
 
@@ -467,26 +481,28 @@ export const updateAttendance = async (req, res) => {
           timestamp: updateData.locationTimestamp ?? req.body.locationTimestamp ?? req.body.coords?.timestamp,
           isMock: updateData.isMock ?? req.body.isMock ?? req.body.coords?.isMock,
         }, existing.actionLocations || []);
-        updateData.locationCoords = geo.coords;
-        const actionLabel = isCheckOut
-          ? 'check_out'
-          : isStartOfficial
-            ? 'lunch_in'
-            : isEndOfficial
-              ? 'lunch_out'
-              : isStartCasual
-                ? 'casual_in'
-                : 'casual_out';
-        updateData.$push = {
-          actionLocations: {
-            action: actionLabel,
-            latitude: geo.coords.latitude,
-            longitude: geo.coords.longitude,
-            accuracy: geo.coords.accuracy,
-            distance: geo.coords.distance,
-            timestamp: geo.coords.timestamp,
-          },
-        };
+        if (!geo?.skipped && geo?.coords) {
+          updateData.locationCoords = geo.coords;
+          const actionLabel = isCheckOut
+            ? 'check_out'
+            : isStartOfficial
+              ? 'lunch_in'
+              : isEndOfficial
+                ? 'lunch_out'
+                : isStartCasual
+                  ? 'casual_in'
+                  : 'casual_out';
+          updateData.$push = {
+            actionLocations: {
+              action: actionLabel,
+              latitude: geo.coords.latitude,
+              longitude: geo.coords.longitude,
+              accuracy: geo.coords.accuracy,
+              distance: geo.coords.distance,
+              timestamp: geo.coords.timestamp,
+            },
+          };
+        }
       }
     }
 

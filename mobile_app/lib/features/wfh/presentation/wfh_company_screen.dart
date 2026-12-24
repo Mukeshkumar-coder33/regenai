@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../../core/theme/celadon_colors.dart';
 import '../../../core/widgets/regen_page_header.dart';
+import '../../auth/data/user_model.dart';
+import '../../dashboard/data/dashboard_service.dart';
 import '../data/wfh_models.dart';
 import '../data/wfh_service.dart';
 
@@ -20,7 +22,9 @@ class WfhCompanyScreen extends StatefulWidget {
 
 class _WfhCompanyScreenState extends State<WfhCompanyScreen> {
   final WfhService _wfhService = WfhService();
+  final DashboardService _dashboardService = DashboardService();
   final TextEditingController _searchController = TextEditingController();
+  List<UserModel> _employees = [];
 
   bool _isLoading = true;
   bool _isToggling = false;
@@ -62,10 +66,18 @@ class _WfhCompanyScreenState extends State<WfhCompanyScreen> {
       _errorMessage = null;
     });
     try {
-      final data = await _wfhService.getCompanyRequests();
+      final results = await Future.wait([
+        _wfhService.getCompanyRequests(),
+        _dashboardService.getUsers().catchError((_) => <UserModel>[]),
+      ]);
+      final data = results[0] as WfhCompanyOverview;
+      final users = (results[1] as List<UserModel>)
+          .where((u) => u.role.toLowerCase() != 'owner' && !u.isSuperAdmin)
+          .toList();
       if (!mounted) return;
       setState(() {
         _overview = data;
+        _employees = users;
         _isLoading = false;
       });
 
@@ -450,6 +462,20 @@ class _WfhCompanyScreenState extends State<WfhCompanyScreen> {
                       ],
                     ),
                   ],
+                  if (req.status == 'approved' && req.pendingExtension == null) ...[
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          _showOwnerExtendDialog(req);
+                        },
+                        icon: const Icon(Icons.date_range_rounded, size: 18),
+                        label: const Text('Extend WFH Period'),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -483,6 +509,233 @@ class _WfhCompanyScreenState extends State<WfhCompanyScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _showAssignWfhSheet() async {
+    String empQuery = '';
+    UserModel? selectedEmp;
+    bool immediate = true;
+    final today = DateTime.now();
+    DateTime startDate = today;
+    DateTime endDate = today.add(const Duration(days: 1));
+    final reasonCtrl = TextEditingController();
+    bool saving = false;
+
+    String toYmd(DateTime d) =>
+        '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final filteredEmps = _employees.where((u) {
+            if (empQuery.trim().isEmpty) return true;
+            final q = empQuery.trim().toLowerCase();
+            return u.name.toLowerCase().contains(q) ||
+                u.username.toLowerCase().contains(q) ||
+                u.userId.toLowerCase().contains(q) ||
+                (u.department ?? '').toLowerCase().contains(q);
+          }).toList();
+
+          return Container(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              16,
+              18,
+              MediaQuery.of(ctx).viewInsets.bottom + 24,
+            ),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Assign Work From Home',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search),
+                      hintText: 'Search employee...',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (v) => setModalState(() => empQuery = v),
+                  ),
+                  const SizedBox(height: 8),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 150),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: filteredEmps.length,
+                      itemBuilder: (_, idx) {
+                        final emp = filteredEmps[idx];
+                        final eid = emp.userId.isNotEmpty ? emp.userId : emp.id;
+                        final isSel = selectedEmp != null &&
+                            (selectedEmp!.userId.isNotEmpty ? selectedEmp!.userId : selectedEmp!.id) == eid;
+                        return ListTile(
+                          dense: true,
+                          selected: isSel,
+                          selectedTileColor: CeladonColors.primary.withValues(alpha: 0.1),
+                          title: Text('${emp.name.isNotEmpty ? emp.name : emp.username} ($eid)', style: const TextStyle(fontSize: 13)),
+                          subtitle: (emp.department ?? '').isNotEmpty ? Text(emp.department!, style: const TextStyle(fontSize: 11)) : null,
+                          onTap: () => setModalState(() => selectedEmp = emp),
+                        );
+                      },
+                    ),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Immediate (Today) to End Date', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    value: immediate,
+                    onChanged: (v) => setModalState(() => immediate = v),
+                  ),
+                  Row(
+                    children: [
+                      if (!immediate)
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () async {
+                              final picked = await showDatePicker(
+                                context: ctx,
+                                initialDate: startDate,
+                                firstDate: today,
+                                lastDate: today.add(const Duration(days: 365)),
+                              );
+                              if (picked != null) setModalState(() => startDate = picked);
+                            },
+                            child: Text('Start: ${toYmd(startDate)}', style: const TextStyle(fontSize: 12)),
+                          ),
+                        ),
+                      if (!immediate) const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () async {
+                            final picked = await showDatePicker(
+                              context: ctx,
+                              initialDate: endDate.isBefore(startDate) ? startDate : endDate,
+                              firstDate: immediate ? today : startDate,
+                              lastDate: today.add(const Duration(days: 365)),
+                            );
+                            if (picked != null) setModalState(() => endDate = picked);
+                          },
+                          child: Text('End: ${toYmd(endDate)}', style: const TextStyle(fontSize: 12)),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: reasonCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Reason (Optional)',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: CeladonColors.primary, foregroundColor: Colors.white),
+                    onPressed: (saving || selectedEmp == null)
+                        ? null
+                        : () async {
+                            setModalState(() => saving = true);
+                            final eid = selectedEmp!.userId.isNotEmpty ? selectedEmp!.userId : selectedEmp!.id;
+                            try {
+                              await _wfhService.assignWfhByOwner(
+                                employeeId: eid,
+                                startDate: immediate ? toYmd(today) : toYmd(startDate),
+                                endDate: toYmd(endDate),
+                                immediate: immediate,
+                                reason: reasonCtrl.text.trim(),
+                              );
+                              if (ctx.mounted) Navigator.pop(ctx);
+                              _showSnack('WFH assigned successfully');
+                              await _loadData();
+                            } catch (e) {
+                              setModalState(() => saving = false);
+                              _showSnack(e.toString(), isError: true);
+                            }
+                          },
+                    child: Text(saving ? 'Assigning...' : 'Assign WFH'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _showOwnerExtendDialog(WfhRequestModel req) async {
+    final curEnd = DateTime.tryParse(req.endDate) ?? DateTime.now();
+    DateTime nextEnd = curEnd.add(const Duration(days: 1));
+    final reasonCtrl = TextEditingController();
+    bool saving = false;
+    String toYmd(DateTime d) =>
+        '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          title: const Text('Extend WFH Period', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('${req.employeeName} (Current end: ${req.endDate})', style: const TextStyle(fontSize: 12.5)),
+              const SizedBox(height: 10),
+              OutlinedButton(
+                onPressed: () async {
+                  final picked = await showDatePicker(
+                    context: ctx,
+                    initialDate: nextEnd,
+                    firstDate: curEnd.add(const Duration(days: 1)),
+                    lastDate: curEnd.add(const Duration(days: 365)),
+                  );
+                  if (picked != null) setModalState(() => nextEnd = picked);
+                },
+                child: Text('New End Date: ${toYmd(nextEnd)}'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: reasonCtrl,
+                decoration: const InputDecoration(labelText: 'Extension Note', border: OutlineInputBorder(), isDense: true),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: saving ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: CeladonColors.primary, foregroundColor: Colors.white),
+              onPressed: saving
+                  ? null
+                  : () async {
+                      setModalState(() => saving = true);
+                      try {
+                        await _wfhService.extendWfhByOwner(req.requestId, endDate: toYmd(nextEnd), reason: reasonCtrl.text.trim());
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        _showSnack('WFH extended until ${toYmd(nextEnd)}');
+                        await _loadData();
+                      } catch (e) {
+                        setModalState(() => saving = false);
+                        _showSnack(e.toString(), isError: true);
+                      }
+                    },
+              child: Text(saving ? 'Saving...' : 'Extend'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -532,6 +785,24 @@ class _WfhCompanyScreenState extends State<WfhCompanyScreen> {
                         },
                       ),
                       const SizedBox(height: 14),
+
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: CeladonColors.primary,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        onPressed: _showAssignWfhSheet,
+                        icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                        label: const Text(
+                          'Assign WFH to Employee',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
 
                       if (_errorMessage != null) ...[
                         Container(

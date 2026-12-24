@@ -230,22 +230,18 @@ export const getUserNotifications = async (req, res) => {
     const idList = Array.from(userIds).filter(Boolean);
     let filter;
     if (isCallerSuperAdmin) {
-      // Super Admin sees ONLY notifications addressed to Super Admin, never Company Owner-targeted or self-sent alerts
+      // Super Admin sees ONLY notifications addressed to Super Admin for:
+      // 1) New company registration/addition, 2) Subscription activation, 3) Messages/calls addressed to Super Admin
       filter = {
         userId: { $in: idList },
         targetRole: { $ne: 'user' },
+        'metadata.targetRole': { $ne: 'user' },
         senderId: { $nin: idList },
         'metadata.auditSenderId': { $nin: idList },
-      };
-    } else if (isOwnerOrAdmin && userCompId) {
-      // Company Owner / Admin sees their company notifications, NEVER Super Admin support reply notifications!
-      filter = {
-        targetRole: { $ne: 'param' },
-        'metadata.targetRole': { $ne: 'param' },
         $or: [
-          { userId: { $in: idList } },
-          { companyId: userCompId }
-        ]
+          { type: { $in: ['company', 'company_registered', 'company_added', 'subscription', 'subscription_activated', 'text_message', 'dm', 'support', 'voice_call', 'video_call'] } },
+          { 'metadata.type': { $in: ['company_registered', 'company_added', 'new_company', 'subscription_activated', 'subscription', 'subscription_extended', 'support_message', 'dm'] } },
+        ],
       };
     } else {
       filter = {
@@ -345,18 +341,8 @@ export const markAllNotificationsRead = async (req, res) => {
       } catch (_) {}
     }
 
-    let filter;
-    if (isOwnerOrAdmin && userCompId) {
-      filter = {
-        $or: [
-          { userId: { $in: Array.from(userIds) } },
-          { companyId: userCompId }
-        ],
-        read: false
-      };
-    } else {
-      filter = { userId: { $in: Array.from(userIds) }, read: false };
-    }
+    const filter = { userId: { $in: Array.from(userIds) }, read: false };
+    if (userCompId) filter.companyId = userCompId;
 
     const result = await Notification.updateMany(filter, { $set: { read: true } });
     
@@ -409,6 +395,27 @@ export const createAndSendNotification = async (payload) => {
       (payload.senderName ? `Update from ${payload.senderName}` : `${rawType.replace(/_/g, ' ')} update`);
 
     const resolvedTargetRole = String(payload.targetRole || payload.metadata?.targetRole || '').trim().toLowerCase();
+    const metaType = String(payload.metadata?.type || '').trim().toLowerCase();
+    if (resolvedTargetRole === 'param') {
+      const allowedSaTypes = new Set([
+        'company',
+        'company_registered',
+        'company_added',
+        'new_company',
+        'subscription',
+        'subscription_activated',
+        'subscription_extended',
+        'text_message',
+        'dm',
+        'support',
+        'support_message',
+        'voice_call',
+        'video_call',
+      ]);
+      if (!allowedSaTypes.has(String(rawType).toLowerCase()) && !allowedSaTypes.has(metaType)) {
+        return null;
+      }
+    }
     const doc = {
       id: payload.id || `notif-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
       companyId: payload.companyId,
@@ -664,13 +671,6 @@ export const clearAllNotifications = async (req, res) => {
     let filter;
     if (isParamCaller) {
       filter = { userId: { $in: Array.from(userIds) }, $or: [{ companyId: null }, { companyId: { $exists: false } }] };
-    } else if (isOwnerOrAdmin && userCompId) {
-      filter = {
-        $or: [
-          { userId: { $in: Array.from(userIds) } },
-          { companyId: userCompId }
-        ]
-      };
     } else {
       filter = { userId: { $in: Array.from(userIds) } };
       if (userCompId) filter.companyId = userCompId;

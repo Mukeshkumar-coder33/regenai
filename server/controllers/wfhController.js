@@ -822,3 +822,196 @@ export const rejectWfhExtension = async (req, res) => {
     return res.status(500).json({ message: err.message || 'Failed to reject extension' });
   }
 };
+
+export const assignWfhByOwner = async (req, res) => {
+  try {
+    if (!req.companyId) return res.status(400).json({ message: 'Company context required' });
+    if (!isApprover(req.user)) {
+      return res.status(403).json({ message: 'Only company owners or admins can assign WFH' });
+    }
+
+    const { employeeId, startDate: rawStart, endDate: rawEnd, immediate = false, reason: rawReason } = req.body || {};
+    const targetEmpId = String(employeeId || '').trim();
+    if (!targetEmpId) {
+      return res.status(400).json({ message: 'Employee selection is required' });
+    }
+
+    const { todayYmd } = await getCompanyContext(req.companyId);
+    const startDate = immediate ? todayYmd : normalizeYmd(rawStart);
+    const endDate = normalizeYmd(rawEnd);
+
+    if (!startDate || !endDate) {
+      return res.status(400).json({ message: 'Valid startDate and endDate (YYYY-MM-DD) are required' });
+    }
+    if (endDate < startDate) {
+      return res.status(400).json({ message: 'End date cannot be before start date' });
+    }
+    if (endDate < todayYmd) {
+      return res.status(400).json({ message: 'End date cannot be in the past' });
+    }
+
+    const isOid = /^[0-9a-fA-F]{24}$/.test(targetEmpId);
+    const empUser = await User.findOne({
+      companyId: req.companyId,
+      $or: [
+        { userId: targetEmpId },
+        { StaffId: targetEmpId },
+        { username: targetEmpId },
+        ...(isOid ? [{ _id: targetEmpId }] : []),
+      ],
+    }).select('userId StaffId username name department designation avatar role').lean();
+
+    if (!empUser) {
+      return res.status(404).json({ message: 'Employee not found in this company' });
+    }
+    if (['owner', 'param', 'superadmin'].includes(String(empUser.role || '').toLowerCase())) {
+      return res.status(400).json({ message: 'WFH cannot be assigned to an owner account' });
+    }
+
+    const empIds = Array.from(new Set([
+      empUser.userId,
+      empUser.StaffId,
+      empUser.username,
+      String(empUser._id),
+    ].map((v) => String(v || '').trim()).filter(Boolean)));
+    const canonicalEmpId = String(empUser.userId || empUser.StaffId || empUser._id);
+
+    const overlap = await WfhRequest.findOne({
+      companyId: req.companyId,
+      employeeId: { $in: empIds },
+      status: { $in: ['pending', 'approved'] },
+      startDate: { $lte: endDate },
+      endDate: { $gte: startDate },
+    }).lean();
+
+    if (overlap) {
+      return res.status(409).json({
+        message: `Employee already has a ${overlap.status} WFH record covering ${overlap.startDate} to ${overlap.endDate}. You can extend it instead.`,
+      });
+    }
+
+    const actorId = String(req.user?.userId || req.user?.StaffId || req.user?.id || '');
+    const actorName = String(req.user?.name || req.user?.username || 'Company Owner');
+    const reason = String(rawReason || '').trim() || 'Assigned by Company Owner';
+
+    const doc = await WfhRequest.create({
+      requestId: `wfh-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      companyId: req.companyId,
+      employeeId: canonicalEmpId,
+      staffId: String(empUser.StaffId || ''),
+      employeeName: String(empUser.name || empUser.username || canonicalEmpId),
+      department: String(empUser.department || ''),
+      designation: String(empUser.designation || ''),
+      avatar: String(empUser.avatar || ''),
+      startDate,
+      endDate,
+      reason,
+      status: 'approved',
+      approvedBy: actorId,
+      approvedAt: new Date(),
+      assignedByOwner: true,
+      assignedBy: actorId,
+    });
+
+    try {
+      await createAndSendNotification({
+        id: `wfh-assigned-${doc.requestId}`,
+        companyId: req.companyId,
+        userId: canonicalEmpId,
+        targetRole: 'user',
+        title: 'Work From Home Assigned',
+        message: `You have been assigned Work From Home from ${formatDisplayDate(startDate)} to ${formatDisplayDate(endDate)}.`,
+        type: 'wfh',
+        senderId: actorId,
+        senderName: actorName,
+        metadata: {
+          module: 'profile',
+          tab: 'wfh',
+          requestId: doc.requestId,
+          action: 'wfh_assigned',
+          auditSenderId: actorId,
+        },
+      });
+    } catch (_) {}
+
+    emitToCompany('wfh:change', req.companyId, { action: 'assigned', requestId: doc.requestId });
+    const [enriched] = await enrichWfhDocs([doc], req.companyId, todayYmd);
+    return res.status(201).json(enriched);
+  } catch (err) {
+    return res.status(500).json({ message: err.message || 'Failed to assign WFH' });
+  }
+};
+
+export const extendWfhByOwner = async (req, res) => {
+  try {
+    if (!req.companyId) return res.status(400).json({ message: 'Company context required' });
+    if (!isApprover(req.user)) {
+      return res.status(403).json({ message: 'Only company owners or admins can extend WFH' });
+    }
+
+    const { requestId } = req.params;
+    const newEndDate = normalizeYmd(req.body?.endDate || req.body?.requestedEndDate);
+    const reason = String(req.body?.reason || '').trim() || 'Extended by Company Owner';
+    if (!newEndDate) {
+      return res.status(400).json({ message: 'Valid new endDate (YYYY-MM-DD) is required' });
+    }
+
+    const { todayYmd } = await getCompanyContext(req.companyId);
+    const doc = await WfhRequest.findOne({ requestId, companyId: req.companyId });
+    if (!doc) return res.status(404).json({ message: 'WFH record not found' });
+    if (doc.status !== 'approved') {
+      return res.status(400).json({ message: 'Only approved WFH records can be extended' });
+    }
+    if (newEndDate <= doc.endDate) {
+      return res.status(400).json({ message: `New end date must be after current end date (${doc.endDate})` });
+    }
+    if (newEndDate < todayYmd) {
+      return res.status(400).json({ message: 'New end date cannot be in the past' });
+    }
+
+    const actorId = String(req.user?.userId || req.user?.StaffId || req.user?.id || '');
+    const actorName = String(req.user?.name || req.user?.username || 'Company Owner');
+    const extId = `ext-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    doc.endDate = newEndDate;
+    doc.extensionRequests = doc.extensionRequests || [];
+    doc.extensionRequests.push({
+      extensionId: extId,
+      requestedEndDate: newEndDate,
+      reason,
+      status: 'approved',
+      requestedAt: new Date(),
+      reviewedBy: actorId,
+      reviewedAt: new Date(),
+    });
+    await doc.save();
+
+    try {
+      await createAndSendNotification({
+        id: `wfh-owner-ext-${extId}`,
+        companyId: req.companyId,
+        userId: doc.employeeId,
+        targetRole: 'user',
+        title: 'Work From Home Extended',
+        message: `Your Work From Home period has been extended until ${formatDisplayDate(newEndDate)}.`,
+        type: 'wfh',
+        senderId: actorId,
+        senderName: actorName,
+        metadata: {
+          module: 'profile',
+          tab: 'wfh',
+          requestId: doc.requestId,
+          extensionId: extId,
+          action: 'wfh_extended',
+          auditSenderId: actorId,
+        },
+      });
+    } catch (_) {}
+
+    emitToCompany('wfh:change', req.companyId, { action: 'extended', requestId: doc.requestId });
+    const [enriched] = await enrichWfhDocs([doc], req.companyId, todayYmd);
+    return res.json(enriched);
+  } catch (err) {
+    return res.status(500).json({ message: err.message || 'Failed to extend WFH' });
+  }
+};

@@ -739,6 +739,41 @@ export const updateOfficeLocation = async (req, res) => {
 
     const { latitude, longitude, address, radius, enabled } = req.body;
     const isNullOrEmpty = (v) => v === null || v === undefined || v === '';
+    const isOid = mongoose.isValidObjectId(id);
+    const filter = isOid ? { $or: [{ _id: new mongoose.Types.ObjectId(id) }, { ownerId: id }] } : { ownerId: id };
+
+    // Allow toggling location requirement ON/OFF without re-submitting coordinates
+    if (typeof enabled === 'boolean' && isNullOrEmpty(latitude) && isNullOrEmpty(longitude)) {
+      const existingCompany = await Company.findOne(filter).select('attendanceLocation officeLocation').lean();
+      if (!existingCompany) return res.status(404).json({ message: 'Company not found' });
+      const prevLoc =
+        existingCompany.attendanceLocation?.latitude != null
+          ? existingCompany.attendanceLocation
+          : (existingCompany.officeLocation || {});
+      if (enabled === true && (typeof prevLoc.latitude !== 'number' || typeof prevLoc.longitude !== 'number')) {
+        return res.status(400).json({ message: 'Please set office coordinates before enabling location-based attendance' });
+      }
+      const toggledPayload = {
+        ...prevLoc,
+        radius: Number(prevLoc.radius) > 0 ? Number(prevLoc.radius) : 5,
+        enabled,
+        updatedAt: new Date(),
+      };
+      await Company.collection.updateOne(filter, {
+        $set: {
+          officeLocation: toggledPayload,
+          attendanceLocation: toggledPayload,
+        },
+      }).catch(() => {});
+      const updatedCompany = await Company.findOne(filter);
+      return res.status(200).json({
+        message: `Company attendance location ${enabled ? 'enabled' : 'disabled'} successfully`,
+        officeLocation: toggledPayload,
+        attendanceLocation: toggledPayload,
+        company: updatedCompany,
+      });
+    }
+
     const lat = isNullOrEmpty(latitude) ? NaN : Number(latitude);
     const lon = isNullOrEmpty(longitude) ? NaN : Number(longitude);
 
@@ -763,9 +798,6 @@ export const updateOfficeLocation = async (req, res) => {
       enabled: enabled !== false,
       updatedAt: new Date(),
     };
-
-    const isOid = mongoose.isValidObjectId(id);
-    const filter = isOid ? { $or: [{ _id: new mongoose.Types.ObjectId(id) }, { ownerId: id }] } : { ownerId: id };
 
     await Company.collection.updateOne(filter, {
       $set: {
@@ -797,9 +829,18 @@ export const getOfficeLocation = async (req, res) => {
     }
     const company = await Company.findById(id).select('attendanceLocation officeLocation name').lean();
     if (!company) return res.status(404).json({ message: 'Company not found' });
-    const loc = company.attendanceLocation?.latitude != null
+    const rawLoc = company.attendanceLocation?.latitude != null || company.attendanceLocation?.enabled === false
       ? company.attendanceLocation
       : (company.officeLocation || null);
+    const loc = rawLoc
+      ? {
+          ...rawLoc,
+          enabled:
+            company.attendanceLocation?.enabled !== false &&
+            company.officeLocation?.enabled !== false &&
+            rawLoc.enabled !== false,
+        }
+      : null;
     res.status(200).json({
       attendanceLocation: loc,
       officeLocation: loc,

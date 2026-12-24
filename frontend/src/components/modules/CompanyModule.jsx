@@ -5,6 +5,7 @@ import {
   useGetAllCompanies, 
   useCreateCompany, 
   useUpdateCompany, 
+  useUpdateCompanyOfficeLocation,
   useGetAllUsers,
   useGetCompanyPolicyReviews,
   useAllowEmployeeWorkForward,
@@ -101,6 +102,7 @@ export default function CompanyModule({ userProfile }) {
   const { data: companies = [] } = useGetAllCompanies();
   const createCompany = useCreateCompany();
   const updateCompany = useUpdateCompany();
+  const updateCompanyOfficeLocation = useUpdateCompanyOfficeLocation();
   const { data: users = [] } = useGetAllUsers();
   const { data: projects = [], isLoading: isProjectsLoading } = useGetProjects();
   const { data: tasks = [] } = useGetAllTasks();
@@ -1154,8 +1156,37 @@ export default function CompanyModule({ userProfile }) {
             <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 p-4 sm:p-6">
                 {/* Office Attendance Geofence Status Card */}
                 {(() => {
-                  const officeRadius =
-                    Number(currentCompany?.officeLocation?.radius ?? currentCompany?.attendanceLocation?.radius ?? 5) || 5;
+                  const activeLoc = currentCompany?.attendanceLocation?.latitude != null || currentCompany?.attendanceLocation?.enabled === false
+                    ? currentCompany.attendanceLocation
+                    : currentCompany?.officeLocation;
+                  const officeRadius = Number(activeLoc?.radius ?? 5) || 5;
+                  const isLocationEnabled = activeLoc?.enabled !== false;
+                  const hasCoords = activeLoc?.latitude != null && activeLoc?.longitude != null;
+                  const handleToggleLocationEnabled = async () => {
+                    const nextEnabled = !isLocationEnabled;
+                    if (nextEnabled && !hasCoords) {
+                      toast.info('Please set your office coordinates first to enable location-based attendance.');
+                      setIsOfficeMapOpen(true);
+                      return;
+                    }
+                    try {
+                      await updateCompanyOfficeLocation.mutateAsync({
+                        companyId: currentCompany?._id || currentCompany?.id,
+                        enabled: nextEnabled,
+                        ...(hasCoords
+                          ? {
+                              latitude: Number(activeLoc.latitude),
+                              longitude: Number(activeLoc.longitude),
+                              address: activeLoc.address || '',
+                              radius: officeRadius,
+                            }
+                          : {}),
+                      });
+                      toast.success(`Location-based attendance turned ${nextEnabled ? 'ON' : 'OFF'}`);
+                    } catch (err) {
+                      toast.error(err?.message || 'Failed to update location setting');
+                    }
+                  };
                   return (
                 <div className="md:col-span-2 p-4 rounded-2xl border border-border bg-secondary/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                   <div className="space-y-1">
@@ -1164,7 +1195,11 @@ export default function CompanyModule({ userProfile }) {
                         <MapPin className="w-4 h-4 text-emerald-500" />
                         Office Attendance Geofence ({officeRadius} {officeRadius === 1 ? 'Metre' : 'Metres'})
                       </span>
-                      {currentCompany?.officeLocation?.latitude != null ? (
+                      {!isLocationEnabled ? (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-500/15 text-slate-600 dark:text-slate-300 border border-slate-500/30">
+                          Location OFF · GPS Not Required
+                        </span>
+                      ) : hasCoords ? (
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
                           Active · {officeRadius}m Radius
                         </span>
@@ -1175,21 +1210,39 @@ export default function CompanyModule({ userProfile }) {
                       )}
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      {currentCompany?.officeLocation?.latitude != null
-                        ? `Saved Office: ${currentCompany.officeLocation.latitude.toFixed(6)}, ${currentCompany.officeLocation.longitude.toFixed(6)}${currentCompany.officeLocation.address ? ` (${currentCompany.officeLocation.address})` : ''}`
+                      {!isLocationEnabled
+                        ? 'Location requirement is OFF. All employees can Check-In, Check-Out, and take breaks without GPS or geofence checks.'
+                        : hasCoords
+                        ? `Saved Office: ${Number(activeLoc.latitude).toFixed(6)}, ${Number(activeLoc.longitude).toFixed(6)}${activeLoc.address ? ` (${activeLoc.address})` : ''}`
                         : 'Staff cannot perform attendance actions (check-in, check-out, breaks) until office coordinates are set.'}
                     </p>
                   </div>
                   {(isAdmin || isOwner) && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => setIsOfficeMapOpen(true)}
-                      className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-xs h-8.5 px-3.5 shrink-0 flex items-center gap-1.5 shadow-sm"
-                    >
-                      <MapPin className="w-3.5 h-3.5" />
-                      <span>{currentCompany?.officeLocation?.latitude != null ? 'Update Office Location' : 'Set Office Location'}</span>
-                    </Button>
+                    <div className="flex items-center gap-2 flex-wrap shrink-0">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={isLocationEnabled ? 'outline' : 'default'}
+                        disabled={updateCompanyOfficeLocation.isPending}
+                        onClick={handleToggleLocationEnabled}
+                        className={`rounded-xl text-xs h-8.5 px-3 font-semibold ${
+                          isLocationEnabled
+                            ? 'border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10'
+                            : 'bg-slate-600 hover:bg-slate-700 text-white'
+                        }`}
+                      >
+                        {isLocationEnabled ? 'Location: ON' : 'Location: OFF'}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => setIsOfficeMapOpen(true)}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-xs h-8.5 px-3.5 shrink-0 flex items-center gap-1.5 shadow-sm"
+                      >
+                        <MapPin className="w-3.5 h-3.5" />
+                        <span>{hasCoords ? 'Update Office Location' : 'Set Office Location'}</span>
+                      </Button>
+                    </div>
                   )}
                 </div>
                   );

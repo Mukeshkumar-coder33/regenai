@@ -254,7 +254,8 @@ export const createProjectTask = async (req, res) => {
       endDate,
       dueTime,
       assignToAll = false,
-      assignedTo // userId if individual
+      assignedTo, // userId if individual
+      attachments = []
     } = req.body;
 
     if (!title || !title.trim()) {
@@ -294,6 +295,18 @@ export const createProjectTask = async (req, res) => {
 
     for (const assignee of targetAssignees) {
       const taskId = safeRandomUUID();
+      const normalizedAttachments = Array.isArray(attachments)
+        ? attachments
+            .filter((a) => a && (a.data || a.url))
+            .map((a) => ({
+              name: String(a.name || 'attachment'),
+              url: a.url ? String(a.url) : '',
+              fileType: String(a.fileType || a.type || 'application/octet-stream'),
+              size: Number(a.size || 0),
+              data: a.data ? String(a.data) : '',
+            }))
+        : [];
+
       const newTask = new Task({
         id: taskId,
         companyId,
@@ -311,7 +324,8 @@ export const createProjectTask = async (req, res) => {
         status: 'todo',
         projectId: project.id,
         projectName: project.name,
-        isProjectTask: true
+        isProjectTask: true,
+        attachments: normalizedAttachments
       });
 
       await newTask.save();
@@ -322,6 +336,8 @@ export const createProjectTask = async (req, res) => {
         id: safeRandomUUID(),
         companyId,
         userId: assignee.userId,
+        targetRole: 'user',
+        senderId: req.user?.userId || '',
         title: `Project Task: ${title.trim()}`,
         message: `You have been assigned "${title.trim()}" in project "${project.name}".`,
         type: 'project_task',

@@ -957,12 +957,13 @@ async function migrateLegacyPoliciesIfEmpty(companyId) {
 }
 
 async function notifyEmployeesOnPublish({ companyId, policy, publisherId, publisherName }) {
-  const company = await Company.findById(companyId).select('name').lean();
+  const company = await Company.findById(companyId).select('name ownerId').lean();
   const companyName = company?.name || 'Your Company';
+  const ownerId = company?.ownerId ? String(company.ownerId).trim() : '';
   const employees = await User.find({
     companyId,
     status: 'active',
-    role: { $in: ['staff', 'employee', 'intern', 'freelancer', 'admin'] },
+    role: { $in: ['staff', 'employee', 'intern', 'freelancer'] },
   }).select('userId StaffId _id').lean();
 
   const catName = categoryLabel(policy.policyCategory);
@@ -972,7 +973,7 @@ async function notifyEmployeesOnPublish({ companyId, policy, publisherId, publis
   let sentCount = 0;
   for (const emp of employees) {
     const empId = emp.userId || emp.StaffId || String(emp._id);
-    if (!empId || (publisherId && empId === publisherId)) continue;
+    if (!empId || (publisherId && empId === publisherId) || (ownerId && empId === ownerId)) continue;
 
     // Deterministic ID prevents duplicate notifications for the same policy & version
     const notifId = `policy-${policy.policyId}-v${policy.version}-${empId}`;
@@ -980,6 +981,7 @@ async function notifyEmployeesOnPublish({ companyId, policy, publisherId, publis
       id: notifId,
       companyId,
       userId: empId,
+      targetRole: 'user',
       title,
       message,
       type: 'policy',

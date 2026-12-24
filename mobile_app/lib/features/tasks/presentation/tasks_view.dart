@@ -22,6 +22,7 @@ import '../data/project_model.dart';
 import '../data/task_model.dart';
 import '../data/task_service.dart';
 import '../../messenger/data/call_notification_service.dart';
+import '../../messenger/data/media_download_service.dart';
 import '../../messenger/data/messenger_socket_service.dart';
 import '../../../core/theme/celadon_colors.dart';
 import '../../../core/widgets/regen_page_header.dart';
@@ -135,8 +136,8 @@ class _TasksViewState extends State<TasksView> {
           final notif = NotificationModel.fromJson(data);
           final currentUid = widget.user?.userId.isNotEmpty == true ? widget.user!.userId : widget.user?.id;
 
-          // 1. Never show if addressed to another user
-          if (notif.userId.isNotEmpty && currentUid != null && notif.userId != currentUid) {
+          // 1. Never show if addressed to another user or missing recipient
+          if (notif.userId.isEmpty || (currentUid != null && notif.userId != currentUid)) {
             return;
           }
           // 2. Never show if originated by ourselves
@@ -337,25 +338,18 @@ class _TasksViewState extends State<TasksView> {
     TaskAttachmentModel doc,
   ) async {
     try {
-      if (!kIsWeb &&
-          (defaultTargetPlatform == TargetPlatform.android ||
-              defaultTargetPlatform == TargetPlatform.iOS)) {
-        await [Permission.storage].request();
-      }
-
-      Uint8List bytes;
-      if (doc.data != null && doc.data!.isNotEmpty) {
-        bytes = base64Decode(doc.data!);
-      } else if (doc.url != null && doc.url!.isNotEmpty) {
-        final uri = Uri.parse(AppConfig.resolveMediaUrl(doc.url!));
-        final res = await SharedHttpClient.instance
-            .get(uri)
-            .timeout(const Duration(seconds: 20));
-        if (res.statusCode < 200 || res.statusCode >= 300) {
-          throw Exception('Download failed (${res.statusCode})');
+      final idx = task.attachments.indexOf(doc);
+      final isImg = MediaDownloadService.inferMimeType(doc.name).startsWith('image/');
+      final isVid = MediaDownloadService.inferMimeType(doc.name).startsWith('video/');
+      String? resolvedUrl;
+      if (doc.data == null || doc.data!.isEmpty) {
+        if (doc.url != null && doc.url!.isNotEmpty) {
+          resolvedUrl = AppConfig.resolveMediaUrl(doc.url!);
+        } else if (idx >= 0) {
+          resolvedUrl = '${AppConfig.activeBaseUrl}/api/tasks/${task.id}/attachments/$idx';
         }
-        bytes = res.bodyBytes;
-      } else {
+      }
+      if ((doc.data == null || doc.data!.isEmpty) && (resolvedUrl == null || resolvedUrl.isEmpty)) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -367,34 +361,16 @@ class _TasksViewState extends State<TasksView> {
         return;
       }
 
-      String targetDir;
-      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-        final downloadDir = Directory('/storage/emulated/0/Download');
-        if (await downloadDir.exists()) {
-          targetDir = downloadDir.path;
-        } else {
-          final extDir = await getExternalStorageDirectory();
-          targetDir =
-              extDir?.path ?? (await getApplicationDocumentsDirectory()).path;
-        }
-      } else {
-        final appDir = await getApplicationDocumentsDirectory();
-        targetDir = appDir.path;
-      }
-
-      final safeName = doc.name.replaceAll(RegExp(r'[^\w\.\-]'), '_');
-      final targetFile = File('$targetDir/$safeName');
-      await targetFile.writeAsBytes(bytes);
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: CeladonColors.primary,
-            content: Text('Saved to device storage: ${targetFile.path}'),
-            duration: const Duration(seconds: 4),
-          ),
-        );
-      }
+      await MediaDownloadService.instance.downloadMedia(
+        context: context,
+        fileName: doc.name,
+        dataUri: doc.data,
+        url: resolvedUrl,
+        mimeType: doc.fileType,
+        isImage: isImg,
+        isVideo: isVid,
+        showCompletionDialog: true,
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1471,9 +1447,30 @@ class _TasksViewState extends State<TasksView> {
     return assignedTo;
   }
 
-  // General tasks only (non-project or all tasks)
-  List<TaskModel> get _generalTasks =>
-      _tasks.where((t) => !t.isProjectTask).toList();
+  bool _isTaskAssignedToCurrentUser(TaskModel task, UserModel? currentUser) {
+    if (currentUser == null) return false;
+    final assigned = (task.assignedTo ?? '').trim().toLowerCase();
+    if (assigned.isEmpty) return false;
+    final candidates = <String>{
+      currentUser.userId.trim().toLowerCase(),
+      currentUser.id.trim().toLowerCase(),
+      currentUser.username.trim().toLowerCase(),
+      currentUser.name.trim().toLowerCase(),
+    }..removeWhere((s) => s.isEmpty);
+    return candidates.contains(assigned);
+  }
+
+  // General tasks only (non-project, scoped to current user for non-managers)
+  List<TaskModel> get _generalTasks {
+    final currentUser = widget.user ?? _loggedInUser;
+    return _tasks.where((t) {
+      if (t.isProjectTask) return false;
+      if (!_canManage && !_isTaskAssignedToCurrentUser(t, currentUser)) {
+        return false;
+      }
+      return true;
+    }).toList();
+  }
 
   int get _totalTaskCount => _generalTasks.length;
   int get _pendingCount => _generalTasks.where((t) => t.isPending).length;
@@ -1486,20 +1483,8 @@ class _TasksViewState extends State<TasksView> {
 
     return _generalTasks.where((task) {
       // Role enforcement: Regular employees only see tasks assigned to them
-      if (!_canManage && currentUser != null) {
-        final uid =
-            (currentUser.userId.isNotEmpty
-                    ? currentUser.userId
-                    : currentUser.id)
-                .toLowerCase();
-        final uname = currentUser.username.toLowerCase();
-        final name = currentUser.name.toLowerCase();
-        if (task.assignedTo != null && task.assignedTo!.isNotEmpty) {
-          final assigned = task.assignedTo!.toLowerCase();
-          if (assigned != uid && assigned != uname && assigned != name) {
-            return false;
-          }
-        }
+      if (!_canManage && !_isTaskAssignedToCurrentUser(task, currentUser)) {
+        return false;
       }
 
       // Filter tabs: 0=All, 1=Pending (Active), 2=Completed (Done), 3=Incomplete
@@ -4022,7 +4007,7 @@ class _TasksViewState extends State<TasksView> {
                                 NotificationStore.instance.deleteNotification(notif.id);
                               }
                               _dismissExtensionNotificationsForTask(task.id);
-                              _loadInitialData();
+                              if (mounted) _loadInitialData();
                               messenger.showSnackBar(
                                 SnackBar(
                                   backgroundColor: CeladonColors.primary,
@@ -4076,7 +4061,7 @@ class _TasksViewState extends State<TasksView> {
                                 NotificationStore.instance.deleteNotification(notif.id);
                               }
                               _dismissExtensionNotificationsForTask(task.id);
-                              _loadInitialData();
+                              if (mounted) _loadInitialData();
                               messenger.showSnackBar(
                                 const SnackBar(
                                   backgroundColor: CeladonColors.error,
@@ -6363,40 +6348,18 @@ class _TasksViewState extends State<TasksView> {
                       icon: const Icon(Icons.download_rounded, color: CeladonColors.primary),
                       tooltip: 'Download',
                       onPressed: () async {
-                        try {
-                          await AppConfig.ensureReadyForRequest();
-                          final user = await SessionStorage.getUserSession();
-                          final tok = user?.token ?? '';
-                          final uri = Uri.parse('${AppConfig.activeBaseUrl}/api/projects/${proj.id}/attachments/$idx');
-                          final resp = await SharedHttpClient.instance.get(
-                            uri,
-                            headers: {if (tok.isNotEmpty) 'Authorization': 'Bearer $tok'},
-                          );
-                          if (resp.statusCode == 200) {
-                            Directory? dir;
-                            try { dir = await getDownloadsDirectory(); } catch (_) {}
-                            dir ??= await getApplicationDocumentsDirectory();
-                            final outFile = File('${dir.path}/$name');
-                            await outFile.writeAsBytes(resp.bodyBytes, flush: true);
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text('Saved to ${outFile.path}')),
-                              );
-                            }
-                          } else {
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text('Download failed (${resp.statusCode})')),
-                              );
-                            }
-                          }
-                        } catch (e) {
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('Error downloading: $e')),
-                            );
-                          }
-                        }
+                        await AppConfig.ensureReadyForRequest();
+                        if (!mounted) return;
+                        final mime = MediaDownloadService.inferMimeType(name);
+                        await MediaDownloadService.instance.downloadMedia(
+                          context: context,
+                          fileName: name,
+                          url: '${AppConfig.activeBaseUrl}/api/projects/${proj.id}/attachments/$idx',
+                          mimeType: mime,
+                          isImage: mime.startsWith('image/'),
+                          isVideo: mime.startsWith('video/'),
+                          showCompletionDialog: true,
+                        );
                       },
                     ),
                   );

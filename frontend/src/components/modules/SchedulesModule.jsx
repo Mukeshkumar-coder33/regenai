@@ -90,7 +90,78 @@ export default function SchedulesModule({ userProfile }) {
     startDate: '',
     endDate: '',
     dueTime: '',
+    attachments: [],
   });
+
+  const readAttachmentFiles = async (fileList) => {
+    const files = Array.from(fileList || []);
+    const results = await Promise.all(
+      files.map(
+        (file) =>
+          new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () =>
+              resolve({
+                name: file.name,
+                size: file.size,
+                type: file.type || 'application/octet-stream',
+                fileType: file.type || 'application/octet-stream',
+                data: reader.result,
+              });
+            reader.onerror = () => resolve(null);
+            reader.readAsDataURL(file);
+          })
+      )
+    );
+    return results.filter(Boolean);
+  };
+
+  const downloadAndOpenAttachment = async ({ fetchUrl, fallbackData, fileName, openOnly = false }) => {
+    try {
+      let blobUrl = null;
+      if (fetchUrl) {
+        try {
+          const res = await authFetch(fetchUrl);
+          if (res.ok) {
+            const blob = await res.blob();
+            blobUrl = URL.createObjectURL(blob);
+          }
+        } catch {}
+      }
+      if (!blobUrl && fallbackData) {
+        if (String(fallbackData).startsWith('data:')) {
+          const res = await fetch(fallbackData);
+          const blob = await res.blob();
+          blobUrl = URL.createObjectURL(blob);
+        } else {
+          blobUrl = fallbackData;
+        }
+      }
+      if (!blobUrl) throw new Error('Attachment data unavailable');
+
+      if (openOnly) {
+        window.open(blobUrl, '_blank', 'noopener,noreferrer');
+        return;
+      }
+
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = fileName || 'attachment';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+
+      toast.success(`Downloaded ${fileName || 'attachment'}`, {
+        duration: 12000,
+        action: {
+          label: 'Open',
+          onClick: () => window.open(blobUrl, '_blank', 'noopener,noreferrer'),
+        },
+      });
+    } catch (err) {
+      toast.error(err?.message || `Failed to download ${fileName || 'attachment'}`);
+    }
+  };
 
   const isAdmin = hasUserRole(userProfile, 'admin');
   const isOwner = hasUserRole(userProfile, 'owner') || hasUserRole(userProfile, 'param');
@@ -116,13 +187,13 @@ export default function SchedulesModule({ userProfile }) {
   };
   const isAssignedToMe = (task) => {
     const myIds = new Set(
-      [userProfile?.userId, userProfile?.id, userProfile?.username]
+      [userProfile?.userId, userProfile?.StaffId, userProfile?.id, userProfile?._id, userProfile?.username]
         .map(toIdText)
         .map((s) => s.trim().toLowerCase())
         .filter(Boolean)
     );
     if (myIds.size === 0) return false;
-    const primary = toIdText(task?.assignee).trim().toLowerCase();
+    const primary = toIdText(task?.assignee || task?.assignedTo || '').trim().toLowerCase();
     if (primary && myIds.has(primary)) return true;
     if (Array.isArray(task?.assignedTo)) {
       return task.assignedTo.some((a) => myIds.has(toIdText(a).trim().toLowerCase()));
@@ -175,13 +246,12 @@ export default function SchedulesModule({ userProfile }) {
     return String(d);
   };
 
-  // Filter tasks based on role
+  // Filter General Tasks based on role (strictly employee-specific for non-managers)
   const visibleTasks = tasks.filter(task => {
+    if (task?.isProjectTask) return false;
     if (isAdmin || isOwner) return true;
     if (isStaff) {
-      const myId = toIdText(userProfile?.userId || userProfile?.id || '');
-      const assigneeId = toIdText(task.assignee || task.assignedTo || '');
-      return assigneeId === myId;
+      return isAssignedToMe(task);
     }
     return false;
   });
@@ -703,6 +773,7 @@ export default function SchedulesModule({ userProfile }) {
         startDate: parseDate(task.rawStartDate || task.startDate),
         endDate: parseDate(task.rawEndDate || task.endDate),
         dueTime: task.dueTime || task.endTime || '',
+        attachments: Array.isArray(task.attachments) ? task.attachments : [],
       });
     } else {
       setEditingTask(null);
@@ -716,6 +787,7 @@ export default function SchedulesModule({ userProfile }) {
         startDate: new Date().toISOString().split('T')[0],
         endDate: '',
         dueTime: '',
+        attachments: [],
       });
     }
     setIsDialogOpen(true);
@@ -764,6 +836,7 @@ export default function SchedulesModule({ userProfile }) {
         endDate: formData.endDate,
         dueTime: formData.dueTime || '',
         endTime: formData.dueTime || '',
+        attachments: Array.isArray(formData.attachments) ? formData.attachments : [],
       };
 
       if (editingTask) {
@@ -843,6 +916,7 @@ export default function SchedulesModule({ userProfile }) {
     startDate: new Date().toISOString().split('T')[0],
     endDate: '',
     dueTime: '',
+    attachments: [],
   });
 
   // Auto-adjust End Date & End Time for Project Task when Start/Duration changes
@@ -1001,6 +1075,7 @@ export default function SchedulesModule({ userProfile }) {
       startDate: new Date().toISOString().split('T')[0],
       endDate: '',
       dueTime: '',
+      attachments: [],
     });
     setIsProjectTaskModalOpen(true);
   };
@@ -1328,6 +1403,45 @@ export default function SchedulesModule({ userProfile }) {
                         <p className="text-[11px] text-muted-foreground">Auto-calculated cutoff time</p>
                       </div>
                     </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="task-attachments">Attachments (Photos, PDFs, Documents)</Label>
+                      <Input
+                        id="task-attachments"
+                        type="file"
+                        multiple
+                        accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip"
+                        onChange={async (e) => {
+                          const added = await readAttachmentFiles(e.target.files);
+                          if (added.length > 0) {
+                            setFormData((prev) => ({
+                              ...prev,
+                              attachments: [...(prev.attachments || []), ...added],
+                            }));
+                          }
+                          e.target.value = '';
+                        }}
+                        className="text-xs"
+                      />
+                      {(formData.attachments || []).length > 0 && (
+                        <div className="space-y-1 max-h-28 overflow-y-auto">
+                          {formData.attachments.map((att, idx) => (
+                            <div key={`${att.name}-${idx}`} className="flex items-center justify-between text-xs bg-[#F4F8FA] dark:bg-[#1D303B] px-3 py-1.5 rounded-lg border">
+                              <span className="truncate">{att.name} ({((att.size || 0) / 1024).toFixed(1)} KB)</span>
+                              <button
+                                type="button"
+                                onClick={() => setFormData((prev) => ({
+                                  ...prev,
+                                  attachments: prev.attachments.filter((_, i) => i !== idx),
+                                }))}
+                                className="text-rose-600 font-semibold ml-2 shrink-0"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                     <Button type="submit" className="w-full bg-[#0D9488] hover:bg-[#0F766E] text-white" disabled={createTask.isPending || updateTask.isPending}>
                       {(createTask.isPending || updateTask.isPending) ? 'Saving...' : 'Save Task'}
                     </Button>
@@ -1397,7 +1511,7 @@ export default function SchedulesModule({ userProfile }) {
             <Badge variant="outline" className={`ml-1 text-[10px] h-4.5 px-1.5 ${
               activeSegment === 'projects' ? 'border-[#0D9488]/30 bg-[#0D9488]/10 text-[#0D9488]' : 'text-muted-foreground'
             }`}>
-              {projects.length}
+              {visibleProjects.length}
             </Badge>
           </button>
         </div>
@@ -1413,26 +1527,214 @@ export default function SchedulesModule({ userProfile }) {
         </div>
       </div>
 
-      {activeSegment === 'overview' ? (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-          <div className="bg-white dark:bg-[#15232D] border border-[#DFE8EC] dark:border-[#2A3D48] rounded-xl p-4 shadow-sm">
-            <p className="text-xs text-[#64748B]">Total General Tasks</p>
-            <p className="text-2xl font-bold text-[#172B3A] dark:text-white mt-1">{taskMetrics.total}</p>
+      {activeSegment === 'overview' ? (() => {
+        const allMyProjectTasks = tasks.filter((t) => {
+          if (!t?.isProjectTask) return false;
+          if (canManage) return true;
+          return isAssignedToMe(t);
+        });
+        const totalAllTasks = taskMetrics.total + allMyProjectTasks.length;
+        const completedAllTasks =
+          taskMetrics.completed +
+          allMyProjectTasks.filter((t) => toUiStatus(t.status, t) === 'completed').length;
+        const overallPct = totalAllTasks > 0 ? Math.round((completedAllTasks / totalAllTasks) * 100) : 0;
+
+        return (
+          <div className="space-y-5">
+            {/* 1. Top KPI Summary Cards */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <div className="bg-white dark:bg-[#15232D] border border-[#DFE8EC] dark:border-[#2A3D48] rounded-xl p-4 shadow-sm flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-medium text-[#64748B] dark:text-[#A6B5C0]">Total General Tasks</p>
+                  <p className="text-2xl font-bold text-[#172B3A] dark:text-white mt-1">{taskMetrics.total}</p>
+                  <p className="text-[11px] text-[#64748B] dark:text-[#A6B5C0] mt-0.5">{taskMetrics.inProgress} in progress</p>
+                </div>
+                <div className="w-10 h-10 rounded-xl bg-[#0D9488]/10 text-[#0D9488] flex items-center justify-center shrink-0">
+                  <ClipboardList className="w-5 h-5" />
+                </div>
+              </div>
+
+              <div className="bg-white dark:bg-[#15232D] border border-[#DFE8EC] dark:border-[#2A3D48] rounded-xl p-4 shadow-sm flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-medium text-[#64748B] dark:text-[#A6B5C0]">Completed Tasks</p>
+                  <p className="text-2xl font-bold text-emerald-600 mt-1">{completedAllTasks}</p>
+                  <p className="text-[11px] text-emerald-600/80 mt-0.5">{overallPct}% overall completion</p>
+                </div>
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center shrink-0">
+                  <CheckCircle2 className="w-5 h-5" />
+                </div>
+              </div>
+
+              <div className="bg-white dark:bg-[#15232D] border border-[#DFE8EC] dark:border-[#2A3D48] rounded-xl p-4 shadow-sm flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-medium text-[#64748B] dark:text-[#A6B5C0]">Pending / Overdue</p>
+                  <p className="text-2xl font-bold text-amber-600 mt-1">{taskMetrics.pendingOrOverdue}</p>
+                  <p className="text-[11px] text-[#64748B] dark:text-[#A6B5C0] mt-0.5">General tasks needing action</p>
+                </div>
+                <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center shrink-0">
+                  <Clock className="w-5 h-5" />
+                </div>
+              </div>
+
+              <div className="bg-white dark:bg-[#15232D] border border-[#DFE8EC] dark:border-[#2A3D48] rounded-xl p-4 shadow-sm flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-medium text-[#64748B] dark:text-[#A6B5C0]">Projects</p>
+                  <p className="text-2xl font-bold text-[#0D9488] mt-1">{visibleProjects.length}</p>
+                  <p className="text-[11px] text-[#64748B] dark:text-[#A6B5C0] mt-0.5">{allMyProjectTasks.length} project tasks</p>
+                </div>
+                <div className="w-10 h-10 rounded-xl bg-[#0D9488]/10 text-[#0D9488] flex items-center justify-center shrink-0">
+                  <FolderKanban className="w-5 h-5" />
+                </div>
+              </div>
+            </div>
+
+            {/* 2. Overall Execution Progress Bar */}
+            <Card className="border-[#DFE8EC] dark:border-[#2A3D48] bg-white dark:bg-[#15232D] rounded-xl shadow-sm">
+              <CardContent className="p-4 sm:p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-[#172B3A] dark:text-[#E8F0F4]">
+                      Work Execution Progress
+                    </h3>
+                    <p className="text-xs text-[#64748B] dark:text-[#A6B5C0]">
+                      Combined completion across General Tasks &amp; Project Tasks ({completedAllTasks} of {totalAllTasks} completed)
+                    </p>
+                  </div>
+                  <Badge className="bg-[#0D9488]/10 text-[#0D9488] border-[#0D9488]/30 font-bold text-xs">
+                    {overallPct}% Done
+                  </Badge>
+                </div>
+                <div className="w-full h-2.5 rounded-full bg-[#F4F8FA] dark:bg-[#1D303B] overflow-hidden border border-[#DFE8EC] dark:border-[#2A3D48]">
+                  <div
+                    className="h-full bg-[#0D9488] transition-all duration-500 rounded-full"
+                    style={{ width: `${overallPct}%` }}
+                  />
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* 3. Two-Column General Tasks & Project Task Overview */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Recent General Tasks */}
+              <Card className="border-[#DFE8EC] dark:border-[#2A3D48] bg-white dark:bg-[#15232D] rounded-xl shadow-sm flex flex-col">
+                <CardHeader className="p-4 pb-3 border-b border-[#DFE8EC] dark:border-[#2A3D48] flex flex-row items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <ClipboardList className="w-4 h-4 text-[#0D9488]" />
+                    <CardTitle className="text-sm font-bold text-[#172B3A] dark:text-[#E8F0F4]">
+                      Recent General Tasks
+                    </CardTitle>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setActiveSegment('general')}
+                    className="h-7 px-2.5 text-xs text-[#0D9488] hover:bg-[#0D9488]/10"
+                  >
+                    View All ({taskMetrics.total})
+                  </Button>
+                </CardHeader>
+                <CardContent className="p-4 space-y-2.5 flex-1">
+                  {visibleTasks.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-[#64748B] dark:text-[#A6B5C0]">
+                      No general tasks assigned yet.
+                    </div>
+                  ) : (
+                    visibleTasks.slice(0, 5).map((task) => {
+                      const uiStatus = toUiStatus(task.status, task);
+                      const assigneeUser = users.find((x) => toIdText(x.id) === toIdText(task.assignee));
+                      const assigneeName = assigneeUser ? (assigneeUser.name || assigneeUser.username) : toIdText(task.assignee);
+                      return (
+                        <div
+                          key={task.id}
+                          onClick={() => setSelectedTask(task)}
+                          className="p-3 rounded-xl border border-[#DFE8EC] dark:border-[#2A3D48] bg-[#F4F8FA]/60 dark:bg-[#1D303B]/40 hover:border-[#0D9488]/40 cursor-pointer flex items-center justify-between gap-3 transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs sm:text-sm font-semibold text-[#172B3A] dark:text-[#E8F0F4] truncate">
+                              {task.title}
+                            </p>
+                            <p className="text-[11px] text-[#64748B] dark:text-[#A6B5C0] truncate mt-0.5">
+                              {canManage && assigneeName ? `${assigneeName} • ` : ''}
+                              Due: {formatDisplayDate(task.rawEndDate || task.endDate)}
+                            </p>
+                          </div>
+                          <Badge className={`text-[10px] shrink-0 border ${getStatusColor(task.status, task)}`}>
+                            {formatStatusLabel(uiStatus, task)}
+                          </Badge>
+                        </div>
+                      );
+                    })
+                  )}
+                </CardContent>
+              </Card>
+
+              {/* Project Task Overview */}
+              <Card className="border-[#DFE8EC] dark:border-[#2A3D48] bg-white dark:bg-[#15232D] rounded-xl shadow-sm flex flex-col">
+                <CardHeader className="p-4 pb-3 border-b border-[#DFE8EC] dark:border-[#2A3D48] flex flex-row items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <FolderKanban className="w-4 h-4 text-[#0D9488]" />
+                    <CardTitle className="text-sm font-bold text-[#172B3A] dark:text-[#E8F0F4]">
+                      Project Task Overview
+                    </CardTitle>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setActiveSegment('projects')}
+                    className="h-7 px-2.5 text-xs text-[#0D9488] hover:bg-[#0D9488]/10"
+                  >
+                    View Projects ({visibleProjects.length})
+                  </Button>
+                </CardHeader>
+                <CardContent className="p-4 space-y-2.5 flex-1">
+                  {visibleProjects.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-[#64748B] dark:text-[#A6B5C0]">
+                      No projects available yet.
+                    </div>
+                  ) : (
+                    visibleProjects.slice(0, 5).map((p) => {
+                      const pTasks = allMyProjectTasks.filter((t) => String(t.projectId) === String(p.id));
+                      const pDone = pTasks.filter((t) => toUiStatus(t.status, t) === 'completed').length;
+                      const pPct = pTasks.length > 0 ? Math.round((pDone / pTasks.length) * 100) : 0;
+                      return (
+                        <div
+                          key={p.id}
+                          onClick={() => {
+                            setSelectedScheduleProjectId(p.id);
+                            setActiveSegment('projects');
+                          }}
+                          className="p-3 rounded-xl border border-[#DFE8EC] dark:border-[#2A3D48] bg-[#F4F8FA]/60 dark:bg-[#1D303B]/40 hover:border-[#0D9488]/40 cursor-pointer space-y-2 transition-colors"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs sm:text-sm font-semibold text-[#172B3A] dark:text-[#E8F0F4] truncate">
+                              {p.name}
+                            </p>
+                            <Badge variant="outline" className="text-[10px] capitalize shrink-0">
+                              {p.status || 'active'}
+                            </Badge>
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] text-[#64748B] dark:text-[#A6B5C0]">
+                            <span>{(p.assignedEmployees || []).length} members • {pDone}/{pTasks.length} tasks done</span>
+                            <span className="font-semibold text-[#0D9488]">{pPct}%</span>
+                          </div>
+                          <div className="w-full h-1.5 rounded-full bg-white dark:bg-[#15232D] overflow-hidden">
+                            <div
+                              className="h-full bg-[#0D9488] rounded-full transition-all duration-300"
+                              style={{ width: `${pPct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </CardContent>
+              </Card>
+            </div>
           </div>
-          <div className="bg-white dark:bg-[#15232D] border border-[#DFE8EC] dark:border-[#2A3D48] rounded-xl p-4 shadow-sm">
-            <p className="text-xs text-[#64748B]">Completed Tasks</p>
-            <p className="text-2xl font-bold text-emerald-600 mt-1">{taskMetrics.completed}</p>
-          </div>
-          <div className="bg-white dark:bg-[#15232D] border border-[#DFE8EC] dark:border-[#2A3D48] rounded-xl p-4 shadow-sm">
-            <p className="text-xs text-[#64748B]">Pending Tasks</p>
-            <p className="text-2xl font-bold text-amber-600 mt-1">{taskMetrics.pending}</p>
-          </div>
-          <div className="bg-white dark:bg-[#15232D] border border-[#DFE8EC] dark:border-[#2A3D48] rounded-xl p-4 shadow-sm">
-            <p className="text-xs text-[#64748B]">Total Projects</p>
-            <p className="text-2xl font-bold text-[#0D9488] mt-1">{projects.length}</p>
-          </div>
-        </div>
-      ) : activeSegment === 'general' ? (
+        );
+      })() : activeSegment === 'general' ? (
         <div className="space-y-6">
 
       {/* 2. Real-Data KPI Summary Metric Cards */}
@@ -1821,6 +2123,51 @@ export default function SchedulesModule({ userProfile }) {
                         {formatDeadline(task) || `${formatDisplayDate(task.rawEndDate || task.endDate)} (End of day)`}
                       </span>
                     </div>
+
+                    {Array.isArray(task.attachments) && task.attachments.length > 0 && (
+                      <div className="pt-1.5 border-t border-[#DFE8EC]/60 dark:border-[#2A3D48]/60 space-y-1">
+                        <span className="text-[11px] font-medium text-[#64748B] dark:text-[#A6B5C0]">
+                          Attachments ({task.attachments.length}):
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {task.attachments.map((att, attIdx) => {
+                            const fileName = att?.name || `Attachment ${attIdx + 1}`;
+                            const fetchUrl = `/api/tasks/${encodeURIComponent(task.id)}/attachments/${attIdx}`;
+                            const fallbackData = att?.data || att?.url;
+                            return (
+                              <div
+                                key={`${task.id}-att-${attIdx}`}
+                                className="inline-flex items-center rounded-md bg-white dark:bg-[#15232D] border border-[#DFE8EC] dark:border-[#2A3D48] text-[11px] font-medium overflow-hidden"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    downloadAndOpenAttachment({ fetchUrl, fallbackData, fileName });
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[#0D9488] hover:bg-[#0D9488]/10 truncate max-w-[140px]"
+                                  title={`Download ${fileName}`}
+                                >
+                                  <Download className="w-3 h-3 shrink-0" />
+                                  <span className="truncate">{fileName}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    downloadAndOpenAttachment({ fetchUrl, fallbackData, fileName, openOnly: true });
+                                  }}
+                                  className="px-1.5 py-0.5 border-l border-[#DFE8EC] dark:border-[#2A3D48] text-[#64748B] hover:text-[#0D9488] hover:bg-[#0D9488]/10"
+                                  title={`Open ${fileName}`}
+                                >
+                                  Open
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Card Footer: Action Row */}
@@ -2145,39 +2492,34 @@ export default function SchedulesModule({ userProfile }) {
                               Project Documents
                             </p>
                             <div className="flex flex-wrap gap-2">
-                              {activeSelectedProject.attachments.map((att, idx) => (
-                                <button
-                                  key={`${att.name || 'doc'}-${idx}`}
-                                  type="button"
-                                  onClick={async () => {
-                                    try {
-                                      const baseUrl = getActiveBackendUrl();
-                                      const token = localStorage.getItem('auth_token');
-                                      const pid = activeSelectedProject.id || activeSelectedProject._id;
-                                      const res = await fetch(`${baseUrl}/api/projects/${pid}/attachments/${idx}`, {
-                                        headers: token ? { Authorization: `Bearer ${token}` } : {},
-                                      });
-                                      if (!res.ok) throw new Error('Download failed');
-                                      const blob = await res.blob();
-                                      const url = URL.createObjectURL(blob);
-                                      const a = document.createElement('a');
-                                      a.href = url;
-                                      a.download = att.name || `document-${idx + 1}`;
-                                      document.body.appendChild(a);
-                                      a.click();
-                                      a.remove();
-                                      URL.revokeObjectURL(url);
-                                    } catch (err) {
-                                      toast.error(err.message || 'Unable to download attachment');
-                                    }
-                                  }}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#0D9488]/10 text-[#0D9488] hover:bg-[#0D9488]/20 border border-[#0D9488]/20 transition-colors"
-                                >
-                                  <FileText className="w-3.5 h-3.5 shrink-0" />
-                                  <span className="max-w-[200px] truncate">{att.name || `Attachment ${idx + 1}`}</span>
-                                  <Download className="w-3.5 h-3.5 shrink-0" />
-                                </button>
-                              ))}
+                              {activeSelectedProject.attachments.map((att, idx) => {
+                                const pid = activeSelectedProject.id || activeSelectedProject._id;
+                                const fileName = att.name || `document-${idx + 1}`;
+                                const fetchUrl = `/api/projects/${pid}/attachments/${idx}`;
+                                return (
+                                  <div
+                                    key={`${att.name || 'doc'}-${idx}`}
+                                    className="inline-flex items-center rounded-xl text-xs font-medium bg-[#0D9488]/10 text-[#0D9488] border border-[#0D9488]/20 overflow-hidden"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => downloadAndOpenAttachment({ fetchUrl, fallbackData: att.data || att.url, fileName })}
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 hover:bg-[#0D9488]/20 transition-colors"
+                                    >
+                                      <FileText className="w-3.5 h-3.5 shrink-0" />
+                                      <span className="max-w-[180px] truncate">{fileName}</span>
+                                      <Download className="w-3.5 h-3.5 shrink-0" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => downloadAndOpenAttachment({ fetchUrl, fallbackData: att.data || att.url, fileName, openOnly: true })}
+                                      className="px-2.5 py-1.5 border-l border-[#0D9488]/20 hover:bg-[#0D9488]/20 font-semibold transition-colors"
+                                    >
+                                      Open
+                                    </button>
+                                  </div>
+                                );
+                              })}
                             </div>
                           </div>
                         )}
@@ -2209,39 +2551,34 @@ export default function SchedulesModule({ userProfile }) {
                               Project Documents
                             </p>
                             <div className="flex flex-wrap gap-2">
-                              {activeSelectedProject.attachments.map((att, idx) => (
-                                <button
-                                  key={`${att.name || 'doc'}-${idx}`}
-                                  type="button"
-                                  onClick={async () => {
-                                    try {
-                                      const baseUrl = getActiveBackendUrl();
-                                      const token = localStorage.getItem('auth_token');
-                                      const pid = activeSelectedProject.id || activeSelectedProject._id;
-                                      const res = await fetch(`${baseUrl}/api/projects/${pid}/attachments/${idx}`, {
-                                        headers: token ? { Authorization: `Bearer ${token}` } : {},
-                                      });
-                                      if (!res.ok) throw new Error('Download failed');
-                                      const blob = await res.blob();
-                                      const url = URL.createObjectURL(blob);
-                                      const a = document.createElement('a');
-                                      a.href = url;
-                                      a.download = att.name || `document-${idx + 1}`;
-                                      document.body.appendChild(a);
-                                      a.click();
-                                      a.remove();
-                                      URL.revokeObjectURL(url);
-                                    } catch (err) {
-                                      toast.error(err.message || 'Unable to download attachment');
-                                    }
-                                  }}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#0D9488]/10 text-[#0D9488] hover:bg-[#0D9488]/20 border border-[#0D9488]/20 transition-colors"
-                                >
-                                  <FileText className="w-3.5 h-3.5 shrink-0" />
-                                  <span className="max-w-[200px] truncate">{att.name || `Attachment ${idx + 1}`}</span>
-                                  <Download className="w-3.5 h-3.5 shrink-0" />
-                                </button>
-                              ))}
+                              {activeSelectedProject.attachments.map((att, idx) => {
+                                const pid = activeSelectedProject.id || activeSelectedProject._id;
+                                const fileName = att.name || `document-${idx + 1}`;
+                                const fetchUrl = `/api/projects/${pid}/attachments/${idx}`;
+                                return (
+                                  <div
+                                    key={`${att.name || 'doc'}-${idx}`}
+                                    className="inline-flex items-center rounded-xl text-xs font-medium bg-[#0D9488]/10 text-[#0D9488] border border-[#0D9488]/20 overflow-hidden"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => downloadAndOpenAttachment({ fetchUrl, fallbackData: att.data || att.url, fileName })}
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 hover:bg-[#0D9488]/20 transition-colors"
+                                    >
+                                      <FileText className="w-3.5 h-3.5 shrink-0" />
+                                      <span className="max-w-[180px] truncate">{fileName}</span>
+                                      <Download className="w-3.5 h-3.5 shrink-0" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => downloadAndOpenAttachment({ fetchUrl, fallbackData: att.data || att.url, fileName, openOnly: true })}
+                                      className="px-2.5 py-1.5 border-l border-[#0D9488]/20 hover:bg-[#0D9488]/20 font-semibold transition-colors"
+                                    >
+                                      Open
+                                    </button>
+                                  </div>
+                                );
+                              })}
                             </div>
                           </div>
                         )}
@@ -2362,39 +2699,34 @@ export default function SchedulesModule({ userProfile }) {
                               Project Documents
                             </p>
                             <div className="flex flex-wrap gap-2">
-                              {activeSelectedProject.attachments.map((att, idx) => (
-                                <button
-                                  key={`${att.name || 'doc'}-${idx}`}
-                                  type="button"
-                                  onClick={async () => {
-                                    try {
-                                      const baseUrl = getActiveBackendUrl();
-                                      const token = localStorage.getItem('auth_token');
-                                      const pid = activeSelectedProject.id || activeSelectedProject._id;
-                                      const res = await fetch(`${baseUrl}/api/projects/${pid}/attachments/${idx}`, {
-                                        headers: token ? { Authorization: `Bearer ${token}` } : {},
-                                      });
-                                      if (!res.ok) throw new Error('Download failed');
-                                      const blob = await res.blob();
-                                      const url = URL.createObjectURL(blob);
-                                      const a = document.createElement('a');
-                                      a.href = url;
-                                      a.download = att.name || `document-${idx + 1}`;
-                                      document.body.appendChild(a);
-                                      a.click();
-                                      a.remove();
-                                      URL.revokeObjectURL(url);
-                                    } catch (err) {
-                                      toast.error(err.message || 'Unable to download attachment');
-                                    }
-                                  }}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#0D9488]/10 text-[#0D9488] hover:bg-[#0D9488]/20 border border-[#0D9488]/20 transition-colors"
-                                >
-                                  <FileText className="w-3.5 h-3.5 shrink-0" />
-                                  <span className="max-w-[200px] truncate">{att.name || `Attachment ${idx + 1}`}</span>
-                                  <Download className="w-3.5 h-3.5 shrink-0" />
-                                </button>
-                              ))}
+                              {activeSelectedProject.attachments.map((att, idx) => {
+                                const pid = activeSelectedProject.id || activeSelectedProject._id;
+                                const fileName = att.name || `document-${idx + 1}`;
+                                const fetchUrl = `/api/projects/${pid}/attachments/${idx}`;
+                                return (
+                                  <div
+                                    key={`${att.name || 'doc'}-${idx}`}
+                                    className="inline-flex items-center rounded-xl text-xs font-medium bg-[#0D9488]/10 text-[#0D9488] border border-[#0D9488]/20 overflow-hidden"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => downloadAndOpenAttachment({ fetchUrl, fallbackData: att.data || att.url, fileName })}
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 hover:bg-[#0D9488]/20 transition-colors"
+                                    >
+                                      <FileText className="w-3.5 h-3.5 shrink-0" />
+                                      <span className="max-w-[180px] truncate">{fileName}</span>
+                                      <Download className="w-3.5 h-3.5 shrink-0" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => downloadAndOpenAttachment({ fetchUrl, fallbackData: att.data || att.url, fileName, openOnly: true })}
+                                      className="px-2.5 py-1.5 border-l border-[#0D9488]/20 hover:bg-[#0D9488]/20 font-semibold transition-colors"
+                                    >
+                                      Open
+                                    </button>
+                                  </div>
+                                );
+                              })}
                             </div>
                           </div>
                         )}
@@ -2604,35 +2936,42 @@ export default function SchedulesModule({ userProfile }) {
               />
             </div>
 
-            {/* Optional Document Attachment */}
+            {/* Optional Media & Document Attachments */}
             <div className="space-y-1.5">
-              <Label>Project Document (Optional)</Label>
+              <Label>Project Media / Documents (Optional)</Label>
               <Input
                 type="file"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  const reader = new FileReader();
-                  reader.onload = () => {
+                multiple
+                accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip"
+                onChange={async (e) => {
+                  const added = await readAttachmentFiles(e.target.files);
+                  if (added.length > 0) {
                     setProjectFormData((prev) => ({
                       ...prev,
-                      attachments: [{ name: file.name, size: file.size, type: file.type, data: reader.result }],
+                      attachments: [...(prev.attachments || []), ...added],
                     }));
-                  };
-                  reader.readAsDataURL(file);
+                  }
+                  e.target.value = '';
                 }}
                 className="text-xs"
               />
               {(projectFormData.attachments || []).length > 0 && (
-                <div className="flex items-center justify-between text-xs bg-[#F4F8FA] dark:bg-[#1D303B] px-3 py-1.5 rounded-lg border">
-                  <span className="truncate">{projectFormData.attachments[0].name} ({(projectFormData.attachments[0].size / 1024).toFixed(1)} KB)</span>
-                  <button
-                    type="button"
-                    onClick={() => setProjectFormData((prev) => ({ ...prev, attachments: [] }))}
-                    className="text-rose-600 font-semibold ml-2"
-                  >
-                    Remove
-                  </button>
+                <div className="space-y-1 max-h-28 overflow-y-auto">
+                  {projectFormData.attachments.map((att, idx) => (
+                    <div key={`${att.name}-${idx}`} className="flex items-center justify-between text-xs bg-[#F4F8FA] dark:bg-[#1D303B] px-3 py-1.5 rounded-lg border">
+                      <span className="truncate">{att.name} ({((att.size || 0) / 1024).toFixed(1)} KB)</span>
+                      <button
+                        type="button"
+                        onClick={() => setProjectFormData((prev) => ({
+                          ...prev,
+                          attachments: prev.attachments.filter((_, i) => i !== idx),
+                        }))}
+                        className="text-rose-600 font-semibold ml-2 shrink-0"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
@@ -2994,6 +3333,46 @@ export default function SchedulesModule({ userProfile }) {
                 />
                 <p className="text-[11px] text-muted-foreground">Auto-calculated from Start & Duration</p>
               </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="ptask-attachments">Attachments (Photos, PDFs, Documents)</Label>
+              <Input
+                id="ptask-attachments"
+                type="file"
+                multiple
+                accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip"
+                onChange={async (e) => {
+                  const added = await readAttachmentFiles(e.target.files);
+                  if (added.length > 0) {
+                    setProjectTaskFormData((prev) => ({
+                      ...prev,
+                      attachments: [...(prev.attachments || []), ...added],
+                    }));
+                  }
+                  e.target.value = '';
+                }}
+                className="text-xs"
+              />
+              {(projectTaskFormData.attachments || []).length > 0 && (
+                <div className="space-y-1 max-h-28 overflow-y-auto">
+                  {projectTaskFormData.attachments.map((att, idx) => (
+                    <div key={`${att.name}-${idx}`} className="flex items-center justify-between text-xs bg-[#F4F8FA] dark:bg-[#1D303B] px-3 py-1.5 rounded-lg border">
+                      <span className="truncate">{att.name} ({((att.size || 0) / 1024).toFixed(1)} KB)</span>
+                      <button
+                        type="button"
+                        onClick={() => setProjectTaskFormData((prev) => ({
+                          ...prev,
+                          attachments: prev.attachments.filter((_, i) => i !== idx),
+                        }))}
+                        className="text-rose-600 font-semibold ml-2 shrink-0"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <Button

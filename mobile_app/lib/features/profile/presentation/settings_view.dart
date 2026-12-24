@@ -5,6 +5,7 @@ import '../../../core/theme/celadon_colors.dart';
 import '../../../core/widgets/regen_page_header.dart';
 import '../../auth/data/user_model.dart';
 import '../../policies/presentation/company_policy_view.dart';
+import '../../subscription/presentation/superadmin_subscription_view.dart';
 import '../../wfh/presentation/wfh_employee_screen.dart';
 import 'app_info_about_view.dart';
 import 'help_support_view.dart';
@@ -168,22 +169,40 @@ class _SettingsViewState extends State<SettingsView> {
               ]),
               const SizedBox(height: 20),
 
-              // 3. Work From Home
-              _buildSectionTitle('Work From Home'),
-              _buildSettingsCard([
-                _buildActionTile(
-                  icon: Icons.home_work_outlined,
-                  title: 'Work From Home',
-                  subtitle: 'Submit 7-day advance WFH requests & track status',
-                  onTap: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const WfhEmployeeScreen(),
-                      ),
-                    );
-                  },
-                ),
-              ]),
+              // 3. Work From Home (employees/owners only) or Subscription Pack Extender (Super Admin)
+              if (widget.user?.isSuperAdmin == true) ...[
+                _buildSectionTitle('Subscription Pack Extender'),
+                _buildSettingsCard([
+                  _buildActionTile(
+                    icon: Icons.workspace_premium_outlined,
+                    title: 'Subscription Pack Extender',
+                    subtitle: 'Search companies, view plans & extend expiry dates',
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const SuperAdminSubscriptionView(),
+                        ),
+                      );
+                    },
+                  ),
+                ]),
+              ] else ...[
+                _buildSectionTitle('Work From Home'),
+                _buildSettingsCard([
+                  _buildActionTile(
+                    icon: Icons.home_work_outlined,
+                    title: 'Work From Home',
+                    subtitle: 'Submit 7-day advance WFH requests & track status',
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const WfhEmployeeScreen(),
+                        ),
+                      );
+                    },
+                  ),
+                ]),
+              ],
               const SizedBox(height: 20),
 
               // 4. Company Policy

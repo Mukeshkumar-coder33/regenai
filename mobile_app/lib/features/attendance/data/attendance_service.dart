@@ -580,21 +580,22 @@ class AttendanceService {
   /// Configure Company Attendance Location & Geofence (`PUT /api/company/:id/attendance-location` with `/office-location` fallback)
   Future<Map<String, dynamic>?> updateOfficeLocation(
     String companyId, {
-    required double latitude,
-    required double longitude,
+    double? latitude,
+    double? longitude,
     String? address,
-    double radius = 5,
+    double? radius,
     bool enabled = true,
   }) async {
     SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
     final headers = await _getHeaders();
-    final body = jsonEncode({
-      'latitude': latitude,
-      'longitude': longitude,
-      'address': address ?? 'Company Office',
-      'radius': radius,
-      'enabled': enabled,
-    });
+    final payload = <String, dynamic>{'enabled': enabled};
+    if (latitude != null && longitude != null) {
+      payload['latitude'] = latitude;
+      payload['longitude'] = longitude;
+    }
+    if (address != null) payload['address'] = address;
+    if (radius != null) payload['radius'] = radius;
+    final body = jsonEncode(payload);
 
     try {
       var url = Uri.parse('${AppConfig.activeBaseUrl}/api/company/$companyId/attendance-location');

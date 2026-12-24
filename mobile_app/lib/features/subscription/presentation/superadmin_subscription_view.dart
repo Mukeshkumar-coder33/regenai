@@ -401,6 +401,19 @@ class _SuperAdminSubscriptionViewState extends State<SuperAdminSubscriptionView>
                           ),
                         ),
                     ] else if (_subTab == 1) ...[
+                      TextField(
+                        decoration: const InputDecoration(
+                          prefixIcon: Icon(Icons.search),
+                          hintText: 'Search company...',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                        onChanged: (v) {
+                          _searchCtrl.text = v;
+                          _load();
+                        },
+                      ),
+                      const SizedBox(height: 10),
                       ..._companies.map(
                         (c) => Card(
                           margin: const EdgeInsets.only(bottom: 8),
@@ -411,15 +424,18 @@ class _SuperAdminSubscriptionViewState extends State<SuperAdminSubscriptionView>
                             ),
                             title: Text(c['companyName'].toString()),
                             subtitle: Text(
-                              '${c['activePlanName']} • Staff: ${c['enrolledEmployeeCountSnapshot']}',
+                              '${c['activePlanName']} • Expires: ${c['currentPeriodEnd'] != null ? c['currentPeriodEnd'].toString().split('T').first : '—'}\nStaff: ${c['enrolledEmployeeCountSnapshot']} • ${c['subscriptionStatus'].toString().toUpperCase()}',
                             ),
-                            trailing: Text(
-                              c['subscriptionStatus'].toString().toUpperCase(),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 11,
-                                color: _primary,
+                            isThreeLine: true,
+                            trailing: ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: _primary,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                minimumSize: Size.zero,
                               ),
+                              onPressed: () => _showExtendPackDialog(c),
+                              child: const Text('Extend', style: TextStyle(fontSize: 11.5)),
                             ),
                           ),
                         ),
@@ -462,6 +478,142 @@ class _SuperAdminSubscriptionViewState extends State<SuperAdminSubscriptionView>
                     ],
                   ],
                 ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showExtendPackDialog(Map<String, dynamic> company) async {
+    String planCode = (company['activePlanCode'] ?? 'trial').toString();
+    if (!['trial', 'monthly', 'yearly', 'three_year'].contains(planCode)) {
+      planCode = 'trial';
+    }
+    String unit = 'months';
+    final durationCtrl = TextEditingController(text: '1');
+    final noteCtrl = TextEditingController();
+    bool saving = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          title: const Text('Subscription Pack Extender', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '${company['companyName']} (${company['activePlanName'] ?? 'None'})',
+                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: planCode,
+                  decoration: const InputDecoration(labelText: 'Plan', border: OutlineInputBorder(), isDense: true),
+                  items: const [
+                    DropdownMenuItem(value: 'trial', child: Text('Free Trial')),
+                    DropdownMenuItem(value: 'monthly', child: Text('Monthly')),
+                    DropdownMenuItem(value: 'yearly', child: Text('Yearly')),
+                    DropdownMenuItem(value: 'three_year', child: Text('Three-Year Plan')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setModalState(() => planCode = v);
+                  },
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final preset in const [
+                      ('15 Days', '15', 'days'),
+                      ('1 Month', '1', 'months'),
+                      ('2 Months', '2', 'months'),
+                      ('1 Year', '1', 'years'),
+                    ])
+                      ActionChip(
+                        label: Text(preset.$1, style: const TextStyle(fontSize: 11)),
+                        onPressed: () => setModalState(() {
+                          durationCtrl.text = preset.$2;
+                          unit = preset.$3;
+                        }),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: durationCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'Duration', border: OutlineInputBorder(), isDense: true),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: unit,
+                        decoration: const InputDecoration(labelText: 'Unit', border: OutlineInputBorder(), isDense: true),
+                        items: const [
+                          DropdownMenuItem(value: 'days', child: Text('Days')),
+                          DropdownMenuItem(value: 'months', child: Text('Months')),
+                          DropdownMenuItem(value: 'years', child: Text('Years')),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setModalState(() => unit = v);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: noteCtrl,
+                  decoration: const InputDecoration(labelText: 'Note (Optional)', border: OutlineInputBorder(), isDense: true),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: saving ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: _primary, foregroundColor: Colors.white),
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final val = int.tryParse(durationCtrl.text.trim()) ?? 0;
+                      if (val <= 0) return;
+                      setModalState(() => saving = true);
+                      try {
+                        await _service.extendCompanySubscription(
+                          companyId: company['companyId'].toString(),
+                          planCode: planCode,
+                          durationValue: val,
+                          durationUnit: unit,
+                          note: noteCtrl.text.trim(),
+                          idempotencyKey: 'ext-${company['companyId']}-${DateTime.now().millisecondsSinceEpoch}',
+                        );
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Extended ${company['companyName']} successfully')),
+                          );
+                          _load();
+                        }
+                      } catch (e) {
+                        setModalState(() => saving = false);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Failed: $e')),
+                          );
+                        }
+                      }
+                    },
+              child: Text(saving ? 'Extending...' : 'Confirm'),
             ),
           ],
         ),

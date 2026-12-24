@@ -50,6 +50,7 @@ export const createTask = async (req, res) => {
           id: `n-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           userId: task.assignedTo,
           companyId: task.companyId,
+          targetRole: 'user',
           title: 'New Task Assigned',
           message: `You have been assigned: ${task.title}${docMsg}`,
           type: 'project_task',
@@ -125,8 +126,22 @@ export const isTaskExpired = (task) => {
 export const getAllTasks = async (req, res) => {
   try {
     const isEmsView = req.headers['x-portal-view'] === 'ems' || req.query.portalView === 'ems';
-    const isSuperAdmin = req.user?.role === 'param' || req.user?.role === 'admin';
+    const roleStr = String(req.user?.role || '').toLowerCase();
+    const isSuperAdmin = roleStr === 'param' || roleStr === 'superadmin';
+    const isManager = ['owner', 'admin', 'company_admin', 'param', 'superadmin'].includes(roleStr);
     const filter = (isSuperAdmin && !isEmsView) ? {} : (req.companyId ? { companyId: req.companyId } : {});
+    if (!isManager) {
+      const candidateIds = [
+        req.user?.userId,
+        req.user?.StaffId,
+        req.user?.id,
+        req.user?._id ? String(req.user._id) : null,
+        req.user?.username,
+      ]
+        .map((v) => String(v || '').trim())
+        .filter(Boolean);
+      filter.assignedTo = { $in: candidateIds.length > 0 ? candidateIds : ['__none__'] };
+    }
     const tasks = await Task.find(filter);
 
     // Auto-update any expired incomplete tasks to not_completed
@@ -147,7 +162,8 @@ export const getAllTasks = async (req, res) => {
 export const updateTask = async (req, res) => {
   try {
     const id = req.body.id || req.params.id;
-    const findFilter = { id };
+    const isOid = /^[0-9a-fA-F]{24}$/.test(String(id || ''));
+    const findFilter = isOid ? { $or: [{ id }, { _id: id }] } : { id };
     if (req.companyId) findFilter.companyId = req.companyId;
     const previous = await Task.findOne(findFilter);
     if (!previous) return res.status(404).json({ message: 'Task not found' });
@@ -260,9 +276,10 @@ export const updateTask = async (req, res) => {
 
     const updateDoc = { ...req.body };
     delete updateDoc.statusHistory;
+    delete updateDoc._id;
     const mongoUpdate = historyEntries.length > 0
       ? { $set: updateDoc, $push: { statusHistory: { $each: historyEntries } } }
-      : updateDoc;
+      : { $set: updateDoc };
 
     const task = await Task.findOneAndUpdate(findFilter, mongoUpdate, { new: true });
     if (!task) return res.status(404).json({ message: 'Task not found' });
@@ -391,7 +408,7 @@ export const updateTask = async (req, res) => {
 
           const adminUsers = await User.find({
             companyId: task.companyId,
-            role: { $in: ['admin', 'owner', 'company_admin', 'superadmin', 'param'] }
+            role: { $in: ['admin', 'owner', 'company_admin'] }
           }).select('_id userId StaffId').lean();
 
           adminUsers.forEach(addCanonicalUser);
@@ -429,19 +446,22 @@ export const updateTask = async (req, res) => {
       }
 
       if (notifTitle && notifMessage && recipientUserIds.size > 0) {
-        for (const recipientId of recipientUserIds) {
-          await createAndSendNotification({
-            id: `n-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            userId: recipientId,
-            companyId: task.companyId,
-            title: notifTitle,
-            message: notifMessage,
-            type: 'project_task',
-            senderId: req.user?.userId || '',
-            senderName: req.user?.name || req.user?.username || '',
-            metadata: notifMeta,
-          });
-        }
+        await Promise.allSettled(
+          Array.from(recipientUserIds).map((recipientId) =>
+            createAndSendNotification({
+              id: `n-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              userId: recipientId,
+              companyId: task.companyId,
+              targetRole: 'user',
+              title: notifTitle,
+              message: notifMessage,
+              type: 'project_task',
+              senderId: req.user?.userId || '',
+              senderName: req.user?.name || req.user?.username || '',
+              metadata: notifMeta,
+            })
+          )
+        );
       }
     } catch (notifErr) {
       console.error('[taskController] notification dispatch error:', notifErr);
@@ -461,6 +481,63 @@ export const deleteTask = async (req, res) => {
     if (!task) return res.status(404).json({ message: 'Task not found' });
     emitToCompany('task:change', task.companyId, { action: 'delete', id: task.id });
     res.status(200).json({ message: 'Task deleted successfully' });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+export const downloadTaskAttachment = async (req, res) => {
+  try {
+    const { id, index } = req.params;
+    const idx = parseInt(index, 10);
+    if (Number.isNaN(idx) || idx < 0) {
+      return res.status(400).json({ message: 'Invalid attachment index' });
+    }
+    const filter = { id };
+    if (req.companyId) filter.companyId = req.companyId;
+    const task = await Task.findOne(filter).lean();
+    if (!task) return res.status(404).json({ message: 'Task not found' });
+
+    const roleStr = String(req.user?.role || '').toLowerCase();
+    const isManager = ['owner', 'admin', 'company_admin', 'param', 'superadmin'].includes(roleStr);
+    if (!isManager) {
+      const candidateIds = new Set(
+        [req.user?.userId, req.user?.StaffId, req.user?.id, req.user?._id ? String(req.user._id) : null, req.user?.username]
+          .map((v) => String(v || '').trim())
+          .filter(Boolean)
+      );
+      if (task.assignedTo && !candidateIds.has(String(task.assignedTo).trim())) {
+        return res.status(403).json({ message: 'Not authorized to download this task attachment' });
+      }
+    }
+
+    const att = Array.isArray(task.attachments) ? task.attachments[idx] : null;
+    if (!att) return res.status(404).json({ message: 'Attachment not found' });
+
+    const safeName = String(att.name || `attachment-${idx}`).replace(/["\r\n]/g, '_');
+    const mimeType = String(att.fileType || att.type || 'application/octet-stream');
+    const rawData = String(att.data || att.url || '').trim();
+
+    if (rawData.startsWith('data:')) {
+      const commaIdx = rawData.indexOf(',');
+      if (commaIdx === -1) return res.status(400).json({ message: 'Invalid attachment data' });
+      const meta = rawData.slice(5, commaIdx);
+      const b64 = rawData.slice(commaIdx + 1);
+      const detectedMime = meta.split(';')[0] || mimeType;
+      const buf = Buffer.from(b64, 'base64');
+      res.setHeader('Content-Type', detectedMime);
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+      return res.send(buf);
+    }
+
+    if (rawData && !rawData.startsWith('http://') && !rawData.startsWith('https://') && !rawData.startsWith('/')) {
+      const buf = Buffer.from(rawData, 'base64');
+      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+      return res.send(buf);
+    }
+
+    return res.status(404).json({ message: 'Attachment binary data not available' });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

@@ -177,6 +177,37 @@ class SubscriptionService {
     return raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
   }
 
+  Future<Map<String, dynamic>> extendCompanySubscription({
+    required String companyId,
+    required String planCode,
+    required int durationValue,
+    required String durationUnit,
+    String note = '',
+    String? idempotencyKey,
+  }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
+    final headers = await _getHeaders(isSuperAdmin: true);
+    final uri = Uri.parse(
+      '${AppConfig.activeBaseUrl}/api/superadmin/subscriptions/companies/${Uri.encodeComponent(companyId)}/extend',
+    );
+    final res = await _client
+        .post(
+          uri,
+          headers: headers,
+          body: jsonEncode({
+            'planCode': planCode,
+            'durationValue': durationValue,
+            'durationUnit': durationUnit,
+            if (note.trim().isNotEmpty) 'note': note.trim(),
+            if (idempotencyKey != null && idempotencyKey.isNotEmpty)
+              'idempotencyKey': idempotencyKey,
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
+    final decoded = _decodeOrThrow(res, 'Failed to extend subscription');
+    return Map<String, dynamic>.from(decoded as Map);
+  }
+
   dynamic _decodeOrThrow(http.Response res, String fallbackMessage) {
     dynamic decoded;
     try {

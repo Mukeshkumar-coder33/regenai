@@ -2,6 +2,8 @@ import express from 'express';
 import {
   approveWfhExtension,
   approveWfhRequest,
+  assignWfhByOwner,
+  extendWfhByOwner,
   getCompanyActiveWfh,
   getCompanyUpcomingWfh,
   getCompanyWfhHistory,
@@ -33,6 +35,8 @@ router.get('/company/requests', getCompanyWfhRequests);
 router.get('/company/active', getCompanyActiveWfh);
 router.get('/company/upcoming', getCompanyUpcomingWfh);
 router.get('/company/history', getCompanyWfhHistory);
+router.post('/company/assign', assignWfhByOwner);
+router.put('/:requestId/company/extend', extendWfhByOwner);
 router.put('/:requestId/approve', approveWfhRequest);
 router.put('/:requestId/reject', rejectWfhRequest);
 router.put('/:requestId/extension/approve', approveWfhExtension);

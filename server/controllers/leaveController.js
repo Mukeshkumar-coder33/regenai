@@ -573,6 +573,7 @@ export const createLeave = async (req, res) => {
             id: `leave-apply-${leave.id}`,
             companyId: leave.companyId,
             userId: targetOwnerId,
+            targetRole: 'user',
             title: 'Leave Application',
             message: `${leave.employeeName || 'An employee'} applied for ${leave.workingDays} working day(s) ${leave.type} leave (${leave.startDate} to ${leave.endDate}).`,
             type: 'leave',
@@ -773,9 +774,10 @@ export const updateLeaveStatus = async (req, res) => {
       if (leave.userId) {
         const isApproved = req.body.status === 'approved';
         await createAndSendNotification({
-          id: `leave-status-${leave.id}-${Date.now()}`,
+          id: `leave-status-${leave.id}-${leave.status}`,
           companyId: leave.companyId,
           userId: leave.userId,
+          targetRole: 'user',
           title: `Leave Application ${isApproved ? 'Approved' : 'Declined'}`,
           message: `Your leave request for ${leave.startDate} to ${leave.endDate} (${leave.workingDays || 1} day(s)) has been ${isApproved ? 'approved' : 'declined'}.${updateFields.remarks ? ' Remarks: ' + updateFields.remarks : ''}`,
           type: 'leave',

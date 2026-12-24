@@ -514,25 +514,41 @@ class MainActivity : FlutterActivity() {
 
     private fun openTargetFile(uriStr: String?, filePath: String?, mimeType: String): Boolean {
         val targetUri = resolveTargetUri(uriStr, filePath) ?: return false
+        val safeMime = if (mimeType.contains("/")) mimeType else "*/*"
 
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(targetUri, mimeType)
+            setDataAndType(targetUri, safeMime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        if (mimeType == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") {
-            val excelIntent = Intent(intent).apply {
-                setPackage("com.microsoft.office.excel")
-            }
-            if (excelIntent.resolveActivity(packageManager) != null) {
+        if (safeMime == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") {
+            try {
+                val excelIntent = Intent(intent).apply {
+                    setPackage("com.microsoft.office.excel")
+                }
                 startActivity(excelIntent)
                 return true
+            } catch (_: Exception) {}
+        }
+        return try {
+            val chooser = Intent.createChooser(intent, "Open with").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(chooser)
+            true
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(targetUri, "*/*")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(Intent.createChooser(fallback, "Open with").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+                true
+            } catch (_: Exception) {
+                false
             }
         }
-        if (intent.resolveActivity(packageManager) != null) {
-            startActivity(intent)
-            return true
-        }
-        return false
     }
 
     private fun showPdfDownloadNotification(

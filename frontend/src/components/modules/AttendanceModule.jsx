@@ -925,10 +925,14 @@ export default function AttendanceModule({ userProfile }) {
     const maxAllowed = Number.isFinite(rawRadius) && rawRadius > 0 ? rawRadius : 5;
     setActiveOfficeRadius(maxAllowed);
 
+    if (!geolocationEnabled) {
+      return null;
+    }
+
     const maxAllowedAcc = getMaxAcceptableAccuracy(maxAllowed);
     const coords = await getVerifiedEmployeeLocation(maxAllowedAcc);
 
-    if (geolocationEnabled && coords.accuracy > maxAllowedAcc) {
+    if (coords.accuracy > maxAllowedAcc) {
       throw new Error(
         `GPS Accuracy Insufficient: Your GPS accuracy is currently ${Math.round(coords.accuracy)} metres (needs ≤ ${Math.round(maxAllowedAcc)}m). Please move to an open area or use a device with GPS and try again.`
       );

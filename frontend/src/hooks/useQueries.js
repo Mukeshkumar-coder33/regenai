@@ -2780,3 +2780,69 @@ export function useRejectWfhExtension() {
 
 
 
+
+
+export function useAssignWfhByOwner() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ employeeId, startDate, endDate, immediate = false, reason = '' }) => {
+      const res = await authFetch('/api/wfh/company/assign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ employeeId, startDate, endDate, immediate, reason }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || 'Failed to assign WFH');
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['wfh'] });
+    },
+  });
+}
+
+export function useExtendWfhByOwner() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ requestId, endDate, reason = '' }) => {
+      const res = await authFetch(`/api/wfh/${encodeURIComponent(requestId)}/company/extend`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endDate, reason }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || 'Failed to extend WFH');
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['wfh'] });
+    },
+  });
+}
+
+export function useExtendSuperAdminCompanySubscription() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ companyId, planCode, durationValue, durationUnit, note, idempotencyKey }) => {
+      const token =
+        (typeof window !== 'undefined' && (localStorage.getItem('sa_auth_token') || localStorage.getItem('auth_token'))) ||
+        '';
+      const res = await authFetch(`/api/superadmin/subscriptions/companies/${encodeURIComponent(companyId)}/extend`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-portal-view': 'superadmin',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ planCode, durationValue, durationUnit, note, idempotencyKey }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || 'Failed to extend subscription');
+      return data;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['superadmin'] });
+      qc.invalidateQueries({ queryKey: ['companies'] });
+    },
+  });
+}

@@ -8,6 +8,7 @@ import {
   getSuperAdminCompanyHistory,
   getSuperAdminRevenueReports,
   exportSuperAdminTransactions,
+  extendCompanySubscription,
   recordSuperAdminRefund,
 } from '../controllers/superAdminSubscriptionController.js';
 import {
@@ -53,6 +54,7 @@ router.get('/analytics', getSuperAdminAnalytics);
 router.get('/dashboard', getSuperAdminSubscriptionDashboard);
 router.get('/companies', getSuperAdminCompaniesSubscriptions);
 router.get('/company/:companyId', getSuperAdminCompanyHistory);
+router.post('/companies/:companyId/extend', extendCompanySubscription);
 router.get('/transactions', getSuperAdminAllTransactions);
 router.get('/transactions/export', exportSuperAdminTransactions);
 router.get('/transactions/:id', getSuperAdminTransactionDetails);

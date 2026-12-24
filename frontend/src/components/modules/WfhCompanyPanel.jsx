@@ -36,7 +36,12 @@ import {
   useRejectWfhRequest,
   useApproveWfhExtension,
   useRejectWfhExtension,
+  useGetAllUsers,
+  useAssignWfhByOwner,
+  useExtendWfhByOwner,
 } from '../../hooks/useQueries';
+import { Label } from '@/components/ui/label';
+import { hasUserRole } from '@/lib/utils';
 
 const STATUS_META = {
   pending: { label: 'Pending', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30' },
@@ -65,11 +70,39 @@ export default function WfhCompanyPanel() {
   const rejectReq = useRejectWfhRequest();
   const approveExt = useApproveWfhExtension();
   const rejectExt = useRejectWfhExtension();
+  const assignWfh = useAssignWfhByOwner();
+  const extendWfh = useExtendWfhByOwner();
+  const { data: allUsers = [] } = useGetAllUsers();
 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const [selectedRequest, setSelectedRequest] = useState(null);
   const [rejectionNote, setRejectionNote] = useState('');
+
+  // Assign WFH dialog state
+  const [isAssignOpen, setIsAssignOpen] = useState(false);
+  const [empSearch, setEmpSearch] = useState('');
+  const [selectedEmp, setSelectedEmp] = useState(null);
+  const [assignStartDate, setAssignStartDate] = useState('');
+  const [assignEndDate, setAssignEndDate] = useState('');
+  const [assignImmediate, setAssignImmediate] = useState(true);
+  const [assignReason, setAssignReason] = useState('');
+
+  // Owner direct extend dialog state
+  const [extendTarget, setExtendTarget] = useState(null);
+  const [extendEndDate, setExtendEndDate] = useState('');
+  const [extendReason, setExtendReason] = useState('');
+
+  const assignableEmployees = useMemo(() => {
+    const q = empSearch.trim().toLowerCase();
+    return (allUsers || [])
+      .filter((u) => !hasUserRole(u, 'owner') && !hasUserRole(u, 'param'))
+      .filter((u) => {
+        if (!q) return true;
+        return [u.name, u.username, u.userId, u.StaffId, u.department, u.designation]
+          .some((v) => String(v || '').toLowerCase().includes(q));
+      });
+  }, [allUsers, empSearch]);
 
   const enabled = data?.enabled !== false;
   const serverToday = data?.serverToday || '';
@@ -178,10 +211,70 @@ export default function WfhCompanyPanel() {
     }
   };
 
-  const busy = approveReq.isPending || rejectReq.isPending || approveExt.isPending || rejectExt.isPending;
+  const busy = approveReq.isPending || rejectReq.isPending || approveExt.isPending || rejectExt.isPending || assignWfh.isPending || extendWfh.isPending;
+
+  const handleAssignWfh = async (e) => {
+    e.preventDefault();
+    if (!selectedEmp) {
+      toast.error('Please select an employee');
+      return;
+    }
+    const empId = String(selectedEmp.userId || selectedEmp.StaffId || selectedEmp.id || selectedEmp._id || '');
+    try {
+      await assignWfh.mutateAsync({
+        employeeId: empId,
+        startDate: assignImmediate ? (serverToday || new Date().toISOString().slice(0, 10)) : assignStartDate,
+        endDate: assignEndDate,
+        immediate: assignImmediate,
+        reason: assignReason.trim(),
+      });
+      toast.success(`WFH assigned to ${selectedEmp.name || selectedEmp.username || empId}`);
+      setIsAssignOpen(false);
+      setSelectedEmp(null);
+      setAssignReason('');
+      setAssignStartDate('');
+      setAssignEndDate('');
+    } catch (err) {
+      toast.error(err?.message || 'Failed to assign WFH');
+    }
+  };
+
+  const handleOwnerExtend = async (e) => {
+    e.preventDefault();
+    if (!extendTarget) return;
+    try {
+      await extendWfh.mutateAsync({
+        requestId: extendTarget.requestId,
+        endDate: extendEndDate,
+        reason: extendReason.trim(),
+      });
+      toast.success(`WFH extended until ${fmtDate(extendEndDate)}`);
+      setExtendTarget(null);
+      setExtendEndDate('');
+      setExtendReason('');
+      setSelectedRequest(null);
+    } catch (err) {
+      toast.error(err?.message || 'Failed to extend WFH');
+    }
+  };
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button
+          type="button"
+          size="sm"
+          onClick={() => {
+            setAssignImmediate(true);
+            setAssignStartDate(serverToday || new Date().toISOString().slice(0, 10));
+            setIsAssignOpen(true);
+          }}
+          className="rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white font-semibold gap-1.5"
+        >
+          <Home className="w-4 h-4" />
+          Assign WFH to Employee
+        </Button>
+      </div>
       {/* Feature Toggle Card */}
       <Card className="border border-border bg-card text-foreground rounded-2xl shadow-xs">
         <CardContent className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -568,6 +661,21 @@ export default function WfhCompanyPanel() {
                 </Button>
               </>
             )}
+            {selectedRequest?.status === 'approved' && !selectedRequest?.pendingExtension && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  setExtendTarget(selectedRequest);
+                  setExtendEndDate(selectedRequest.endDate || '');
+                  setExtendReason('');
+                }}
+                className="rounded-xl border-indigo-500/40 text-indigo-600 dark:text-indigo-400"
+              >
+                <CalendarClock className="w-4 h-4 mr-1.5" /> Extend WFH
+              </Button>
+            )}
             {selectedRequest?.pendingExtension && (
               <>
                 <Button
@@ -588,6 +696,157 @@ export default function WfhCompanyPanel() {
               </>
             )}
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Owner Assign WFH Dialog */}
+      <Dialog open={isAssignOpen} onOpenChange={setIsAssignOpen}>
+        <DialogContent className="max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Home className="w-5 h-5 text-[#0D9488]" />
+              Assign Work From Home
+            </DialogTitle>
+            <DialogDescription>
+              Select an employee and date range. GPS &amp; geofence checks are bypassed for the assigned period and automatically restored after expiration.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleAssignWfh} className="space-y-3">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Search &amp; Select Employee</Label>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+                <Input
+                  value={empSearch}
+                  onChange={(e) => setEmpSearch(e.target.value)}
+                  placeholder="Search by name, ID, or department..."
+                  className="pl-8 h-9 text-xs rounded-xl"
+                />
+              </div>
+              <div className="max-h-36 overflow-y-auto rounded-xl border border-border divide-y divide-border">
+                {assignableEmployees.length === 0 ? (
+                  <p className="p-3 text-xs text-muted-foreground text-center">No matching employees</p>
+                ) : (
+                  assignableEmployees.map((u) => {
+                    const uid = String(u.userId || u.StaffId || u.id || u._id || '');
+                    const isSel = selectedEmp && String(selectedEmp.userId || selectedEmp.StaffId || selectedEmp.id || selectedEmp._id || '') === uid;
+                    return (
+                      <button
+                        key={uid}
+                        type="button"
+                        onClick={() => setSelectedEmp(u)}
+                        className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between hover:bg-secondary/50 ${
+                          isSel ? 'bg-[#0D9488]/10 font-semibold text-[#0D9488]' : ''
+                        }`}
+                      >
+                        <span className="truncate">{u.name || u.username} ({uid})</span>
+                        <span className="text-[10px] text-muted-foreground shrink-0 ml-2">{u.department || u.designation || ''}</span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs font-medium cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={assignImmediate}
+                onChange={(e) => setAssignImmediate(e.target.checked)}
+                className="rounded border-border"
+              />
+              <span>Immediate (Start Today) to End Date</span>
+            </label>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              {!assignImmediate && (
+                <div className="space-y-1">
+                  <Label className="text-xs font-semibold">Start Date</Label>
+                  <Input
+                    type="date"
+                    min={serverToday || undefined}
+                    value={assignStartDate}
+                    onChange={(e) => setAssignStartDate(e.target.value)}
+                    required={!assignImmediate}
+                    className="h-9 text-xs"
+                  />
+                </div>
+              )}
+              <div className={`space-y-1 ${assignImmediate ? 'col-span-2' : ''}`}>
+                <Label className="text-xs font-semibold">End Date</Label>
+                <Input
+                  type="date"
+                  min={assignImmediate ? (serverToday || undefined) : (assignStartDate || serverToday || undefined)}
+                  value={assignEndDate}
+                  onChange={(e) => setAssignEndDate(e.target.value)}
+                  required
+                  className="h-9 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">Reason (Optional)</Label>
+              <Textarea
+                value={assignReason}
+                onChange={(e) => setAssignReason(e.target.value)}
+                placeholder="e.g. Remote project sprint..."
+                rows={2}
+                className="text-xs rounded-xl"
+              />
+            </div>
+
+            <DialogFooter>
+              <Button type="button" variant="outline" size="sm" onClick={() => setIsAssignOpen(false)}>Cancel</Button>
+              <Button type="submit" size="sm" disabled={busy || !selectedEmp} className="bg-[#0D9488] hover:bg-[#0F766E] text-white">
+                {assignWfh.isPending ? 'Assigning...' : 'Assign WFH'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Owner Extend WFH Dialog */}
+      <Dialog open={Boolean(extendTarget)} onOpenChange={(o) => !o && setExtendTarget(null)}>
+        <DialogContent className="max-w-sm rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <CalendarClock className="w-4 h-4 text-indigo-500" />
+              Extend WFH Period
+            </DialogTitle>
+            <DialogDescription>
+              {extendTarget?.employeeName} — Current end date: {fmtDate(extendTarget?.endDate)}
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleOwnerExtend} className="space-y-3">
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">New End Date</Label>
+              <Input
+                type="date"
+                min={extendTarget?.endDate || serverToday || undefined}
+                value={extendEndDate}
+                onChange={(e) => setExtendEndDate(e.target.value)}
+                required
+                className="h-9 text-xs"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">Extension Note (Optional)</Label>
+              <Textarea
+                value={extendReason}
+                onChange={(e) => setExtendReason(e.target.value)}
+                placeholder="Reason for extension..."
+                rows={2}
+                className="text-xs rounded-xl"
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" size="sm" onClick={() => setExtendTarget(null)}>Cancel</Button>
+              <Button type="submit" size="sm" disabled={busy} className="bg-indigo-600 hover:bg-indigo-700 text-white">
+                {extendWfh.isPending ? 'Updating...' : 'Save Extension'}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

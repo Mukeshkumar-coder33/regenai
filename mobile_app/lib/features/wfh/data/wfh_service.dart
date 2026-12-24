@@ -315,4 +315,71 @@ class WfhService {
       throw Exception('Server unreachable. Please check connection.');
     }
   }
+
+  /// Company: directly assign WFH to an employee (bypasses 7-day rule)
+  Future<WfhRequestModel> assignWfhByOwner({
+    required String employeeId,
+    required String startDate,
+    required String endDate,
+    bool immediate = false,
+    String? reason,
+  }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
+    final headers = await _getHeaders();
+    final url = Uri.parse('${AppConfig.activeBaseUrl}/api/wfh/company/assign');
+    try {
+      final res = await _client
+          .post(
+            url,
+            headers: headers,
+            body: jsonEncode({
+              'employeeId': employeeId,
+              'startDate': startDate,
+              'endDate': endDate,
+              'immediate': immediate,
+              if (reason != null && reason.trim().isNotEmpty)
+                'reason': reason.trim(),
+            }),
+          )
+          .timeout(const Duration(seconds: 12));
+      final data = _decodeResponse(res, fallbackError: 'Failed to assign WFH');
+      return WfhRequestModel.fromJson(Map<String, dynamic>.from(data as Map));
+    } on TimeoutException {
+      throw Exception('Timed out while assigning WFH.');
+    } on SocketException {
+      throw Exception('Server unreachable. Please check connection.');
+    }
+  }
+
+  /// Company: directly extend an approved WFH record
+  Future<WfhRequestModel> extendWfhByOwner(
+    String requestId, {
+    required String endDate,
+    String? reason,
+  }) async {
+    SharedHttpClient.ensureOnlineForMutation(hasCustomClient: _hasCustomClient);
+    final headers = await _getHeaders();
+    final url = Uri.parse(
+      '${AppConfig.activeBaseUrl}/api/wfh/$requestId/company/extend',
+    );
+    try {
+      final res = await _client
+          .put(
+            url,
+            headers: headers,
+            body: jsonEncode({
+              'endDate': endDate,
+              if (reason != null && reason.trim().isNotEmpty)
+                'reason': reason.trim(),
+            }),
+          )
+          .timeout(const Duration(seconds: 12));
+      final data = _decodeResponse(res, fallbackError: 'Failed to extend WFH');
+      return WfhRequestModel.fromJson(Map<String, dynamic>.from(data as Map));
+    } on TimeoutException {
+      throw Exception('Timed out while extending WFH.');
+    } on SocketException {
+      throw Exception('Server unreachable. Please check connection.');
+    }
+  }
 }

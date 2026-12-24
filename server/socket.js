@@ -1948,11 +1948,12 @@ export function getIO() {
 
 export function emitToCompany(event, companyId, payload = {}) {
   if (!io) return;
-  const targets = [];
-  if (companyId) targets.push(`company:${companyId.toString()}`);
-  if (!event.startsWith('dm:')) targets.push('global');
-  if (targets.length > 0) {
-    io.to(targets).emit(event, payload);
+  if (companyId) {
+    io.to(`company:${companyId.toString()}`).emit(event, payload);
+    return;
+  }
+  if (!event.startsWith('dm:')) {
+    io.to('global').emit(event, payload);
   }
 }
 

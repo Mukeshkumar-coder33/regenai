@@ -40,6 +40,8 @@ const wfhRequestSchema = new mongoose.Schema({
   },
   approvedBy: { type: String, default: '' },
   approvedAt: { type: Date },
+  assignedByOwner: { type: Boolean, default: false },
+  assignedBy: { type: String, default: '' },
   rejectedBy: { type: String, default: '' },
   rejectedAt: { type: Date },
   rejectionReason: { type: String, default: '' },

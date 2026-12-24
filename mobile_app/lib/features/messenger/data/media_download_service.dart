@@ -73,6 +73,7 @@ class MediaDownloadService {
   static String inferMimeType(String fileName, {bool isImage = false, bool isVideo = false, String? explicitMime}) {
     if (explicitMime != null &&
         explicitMime.isNotEmpty &&
+        explicitMime.contains('/') &&
         explicitMime != 'application/octet-stream') {
       return explicitMime;
     }
@@ -151,6 +152,7 @@ class MediaDownloadService {
     String? mimeType,
     bool isVideo = false,
     bool isImage = false,
+    bool showCompletionDialog = false,
   }) async {
     final messenger = ScaffoldMessenger.of(context);
     final progressKey = (url != null && url.isNotEmpty) ? url : fileName;
@@ -303,37 +305,93 @@ class MediaDownloadService {
       }
 
       _setProgress(progressKey, 1.0);
-      messenger.showSnackBar(
-        SnackBar(
-          backgroundColor: CeladonColors.primary,
-          duration: const Duration(seconds: 5),
-          content: Row(
-            children: [
-              const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Saved to ${savedResult.location}: ${savedResult.displayName}',
-                  style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.white),
-                  overflow: TextOverflow.ellipsis,
+      if (showCompletionDialog && context.mounted) {
+        final canOpen = !kIsWeb &&
+            defaultTargetPlatform == TargetPlatform.android &&
+            ((savedResult.contentUri?.isNotEmpty ?? false) ||
+                (savedResult.filePath?.isNotEmpty ?? false));
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: const Row(
+              children: [
+                Icon(Icons.check_circle_rounded, color: CeladonColors.primary),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Download Complete',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                  ),
                 ),
+              ],
+            ),
+            content: Text(
+              'Saved "${savedResult.displayName}" to ${savedResult.location}.',
+              style: const TextStyle(fontSize: 13.5, height: 1.4),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Close'),
               ),
+              if (canOpen)
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: CeladonColors.primary,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () async {
+                    Navigator.of(ctx).pop();
+                    final opened = await openSavedFile(savedResult);
+                    if (!opened && context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          backgroundColor: CeladonColors.error,
+                          content: Text('No app found on device to open ${savedResult.displayName}.'),
+                        ),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                  label: const Text('Open'),
+                ),
             ],
           ),
-          action: (!kIsWeb &&
-                  defaultTargetPlatform == TargetPlatform.android &&
-                  ((savedResult.contentUri?.isNotEmpty ?? false) ||
-                      (savedResult.filePath?.isNotEmpty ?? false)))
-              ? SnackBarAction(
-                  label: 'OPEN',
-                  textColor: Colors.white,
-                  onPressed: () {
-                    openSavedFile(savedResult);
-                  },
-                )
-              : null,
-        ),
-      );
+        );
+      } else {
+        messenger.showSnackBar(
+          SnackBar(
+            backgroundColor: CeladonColors.primary,
+            duration: const Duration(seconds: 5),
+            content: Row(
+              children: [
+                const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Saved to ${savedResult.location}: ${savedResult.displayName}',
+                    style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.white),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+            action: (!kIsWeb &&
+                    defaultTargetPlatform == TargetPlatform.android &&
+                    ((savedResult.contentUri?.isNotEmpty ?? false) ||
+                        (savedResult.filePath?.isNotEmpty ?? false)))
+                ? SnackBarAction(
+                    label: 'OPEN',
+                    textColor: Colors.white,
+                    onPressed: () {
+                      openSavedFile(savedResult);
+                    },
+                  )
+                : null,
+          ),
+        );
+      }
       return true;
     } catch (e) {
       debugPrint('[MediaDownloadService] Download error: $e');

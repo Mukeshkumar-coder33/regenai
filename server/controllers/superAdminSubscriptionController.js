@@ -472,3 +472,144 @@ export const recordSuperAdminRefund = async (req, res) => {
     return res.status(500).json({ message: error.message });
   }
 };
+
+const PLAN_LABELS = {
+  trial: 'Free Trial',
+  monthly: 'Monthly',
+  yearly: 'Yearly',
+  three_year: 'Three-Year Plan',
+};
+
+export const extendCompanySubscription = async (req, res) => {
+  try {
+    const { companyId } = req.params;
+    if (!companyId || !mongoose.isValidObjectId(companyId)) {
+      return res.status(400).json({ message: 'Valid companyId is required' });
+    }
+
+    const company = await Company.findById(companyId).select('name').lean();
+    if (!company) {
+      return res.status(404).json({ message: 'Company not found' });
+    }
+
+    const requestedPlan = String(req.body?.planCode || '').trim().toLowerCase();
+    if (requestedPlan && !['trial', 'monthly', 'yearly', 'three_year'].includes(requestedPlan)) {
+      return res.status(400).json({ message: 'Invalid subscription plan code' });
+    }
+
+    const durationValue = Number(req.body?.durationValue);
+    const durationUnit = String(req.body?.durationUnit || 'days').trim().toLowerCase();
+    const note = String(req.body?.note || '').trim();
+    const idempotencyKey = String(req.body?.idempotencyKey || '').trim();
+
+    if (!Number.isFinite(durationValue) || durationValue <= 0 || durationValue > 3650 || !Number.isInteger(durationValue)) {
+      return res.status(400).json({ message: 'Duration must be a positive whole number' });
+    }
+    if (!['days', 'months', 'years'].includes(durationUnit)) {
+      return res.status(400).json({ message: 'Duration unit must be days, months, or years' });
+    }
+
+    if (idempotencyKey) {
+      const existingAudit = await SubscriptionAuditLog.findOne({
+        companyId,
+        action: 'superadmin_subscription_extended',
+        'details.idempotencyKey': idempotencyKey,
+      }).lean();
+      if (existingAudit) {
+        const currentSub = await CompanySubscription.findOne({ companyId }).lean();
+        return res.status(200).json({
+          deduplicated: true,
+          companyName: company.name,
+          subscription: currentSub,
+        });
+      }
+    }
+
+    let sub = await CompanySubscription.findOne({ companyId });
+    if (!sub) {
+      sub = new CompanySubscription({
+        companyId,
+        activePlanCode: requestedPlan || 'trial',
+        activePlanName: PLAN_LABELS[requestedPlan || 'trial'],
+        status: (requestedPlan || 'trial') === 'trial' ? 'trial' : 'active',
+      });
+    }
+
+    const effectivePlan = requestedPlan || sub.activePlanCode || 'trial';
+    const now = new Date();
+    const existingEnd =
+      effectivePlan === 'trial'
+        ? (sub.trialExpiresAt || sub.currentPeriodEnd)
+        : (sub.currentPeriodEnd || sub.trialExpiresAt);
+
+    // Extend from current expiry if still in future, otherwise from now
+    const baseDate = existingEnd && new Date(existingEnd) > now ? new Date(existingEnd) : new Date(now);
+    const nextExpiry = new Date(baseDate);
+    if (durationUnit === 'days') {
+      nextExpiry.setDate(nextExpiry.getDate() + durationValue);
+    } else if (durationUnit === 'months') {
+      nextExpiry.setMonth(nextExpiry.getMonth() + durationValue);
+    } else if (durationUnit === 'years') {
+      nextExpiry.setFullYear(nextExpiry.getFullYear() + durationValue);
+    }
+
+    const prevExpiry = existingEnd ? new Date(existingEnd) : null;
+    sub.activePlanCode = effectivePlan;
+    sub.activePlanName = PLAN_LABELS[effectivePlan] || sub.activePlanName || effectivePlan;
+    sub.status = effectivePlan === 'trial' ? 'trial' : 'active';
+    if (!sub.currentPeriodStart) sub.currentPeriodStart = now;
+    sub.currentPeriodEnd = nextExpiry;
+    if (effectivePlan === 'trial') {
+      sub.trialUsed = true;
+      if (!sub.trialActivatedAt) sub.trialActivatedAt = now;
+      sub.trialExpiresAt = nextExpiry;
+    }
+    await sub.save();
+
+    if (sub.currentRecordId) {
+      await SubscriptionRecord.updateOne(
+        { _id: sub.currentRecordId, companyId },
+        {
+          $set: {
+            planCode: effectivePlan,
+            planName: sub.activePlanName,
+            status: sub.status,
+            endDate: nextExpiry,
+          },
+        }
+      ).catch(() => {});
+    }
+
+    await SubscriptionAuditLog.create({
+      actorId: String(req.user?.userId || 'superadmin'),
+      actorRole: 'param',
+      companyId,
+      action: 'superadmin_subscription_extended',
+      targetType: 'CompanySubscription',
+      targetId: String(sub._id),
+      details: {
+        planCode: effectivePlan,
+        planName: sub.activePlanName,
+        durationValue,
+        durationUnit,
+        previousExpiry: prevExpiry ? prevExpiry.toISOString() : null,
+        newExpiry: nextExpiry.toISOString(),
+        note: note || `Extended by ${durationValue} ${durationUnit}`,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+      },
+    });
+
+    return res.status(200).json({
+      companyId,
+      companyName: company.name,
+      planCode: sub.activePlanCode,
+      planName: sub.activePlanName,
+      status: sub.status,
+      previousExpiry: prevExpiry ? prevExpiry.toISOString() : null,
+      newExpiry: nextExpiry.toISOString(),
+      subscription: sub,
+    });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+};

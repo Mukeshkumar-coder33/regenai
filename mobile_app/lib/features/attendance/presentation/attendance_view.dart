@@ -260,10 +260,48 @@ class _AttendanceViewState extends State<AttendanceView>
     } catch (_) {}
   }
 
+  Future<bool> _isCompanyLocationDisabledFresh() async {
+    final compId = _userCompany?.id ?? _currentUser?.companyId ?? '';
+    if (compId.isNotEmpty) {
+      try {
+        final fresh = await _attendanceService.getAttendanceLocation(compId);
+        if (fresh != null) {
+          final isEnabled = fresh['enabled'] != false;
+          final lat = fresh['latitude'] != null ? double.tryParse(fresh['latitude'].toString()) : null;
+          final lon = fresh['longitude'] != null ? double.tryParse(fresh['longitude'].toString()) : null;
+          final rad = fresh['radius'] != null ? num.tryParse(fresh['radius'].toString())?.round() : null;
+          if (mounted && _userCompany != null) {
+            _userCompany = _userCompany!.copyWithLocation(
+              geolocationEnabled: isEnabled,
+              latitude: lat ?? _userCompany!.latitude,
+              longitude: lon ?? _userCompany!.longitude,
+              radius: rad ?? _userCompany!.radius,
+            );
+          }
+          return !isEnabled;
+        }
+      } catch (_) {}
+    }
+    return _userCompany?.geolocationEnabled == false;
+  }
+
   // ---------------------------------------------------------------------------
-  // GEOFENCE & GPS VERIFICATION ENGINE (5 METRES)
+  // GEOFENCE & GPS VERIFICATION ENGINE
   // ---------------------------------------------------------------------------
+  Future<({bool proceed, Position? pos})> _resolveAttendanceLocation({required String actionName}) async {
+    final disabled = await _isCompanyLocationDisabledFresh();
+    if (disabled) {
+      if (mounted) setState(() => _isActionInProgress = true);
+      return (proceed: true, pos: null);
+    }
+    final pos = await _validateGeofenceAndGetPosition(actionName: actionName);
+    return (proceed: pos != null, pos: pos);
+  }
+
   Future<Position?> _validateGeofenceAndGetPosition({required String actionName}) async {
+    if (_userCompany?.geolocationEnabled == false) {
+      return null;
+    }
     setState(() => _isActionInProgress = true);
     try {
       final maxAllowed = (_userCompany?.radius ?? 5).toDouble();
@@ -420,8 +458,9 @@ class _AttendanceViewState extends State<AttendanceView>
     if (_activeWfh != null) {
       setState(() => _isActionInProgress = true);
     } else {
-      pos = await _validateGeofenceAndGetPosition(actionName: 'Check-In');
-      if (pos == null) return;
+      final loc = await _resolveAttendanceLocation(actionName: 'Check-In');
+      if (!loc.proceed) return;
+      pos = loc.pos;
     }
 
     try {
@@ -466,8 +505,9 @@ class _AttendanceViewState extends State<AttendanceView>
     if (_activeWfh != null) {
       setState(() => _isActionInProgress = true);
     } else {
-      pos = await _validateGeofenceAndGetPosition(actionName: 'Start $breakLabel');
-      if (pos == null) return;
+      final loc = await _resolveAttendanceLocation(actionName: 'Start $breakLabel');
+      if (!loc.proceed) return;
+      pos = loc.pos;
     }
 
     try {
@@ -511,8 +551,9 @@ class _AttendanceViewState extends State<AttendanceView>
     if (_activeWfh != null) {
       setState(() => _isActionInProgress = true);
     } else {
-      pos = await _validateGeofenceAndGetPosition(actionName: 'Stop $breakLabel');
-      if (pos == null) return;
+      final loc = await _resolveAttendanceLocation(actionName: 'Stop $breakLabel');
+      if (!loc.proceed) return;
+      pos = loc.pos;
     }
 
     try {
@@ -565,8 +606,9 @@ class _AttendanceViewState extends State<AttendanceView>
     if (_activeWfh != null) {
       setState(() => _isActionInProgress = true);
     } else {
-      pos = await _validateGeofenceAndGetPosition(actionName: 'Check-Out');
-      if (pos == null) return;
+      final loc = await _resolveAttendanceLocation(actionName: 'Check-Out');
+      if (!loc.proceed) return;
+      pos = loc.pos;
     }
 
     try {

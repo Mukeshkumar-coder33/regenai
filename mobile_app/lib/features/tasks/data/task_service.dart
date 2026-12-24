@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
@@ -89,13 +90,15 @@ class TaskService {
         url,
         headers: headers,
         body: jsonEncode(updates),
-      ).timeout(const Duration(seconds: 10));
+      ).timeout(const Duration(seconds: 20));
 
       if (res.statusCode == 200) {
         final Map<String, dynamic> data = jsonDecode(res.body) as Map<String, dynamic>;
         return TaskModel.fromJson(data);
       }
       throw AuthException(message: 'Failed to update task (${res.statusCode})', statusCode: res.statusCode);
+    } on TimeoutException {
+      throw const AuthException(message: 'Request timed out while updating task', statusCode: 408);
     } on SocketException {
       throw const AuthException(message: 'Server connection unreachable', statusCode: 0);
     }

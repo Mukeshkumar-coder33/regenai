@@ -172,14 +172,14 @@ export const verifyGeofenceOrThrow = async (companyId, coords, previousActions =
 export const calculateBreakDelayDeduction = async (companyId, userId, delayMinutes) => {
   if (!delayMinutes || delayMinutes <= 0) return 0;
   try {
-    const user = await User.findOne({ 
+    const user = await User.findOne({
       $or: [
-        { userId }, 
-        { StaffId: userId }, 
-        { username: userId }, 
-        { name: userId }, 
+        { userId },
+        { StaffId: userId },
+        { username: userId },
+        { name: userId },
         { _id: mongoose.isValidObjectId(userId) ? userId : null }
-      ] 
+      ]
     }).select('salary').lean();
     const monthlySalary = Number(user?.salary) || 0;
     const settings = await PayrollSetting.findOne({ companyId }).lean() || {};
@@ -213,7 +213,7 @@ export const recordAttendance = async (req, res) => {
           body.employeeName = u.name || u.username;
           body.userName = u.name || u.username;
         }
-      } catch (_) {}
+      } catch (_) { }
     }
 
     // Evaluate Late status against company's work schedule (honoring graceMinutes)
@@ -229,7 +229,7 @@ export const recordAttendance = async (req, res) => {
           body.status = actualTotal > targetTotal ? 'late' : 'present';
         }
       }
-    } catch (_) {}
+    } catch (_) { }
 
     // Prevent duplicate daily Attendance records for the same employee/date before geofence/notifications
     let existingRecord = null;
@@ -255,9 +255,9 @@ export const recordAttendance = async (req, res) => {
         const targetUid = req.user?.userId || body.userId;
         const employeeUser = targetUid
           ? await User.findOne({
-              companyId: body.companyId,
-              $or: [{ userId: targetUid }, { StaffId: targetUid }],
-            }).select('userId StaffId role _id').lean()
+            companyId: body.companyId,
+            $or: [{ userId: targetUid }, { StaffId: targetUid }],
+          }).select('userId StaffId role _id').lean()
           : null;
         if (employeeUser) {
           activeWfh = await findActiveApprovedWfh({
@@ -266,7 +266,7 @@ export const recordAttendance = async (req, res) => {
             dateYmd: companyTodayStr,
           });
         }
-      } catch (_) {}
+      } catch (_) { }
 
       if (activeWfh) {
         body.workMode = 'remote';
@@ -353,15 +353,15 @@ export const recordAttendance = async (req, res) => {
           });
         }
       }
-    } catch (_) {}
+    } catch (_) { }
 
     res.status(201).json(attendance);
   } catch (error) {
-    res.status(error.statusCode || 400).json({ 
-      message: error.message, 
-      code: error.code, 
-      distance: error.distance, 
-      maxAllowedDistance: error.maxAllowedDistance 
+    res.status(error.statusCode || 400).json({
+      message: error.message,
+      code: error.code,
+      distance: error.distance,
+      maxAllowedDistance: error.maxAllowedDistance
     });
   }
 };
@@ -458,9 +458,9 @@ export const updateAttendance = async (req, res) => {
         const targetUid = existing.userId || req.user?.userId || userId;
         const employeeUser = targetUid && companyId
           ? await User.findOne({
-              companyId,
-              $or: [{ userId: targetUid }, { StaffId: targetUid }],
-            }).select('userId StaffId role _id').lean()
+            companyId,
+            $or: [{ userId: targetUid }, { StaffId: targetUid }],
+          }).select('userId StaffId role _id').lean()
           : null;
         if (employeeUser) {
           activeWfh = await findActiveApprovedWfh({
@@ -469,7 +469,7 @@ export const updateAttendance = async (req, res) => {
             dateYmd: companyTodayStr,
           });
         }
-      } catch (_) {}
+      } catch (_) { }
 
       if (activeWfh) {
         updateData.workMode = 'remote';
@@ -554,7 +554,7 @@ export const updateAttendance = async (req, res) => {
       const outTime = new Date(finalCheckOut).getTime();
       if (outTime >= inTime) {
         const totalBreakMinutes = (updateData.breakMinutes !== undefined ? updateData.breakMinutes : (existing.breakMinutes || 0)) +
-                                  (updateData.casualBreakMinutes !== undefined ? updateData.casualBreakMinutes : (existing.casualBreakMinutes || 0));
+          (updateData.casualBreakMinutes !== undefined ? updateData.casualBreakMinutes : (existing.casualBreakMinutes || 0));
         const netDurationMs = Math.max(0, (outTime - inTime) - (totalBreakMinutes * 60000));
         const netWorkingHours = Math.round((netDurationMs / 3600000) * 100) / 100;
         updateData.totalWorkingHours = netWorkingHours;
@@ -571,7 +571,7 @@ export const updateAttendance = async (req, res) => {
           updateData.employeeName = u.name || u.username;
           updateData.userName = u.name || u.username;
         }
-      } catch (_) {}
+      } catch (_) { }
     }
 
     const {
@@ -634,7 +634,7 @@ export const updateAttendance = async (req, res) => {
             });
           }
         }
-      } catch (_) {}
+      } catch (_) { }
     }
     const io = getIO();
     if (io) {
@@ -643,11 +643,11 @@ export const updateAttendance = async (req, res) => {
 
     res.status(200).json(attendance);
   } catch (error) {
-    res.status(error.statusCode || 400).json({ 
-      message: error.message, 
-      code: error.code, 
-      distance: error.distance, 
-      maxAllowedDistance: error.maxAllowedDistance 
+    res.status(error.statusCode || 400).json({
+      message: error.message,
+      code: error.code,
+      distance: error.distance,
+      maxAllowedDistance: error.maxAllowedDistance
     });
   }
 };

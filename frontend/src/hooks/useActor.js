@@ -1106,9 +1106,7 @@ export const createHttpActor = (identity) => {
     getTaskUpdatesForTask: async () => [],
     getAllTaskUpdates: async () => [],
     addTaskUpdate: async () => {},
-    getAllEvents: async () => {
-        return handleResponse(await apiFetch(`${API_BASE}/events`, { headers }));
-    },
+    getAllEvents: async () => [],
     addEvent: async (event) => {
         return handleResponse(await apiFetch(`${API_BASE}/events`, {
             method: 'POST',

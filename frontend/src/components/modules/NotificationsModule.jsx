@@ -60,9 +60,24 @@ export default function NotificationsModule({ userProfile, onNavigate }) {
 
     // 2. Redirect to the target page / module
     const type = (n.type || '').toLowerCase();
+    const metaType = String(n.metadata?.type || n.metadata?.noteType || '').toLowerCase();
     const title = (n.title || '').toLowerCase();
     const message = (n.message || '').toLowerCase();
     const targetModule = n.metadata?.module || n.metadata?.tab;
+
+    const isTaskNotePopup =
+      metaType === 'daily_progress' ||
+      metaType === 'completion_report' ||
+      type === 'daily_progress' ||
+      type === 'completion_report' ||
+      title.includes('daily progress') ||
+      title.includes('completion report') ||
+      title.includes('task completed');
+
+    if (isTaskNotePopup) {
+      window.dispatchEvent(new CustomEvent('regen:open-task-note', { detail: n }));
+      return;
+    }
 
     if (n.metadata?.tab === 'wfh' || n.metadata?.module === 'wfh' || type === 'wfh' || title.includes('work from home')) {
       if (typeof window !== 'undefined') {

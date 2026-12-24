@@ -1814,6 +1814,8 @@ export function useSendSchedulesReport() {
 // ==========================================
 
 export function useGetEmployeePolicyStatus() {
+  const hasToken =
+    typeof window !== 'undefined' && !!localStorage.getItem('auth_token');
   return useQuery({
     queryKey: ['policies', 'employee-status'],
     queryFn: async () => {
@@ -1824,7 +1826,20 @@ export function useGetEmployeePolicyStatus() {
       }
       return res.json();
     },
-    refetchInterval: () => (getIsOnline() ? 10000 : false),
+    enabled: hasToken,
+    retry: (failureCount, error) => {
+      const msg = String(error?.message || '').toLowerCase();
+      if (msg.includes('unauthorized') || msg.includes('token') || msg.includes('401')) {
+        return false;
+      }
+      return failureCount < 2;
+    },
+    refetchInterval: () =>
+      getIsOnline() &&
+      typeof window !== 'undefined' &&
+      !!localStorage.getItem('auth_token')
+        ? 10000
+        : false,
   });
 }
 

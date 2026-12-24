@@ -21,18 +21,18 @@ export default function AttendanceModule({ userProfile }) {
   const isAdmin = hasUserRole(userProfile, 'admin') || hasUserRole(userProfile, 'owner') || hasUserRole(userProfile, 'param');
   const { data: wfhStatusData } = useGetMyWfhStatus(!isAdmin);
   const activeWfh = !isAdmin ? (wfhStatusData?.activeWfh || null) : null;
-  
-  const staffIdObj = userProfile?.userId || 
-                     userProfile?.id || 
-                     userProfile?._id || 
-                     userProfile?.staffId || 
-                     userProfile?.StaffId || 
-                     (identity?.getPrincipal ? identity.getPrincipal() : null) || 
-                     userProfile?.username || 
-                     (typeof window !== 'undefined' ? localStorage.getItem('current_user') : null) || 
-                     null;
-  const staffIdStr = typeof staffIdObj === 'string' 
-    ? staffIdObj.trim() 
+
+  const staffIdObj = userProfile?.userId ||
+    userProfile?.id ||
+    userProfile?._id ||
+    userProfile?.staffId ||
+    userProfile?.StaffId ||
+    (identity?.getPrincipal ? identity.getPrincipal() : null) ||
+    userProfile?.username ||
+    (typeof window !== 'undefined' ? localStorage.getItem('current_user') : null) ||
+    null;
+  const staffIdStr = typeof staffIdObj === 'string'
+    ? staffIdObj.trim()
     : (staffIdObj?.toText ? staffIdObj.toText() : (staffIdObj ? String(staffIdObj).trim() : ''));
 
   // Dynamically sync and refetch attendance immediately on check-in or socket update
@@ -167,7 +167,7 @@ export default function AttendanceModule({ userProfile }) {
   const { data: users = [] } = useGetAllUsers();
   const { data: allTasks = [] } = useGetAllTasks();
   const { data: companyInfo } = useGetCompanyInfo();
-  
+
   // Mutations
   const recordAttendance = useRecordAttendance();
   const updateAttendance = useUpdateAttendance();
@@ -192,7 +192,7 @@ export default function AttendanceModule({ userProfile }) {
     if (h < 21) return 'Good Evening,';
     return 'Good Night,';
   }, [currentTime]);
-  
+
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(new Date()), 1000);
     return () => clearInterval(timer);
@@ -361,24 +361,24 @@ export default function AttendanceModule({ userProfile }) {
 
   const getCheckInTime = (record) => {
     if (!record) return null;
-    return record?.checkIn || 
-           record?.checkInTime || 
-           record?.checkInAt || 
-           record?.checkinTime ||
-           record?.start ||
-           record?.startTime ||
-           null;
+    return record?.checkIn ||
+      record?.checkInTime ||
+      record?.checkInAt ||
+      record?.checkinTime ||
+      record?.start ||
+      record?.startTime ||
+      null;
   };
 
   const getCheckOutTime = (record) => {
     if (!record) return null;
-    const checkOut = record?.checkOut || 
-                    record?.checkOutTime || 
-                    record?.checkOutAt || 
-                    record?.checkoutTime ||
-                    record?.end ||
-                    record?.endTime ||
-                    null;
+    const checkOut = record?.checkOut ||
+      record?.checkOutTime ||
+      record?.checkOutAt ||
+      record?.checkoutTime ||
+      record?.end ||
+      record?.endTime ||
+      null;
     return Array.isArray(checkOut) ? checkOut[0] : checkOut;
   };
 
@@ -441,7 +441,7 @@ export default function AttendanceModule({ userProfile }) {
 
   // -- Admin View Logic --
   const attendanceData = isAdmin ? combinedAttendanceList : userAttendance;
-  
+
   const myPendingTasks = useMemo(() => {
     return allTasks.filter(t => {
       const a1 = typeof t.assignedTo === 'string' ? t.assignedTo : (t.assignedTo?.toText ? t.assignedTo.toText() : String(t.assignedTo || ''));
@@ -456,27 +456,27 @@ export default function AttendanceModule({ userProfile }) {
       return true;
     }).length;
   }, [allTasks, staffIdStr, currentTime]);
-  
+
   const { prevMonthName, prevMonthPercentage } = useMemo(() => {
     const now = new Date();
     const prevMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
     const monthName = prevMonth.toLocaleString('default', { month: 'long' });
     const daysInPrevMonth = new Date(now.getFullYear(), now.getMonth(), 0).getDate();
-    
+
     let weekdays = 0;
     for (let i = 1; i <= daysInPrevMonth; i++) {
-        const d = new Date(now.getFullYear(), now.getMonth() - 1, i);
-        if (d.getDay() !== 0 && d.getDay() !== 6) weekdays++;
+      const d = new Date(now.getFullYear(), now.getMonth() - 1, i);
+      if (d.getDay() !== 0 && d.getDay() !== 6) weekdays++;
     }
 
     const prevMonthRecords = userAttendance.filter(a => {
-        const d = new Date(a.date);
-        return d.getMonth() === prevMonth.getMonth() && d.getFullYear() === prevMonth.getFullYear();
+      const d = new Date(a.date);
+      return d.getMonth() === prevMonth.getMonth() && d.getFullYear() === prevMonth.getFullYear();
     });
-    
+
     const presentCount = prevMonthRecords.filter(a => isPresentStatus(a.status) || isLateStatus(a.status)).length;
     const percentage = weekdays > 0 ? Math.round((presentCount / weekdays) * 100) : 0;
-    
+
     return { prevMonthName: monthName, prevMonthPercentage: Math.min(percentage, 100) };
   }, [userAttendance, isPresentStatus, isLateStatus]);
 
@@ -607,7 +607,7 @@ export default function AttendanceModule({ userProfile }) {
       const record = attendanceData.find(a => matchesEmployee(a, emp) && normalizeAttendanceDate(a) === today);
       if (record) {
         if (isLateStatus(record.status)) late++;
-        else if (isAbsentStatus(record.status)) {} // absent
+        else if (isAbsentStatus(record.status)) { } // absent
         else if (getAttendanceStatus(record.status) === 'half_day') halfDay++;
         else present++;
       } else {
@@ -1032,7 +1032,7 @@ export default function AttendanceModule({ userProfile }) {
       const errMsg = String(error.message || '');
       const isGeofenceErr = errMsg.includes('metres') || errMsg.includes('away from') || errMsg.includes('attendance location') || errMsg.includes('Geofence');
       toast.error(error.message || 'Check-in failed. Please try again.', {
-        description: isGeofenceErr 
+        description: isGeofenceErr
           ? 'Please make sure your registered office in Company Settings matches your exact current location, or click Check In again to get a fresh GPS reading.'
           : undefined,
         duration: isGeofenceErr ? 8000 : 4000
@@ -1083,7 +1083,7 @@ export default function AttendanceModule({ userProfile }) {
       const errMsg = String(error.message || '');
       const isGeofenceErr = errMsg.includes('metres') || errMsg.includes('away from') || errMsg.includes('attendance location') || errMsg.includes('Geofence');
       toast.error(error.message || 'Check-out failed. Please try again.', {
-        description: isGeofenceErr 
+        description: isGeofenceErr
           ? `You must be within ${Math.round(activeOfficeRadius || 5)}m of your registered office. Click Check Out again to retry GPS verification.`
           : undefined,
         duration: isGeofenceErr ? 8000 : 4000
@@ -1132,8 +1132,8 @@ export default function AttendanceModule({ userProfile }) {
           locationTimestamp: coords.timestamp,
           isMock: coords.isMock,
         } : {}),
-        ...(type === 'official' 
-          ? { breakStart: now.toISOString(), breakEnd: null } 
+        ...(type === 'official'
+          ? { breakStart: now.toISOString(), breakEnd: null }
           : { casualBreakStart: now.toISOString(), casualBreakEnd: null })
       };
       await updateAttendance.mutateAsync(payload);
@@ -1201,11 +1201,11 @@ export default function AttendanceModule({ userProfile }) {
 
   const activeBreakType = todayRecord?.activeBreakType && todayRecord.activeBreakType !== 'none' ? todayRecord.activeBreakType : null;
   const isOnBreak = !!activeBreakType;
-  const breakStartTimestamp = activeBreakType === 'official' 
-    ? todayRecord?.breakStart 
-    : activeBreakType === 'casual' 
-    ? todayRecord?.casualBreakStart 
-    : null;
+  const breakStartTimestamp = activeBreakType === 'official'
+    ? todayRecord?.breakStart
+    : activeBreakType === 'casual'
+      ? todayRecord?.casualBreakStart
+      : null;
 
   const elapsedBreakSeconds = useMemo(() => {
     if (!isOnBreak || !breakStartTimestamp) return 0;
@@ -1240,8 +1240,8 @@ export default function AttendanceModule({ userProfile }) {
                   ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30"
                   : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30"
                 : isCheckedOut
-                ? "bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/30"
-                : "bg-muted text-muted-foreground border border-border"
+                  ? "bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/30"
+                  : "bg-muted text-muted-foreground border border-border"
             )}>
               <span className={cn(
                 "w-2 h-2 rounded-full",
@@ -1317,8 +1317,8 @@ export default function AttendanceModule({ userProfile }) {
                 {isCheckedOut
                   ? (calculateDuration(getCheckInTime(todayRecord), getCheckOutTime(todayRecord), true) || '0 mins')
                   : isCheckedIn
-                  ? (calculateDuration(getCheckInTime(todayRecord), currentTime, true) || '0 mins')
-                  : '--'}
+                    ? (calculateDuration(getCheckInTime(todayRecord), currentTime, true) || '0 mins')
+                    : '--'}
               </span>
               <p className="text-xs text-muted-foreground mt-1">
                 {isCheckedIn ? `In: ${formatTime(getCheckInTime(todayRecord))}` : 'Punch in to start timer'}
@@ -1387,8 +1387,8 @@ export default function AttendanceModule({ userProfile }) {
                 isCheckedOut
                   ? "bg-purple-500/10 text-purple-600 dark:text-purple-400"
                   : isCheckedIn
-                  ? "bg-muted text-muted-foreground"
-                  : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 group-hover:bg-emerald-500 group-hover:text-white"
+                    ? "bg-muted text-muted-foreground"
+                    : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 group-hover:bg-emerald-500 group-hover:text-white"
               )}>
                 {isCheckedOut ? (
                   <CheckCircle className="h-5 w-5 sm:h-7 sm:w-7 text-purple-600 dark:text-purple-400" />
@@ -1406,8 +1406,8 @@ export default function AttendanceModule({ userProfile }) {
                   {isCheckedOut
                     ? `Punched out at ${formatTime(getCheckOutTime(todayRecord))}`
                     : isCheckedIn
-                    ? `Punched in at ${formatTime(getCheckInTime(todayRecord))}`
-                    : 'Tap to mark arrival for today'}
+                      ? `Punched in at ${formatTime(getCheckInTime(todayRecord))}`
+                      : 'Tap to mark arrival for today'}
                 </p>
               </div>
             </div>
@@ -1422,8 +1422,8 @@ export default function AttendanceModule({ userProfile }) {
                 isCheckedOut
                   ? "bg-purple-600/20 text-purple-600 dark:text-purple-400 border border-purple-500/30 cursor-default"
                   : isCheckedIn
-                  ? "bg-muted text-muted-foreground cursor-default"
-                  : "bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                    ? "bg-muted text-muted-foreground cursor-default"
+                    : "bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
               )}
             >
               {isCheckedOut ? 'Completed' : isCheckingIn ? 'Saving...' : isCheckedIn ? 'Done' : 'Check In'}
@@ -1437,8 +1437,8 @@ export default function AttendanceModule({ userProfile }) {
               !isCheckedIn || isCheckedOut
                 ? "bg-secondary/40 border-border opacity-80 cursor-default"
                 : isOnBreak
-                ? (isBreakOverdue ? "bg-red-500/10 border-red-500/50 shadow-md ring-1 ring-red-500/50" : "bg-amber-500/10 border-amber-500/50 shadow-md")
-                : "bg-card border-border hover:border-amber-500/50 hover:shadow-md group"
+                  ? (isBreakOverdue ? "bg-red-500/10 border-red-500/50 shadow-md ring-1 ring-red-500/50" : "bg-amber-500/10 border-amber-500/50 shadow-md")
+                  : "bg-card border-border hover:border-amber-500/50 hover:shadow-md group"
             )}
           >
             <div className="flex items-start gap-2.5 sm:gap-4 min-w-0">
@@ -1447,17 +1447,17 @@ export default function AttendanceModule({ userProfile }) {
                 isCheckedOut
                   ? "bg-muted text-muted-foreground"
                   : !isCheckedIn
-                  ? "bg-muted text-muted-foreground"
-                  : isOnBreak
-                  ? (isBreakOverdue ? "bg-red-500 text-white animate-pulse" : "bg-amber-500 text-white animate-pulse")
-                  : "bg-amber-500/10 text-amber-600 dark:text-amber-400 group-hover:bg-amber-500 group-hover:text-white"
+                    ? "bg-muted text-muted-foreground"
+                    : isOnBreak
+                      ? (isBreakOverdue ? "bg-red-500 text-white animate-pulse" : "bg-amber-500 text-white animate-pulse")
+                      : "bg-amber-500/10 text-amber-600 dark:text-amber-400 group-hover:bg-amber-500 group-hover:text-white"
               )}>
                 <Coffee className="h-5 w-5 sm:h-7 sm:w-7" />
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <h3 className="text-sm sm:text-base md:text-lg font-bold text-foreground truncate">
-                    {isOnBreak 
+                    {isOnBreak
                       ? `${activeBreakType === 'official' ? 'Official' : 'Casual'} Break`
                       : 'Break Time'}
                   </h3>
@@ -1494,8 +1494,8 @@ export default function AttendanceModule({ userProfile }) {
                     {isCheckedOut
                       ? 'Shift completed for today'
                       : !isCheckedIn
-                      ? 'Check in first to take break'
-                      : `Limits: Official ${workSchedule.breakTime || 60}m • Casual ${workSchedule.casualBreakTime || 15}m`}
+                        ? 'Check in first to take break'
+                        : `Limits: Official ${workSchedule.breakTime || 60}m • Casual ${workSchedule.casualBreakTime || 15}m`}
                   </p>
                 )}
               </div>
@@ -1508,8 +1508,8 @@ export default function AttendanceModule({ userProfile }) {
                   onClick={handleEndBreak}
                   className={cn(
                     "w-full rounded-xl h-9 sm:h-11 font-bold text-xs sm:text-sm text-white shadow-md cursor-pointer transition-all flex items-center justify-center gap-2",
-                    isBreakOverdue 
-                      ? "bg-rose-600 hover:bg-rose-700 animate-pulse border border-rose-400" 
+                    isBreakOverdue
+                      ? "bg-rose-600 hover:bg-rose-700 animate-pulse border border-rose-400"
                       : "bg-amber-600 hover:bg-amber-700 border border-amber-400"
                   )}
                 >
@@ -1557,8 +1557,8 @@ export default function AttendanceModule({ userProfile }) {
                 isCheckedOut
                   ? "bg-purple-500/10 text-purple-600 dark:text-purple-400"
                   : !isCheckedIn
-                  ? "bg-muted text-muted-foreground"
-                  : "bg-red-500/10 text-red-600 dark:text-red-400 group-hover:bg-red-500 group-hover:text-white"
+                    ? "bg-muted text-muted-foreground"
+                    : "bg-red-500/10 text-red-600 dark:text-red-400 group-hover:bg-red-500 group-hover:text-white"
               )}>
                 {isCheckedOut ? (
                   <CheckCircle className="h-5 w-5 sm:h-7 sm:w-7 text-purple-600 dark:text-purple-400" />
@@ -1576,8 +1576,8 @@ export default function AttendanceModule({ userProfile }) {
                   {isCheckedOut
                     ? `Punched out at ${formatTime(getCheckOutTime(todayRecord))}`
                     : isCheckedIn
-                    ? 'Tap when you finish your shift'
-                    : 'Check in required first'}
+                      ? 'Tap when you finish your shift'
+                      : 'Check in required first'}
                 </p>
               </div>
             </div>
@@ -1592,8 +1592,8 @@ export default function AttendanceModule({ userProfile }) {
                 isCheckedOut
                   ? "bg-purple-600/20 text-purple-600 dark:text-purple-400 border border-purple-500/30 cursor-default"
                   : !isCheckedIn
-                  ? "bg-muted text-muted-foreground cursor-default"
-                  : "bg-red-600 hover:bg-red-700 text-white cursor-pointer"
+                    ? "bg-muted text-muted-foreground cursor-default"
+                    : "bg-red-600 hover:bg-red-700 text-white cursor-pointer"
               )}
             >
               {isCheckedOut ? 'Completed' : isCheckingOut ? 'Saving...' : 'Check Out'}
@@ -1608,8 +1608,8 @@ export default function AttendanceModule({ userProfile }) {
               <CardTitle className="text-lg font-bold text-foreground">Recent Attendance History</CardTitle>
               <p className="text-xs text-muted-foreground mt-0.5">Log of your daily check-in, check-out and total working duration</p>
             </div>
-            <Button 
-              variant="outline" 
+            <Button
+              variant="outline"
               size="sm"
               className="text-xs font-semibold rounded-xl border-border"
               onClick={() => setShowAllHistory(!showAllHistory)}
@@ -1655,14 +1655,14 @@ export default function AttendanceModule({ userProfile }) {
                             statusText === 'present'
                               ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300"
                               : statusText === 'late'
-                              ? "bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300"
-                              : "bg-red-100 text-red-800 dark:bg-red-900/70 dark:text-red-200"
+                                ? "bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300"
+                                : "bg-red-100 text-red-800 dark:bg-red-900/70 dark:text-red-200"
                           )}>
                             <span className={cn(
                               "w-1.5 h-1.5 rounded-full",
                               statusText === 'present' ? "bg-emerald-500" :
-                              statusText === 'late' ? "bg-amber-500" :
-                              "bg-red-500"
+                                statusText === 'late' ? "bg-amber-500" :
+                                  "bg-red-500"
                             )} />
                             {statusText}
                           </span>
@@ -1744,28 +1744,28 @@ export default function AttendanceModule({ userProfile }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 md:flex-none">
-                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                <Input
-                  placeholder="Search employees..."
-                  className="pl-9 w-full md:w-[230px]"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-            </div>
-            {isAdmin && (
-              <Button
-                variant="outline"
-                className="rounded-xl h-10 gap-2 border-teal-500/30 text-teal-600 dark:text-teal-400 hover:bg-teal-500/10 font-semibold text-xs shrink-0 cursor-pointer"
-                onClick={() => {
-                  setScheduleForm(workSchedule);
-                  setIsScheduleModalOpen(true);
-                }}
-              >
-                <Timer className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-                <span>Work Schedule & Break Policy</span>
-              </Button>
-            )}
+          <div className="relative flex-1 md:flex-none">
+            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Input
+              placeholder="Search employees..."
+              className="pl-9 w-full md:w-[230px]"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+          {isAdmin && (
+            <Button
+              variant="outline"
+              className="rounded-xl h-10 gap-2 border-teal-500/30 text-teal-600 dark:text-teal-400 hover:bg-teal-500/10 font-semibold text-xs shrink-0 cursor-pointer"
+              onClick={() => {
+                setScheduleForm(workSchedule);
+                setIsScheduleModalOpen(true);
+              }}
+            >
+              <Timer className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+              <span>Work Schedule & Break Policy</span>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -2078,7 +2078,7 @@ export default function AttendanceModule({ userProfile }) {
       {/* Table */}
       <Card>
         {/* Mobile cards with 6 per page lazy scroll */}
-        <div 
+        <div
           className="space-y-3 p-4 md:hidden max-h-[520px] overflow-y-auto"
           onScroll={handleTableScroll}
         >
@@ -2095,17 +2095,17 @@ export default function AttendanceModule({ userProfile }) {
                     <span className={cn(
                       "capitalize px-2 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1",
                       status === 'present' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300' :
-                      status === 'late' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300' :
-                      status === 'absent' ? 'bg-red-100 text-red-800 dark:bg-red-900/70 dark:text-red-200' :
-                      status === 'on_leave' ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/70 dark:text-blue-300' :
-                      'bg-purple-100 text-purple-800 dark:bg-purple-950/70 dark:text-purple-300'
+                        status === 'late' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300' :
+                          status === 'absent' ? 'bg-red-100 text-red-800 dark:bg-red-900/70 dark:text-red-200' :
+                            status === 'on_leave' ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/70 dark:text-blue-300' :
+                              'bg-purple-100 text-purple-800 dark:bg-purple-950/70 dark:text-purple-300'
                     )}>
                       <span className={cn(
                         "w-1.5 h-1.5 rounded-full",
                         status === 'present' ? 'bg-emerald-500' :
-                        status === 'late' ? 'bg-amber-500' :
-                        status === 'absent' ? 'bg-red-500' :
-                        'bg-blue-500'
+                          status === 'late' ? 'bg-amber-500' :
+                            status === 'absent' ? 'bg-red-500' :
+                              'bg-blue-500'
                       )} />
                       {status === 'on_leave' ? 'On Leave' : status === 'half_day' ? 'Half Day' : status}
                     </span>
@@ -2148,7 +2148,7 @@ export default function AttendanceModule({ userProfile }) {
         </div>
 
         {/* Desktop table with lazy scroll & auto sentinel */}
-        <div 
+        <div
           ref={attendanceContainerRef}
           className="hidden md:block max-h-[520px] overflow-y-auto"
           onScroll={handleTableScroll}
@@ -2171,86 +2171,86 @@ export default function AttendanceModule({ userProfile }) {
             </TableHeader>
             <TableBody>
               {paginatedData.map((record) => {
-                  const status = record.status;
-                  const inTimeFormatted = formatTime(record.checkIn);
-                  const outTimeFormatted = record.checkOut ? formatTime(record.checkOut) : (record.checkIn ? <span className="text-muted-foreground italic">Ongoing</span> : '--');
-                  
-                  return (
-                    <TableRow key={record.id} className={cn("border-b border-border/50 transition-colors", !record.hasRecord && "bg-muted/15")}>
-                      {showHistory && <TableCell className="text-muted-foreground font-mono text-xs">{record.date}</TableCell>}
-                      <TableCell className="font-mono text-xs text-muted-foreground font-medium truncate max-w-[150px]">
-                        {record.userId || '--'}
-                      </TableCell>
-                      <TableCell className="font-semibold text-foreground">
-                        {record.name}
-                      </TableCell>
-                      <TableCell>
-                        <span className="text-xs text-muted-foreground bg-muted px-2 py-0.5 rounded-md">
-                          {record.department || 'General'}
-                        </span>
-                      </TableCell>
-                      <TableCell className="font-mono text-xs text-foreground">
-                        {inTimeFormatted}
-                      </TableCell>
-                      <TableCell className="font-mono text-xs text-foreground">
-                        {outTimeFormatted}
-                      </TableCell>
-                      <TableCell className="font-mono text-xs font-semibold text-primary">
-                        {record.duration || (record.hasRecord && record.checkIn && !record.checkOut ? 'In progress' : '--')}
-                      </TableCell>
-                      <TableCell>
-                        <span className={cn(
-                          "capitalize px-2.5 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1.5",
-                          status === 'present' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300' :
+                const status = record.status;
+                const inTimeFormatted = formatTime(record.checkIn);
+                const outTimeFormatted = record.checkOut ? formatTime(record.checkOut) : (record.checkIn ? <span className="text-muted-foreground italic">Ongoing</span> : '--');
+
+                return (
+                  <TableRow key={record.id} className={cn("border-b border-border/50 transition-colors", !record.hasRecord && "bg-muted/15")}>
+                    {showHistory && <TableCell className="text-muted-foreground font-mono text-xs">{record.date}</TableCell>}
+                    <TableCell className="font-mono text-xs text-muted-foreground font-medium truncate max-w-[150px]">
+                      {record.userId || '--'}
+                    </TableCell>
+                    <TableCell className="font-semibold text-foreground">
+                      {record.name}
+                    </TableCell>
+                    <TableCell>
+                      <span className="text-xs text-muted-foreground bg-muted px-2 py-0.5 rounded-md">
+                        {record.department || 'General'}
+                      </span>
+                    </TableCell>
+                    <TableCell className="font-mono text-xs text-foreground">
+                      {inTimeFormatted}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs text-foreground">
+                      {outTimeFormatted}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs font-semibold text-primary">
+                      {record.duration || (record.hasRecord && record.checkIn && !record.checkOut ? 'In progress' : '--')}
+                    </TableCell>
+                    <TableCell>
+                      <span className={cn(
+                        "capitalize px-2.5 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1.5",
+                        status === 'present' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300' :
                           status === 'late' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300' :
-                          status === 'absent' ? 'bg-red-100 text-red-800 dark:bg-red-900/70 dark:text-red-200' :
-                          status === 'on_leave' ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/70 dark:text-blue-300' :
-                          'bg-purple-100 text-purple-800 dark:bg-purple-950/70 dark:text-purple-300'
-                        )}>
-                          <span className={cn(
-                            "w-1.5 h-1.5 rounded-full",
-                            status === 'present' ? 'bg-emerald-500' :
+                            status === 'absent' ? 'bg-red-100 text-red-800 dark:bg-red-900/70 dark:text-red-200' :
+                              status === 'on_leave' ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/70 dark:text-blue-300' :
+                                'bg-purple-100 text-purple-800 dark:bg-purple-950/70 dark:text-purple-300'
+                      )}>
+                        <span className={cn(
+                          "w-1.5 h-1.5 rounded-full",
+                          status === 'present' ? 'bg-emerald-500' :
                             status === 'late' ? 'bg-amber-500' :
-                            status === 'absent' ? 'bg-red-500' :
-                            'bg-blue-500'
-                          )} />
-                          {status === 'on_leave' ? 'On Leave' : status === 'half_day' ? 'Half Day' : status}
-                        </span>
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        {(Number(record.breakMinutes || 0) + Number(record.casualBreakMinutes || 0)) > 0 ? (
-                          <div className="flex flex-col gap-0.5 font-mono text-[11px]">
-                            {Number(record.breakMinutes || 0) > 0 && <span>Official: {record.breakMinutes}m</span>}
-                            {Number(record.casualBreakMinutes || 0) > 0 && <span>Casual: {record.casualBreakMinutes}m</span>}
-                          </div>
-                        ) : (
-                          <span className="text-muted-foreground">--</span>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        {Number(record.totalBreakDelayMinutes || (Number(record.breakDelayMinutes || 0) + Number(record.casualBreakDelayMinutes || 0))) > 0 ? (
-                          <div className="flex flex-col gap-0.5 font-mono">
-                            <span className="text-red-500 font-semibold text-[11px]">
-                              +{record.totalBreakDelayMinutes || (Number(record.breakDelayMinutes || 0) + Number(record.casualBreakDelayMinutes || 0))}m delay
+                              status === 'absent' ? 'bg-red-500' :
+                                'bg-blue-500'
+                        )} />
+                        {status === 'on_leave' ? 'On Leave' : status === 'half_day' ? 'Half Day' : status}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {(Number(record.breakMinutes || 0) + Number(record.casualBreakMinutes || 0)) > 0 ? (
+                        <div className="flex flex-col gap-0.5 font-mono text-[11px]">
+                          {Number(record.breakMinutes || 0) > 0 && <span>Official: {record.breakMinutes}m</span>}
+                          {Number(record.casualBreakMinutes || 0) > 0 && <span>Casual: {record.casualBreakMinutes}m</span>}
+                        </div>
+                      ) : (
+                        <span className="text-muted-foreground">--</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {Number(record.totalBreakDelayMinutes || (Number(record.breakDelayMinutes || 0) + Number(record.casualBreakDelayMinutes || 0))) > 0 ? (
+                        <div className="flex flex-col gap-0.5 font-mono">
+                          <span className="text-red-500 font-semibold text-[11px]">
+                            +{record.totalBreakDelayMinutes || (Number(record.breakDelayMinutes || 0) + Number(record.casualBreakDelayMinutes || 0))}m delay
+                          </span>
+                          {Number(record.breakDeduction || 0) > 0 && (
+                            <span className="text-red-600 dark:text-red-400 font-bold text-[11px]">
+                              -₹{record.breakDeduction}
                             </span>
-                            {Number(record.breakDeduction || 0) > 0 && (
-                              <span className="text-red-600 dark:text-red-400 font-bold text-[11px]">
-                                -₹{record.breakDeduction}
-                              </span>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-emerald-600 dark:text-emerald-400 text-xs font-medium">On Time</span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                          <div className="flex items-center text-muted-foreground text-xs">
-                              <MapPin className="h-3 w-3 mr-1 text-muted-foreground/70" />
-                              {record.location || '--'}
-                          </div>
-                      </TableCell>
-                    </TableRow>
-                  );
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-emerald-600 dark:text-emerald-400 text-xs font-medium">On Time</span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center text-muted-foreground text-xs">
+                        <MapPin className="h-3 w-3 mr-1 text-muted-foreground/70" />
+                        {record.location || '--'}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
               })}
               {paginatedData.length === 0 && (
                 <TableRow>
@@ -2270,7 +2270,7 @@ export default function AttendanceModule({ userProfile }) {
             </TableBody>
           </Table>
           {hasMoreData && (
-            <div 
+            <div
               ref={attendanceSentinelRef}
               className="py-2.5 text-center text-xs text-muted-foreground bg-muted/20 border-t border-border animate-pulse"
             >

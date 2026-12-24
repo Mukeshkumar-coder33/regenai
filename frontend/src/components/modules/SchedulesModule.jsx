@@ -16,7 +16,7 @@ import {
   useCreateProjectTask
 } from '../../hooks/useQueries';
 import { useCustomAuth } from '../../hooks/useCustomAuth';
-import { getActiveBackendUrl } from '../../lib/backendConfig';
+import { getActiveBackendUrl, resolveMediaUrl } from '../../lib/backendConfig';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -55,11 +55,13 @@ import {
   Sparkles,
   ArrowLeft,
   FileText,
-  Download
+  Download,
+  TrendingUp,
+  XCircle
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
-import { safeRandomUUID, hasUserRole, getUserRoleKey } from '@/lib/utils';
+import { safeRandomUUID, hasUserRole, getUserRoleKey, authFetch } from '@/lib/utils';
 import { isTaskExpired, getTaskUiStatus, getTaskStatusLabel, getTaskStatusBadgeClass, formatDeadline, getTaskDeadline } from '@/lib/taskUtils';
 import VoiceDescriptionInput from '../VoiceDescriptionInput';
 import VoiceNoteBadgePlayer, { extractVoiceNote } from '../VoiceNoteBadgePlayer';
@@ -116,7 +118,7 @@ export default function SchedulesModule({ userProfile }) {
     return results.filter(Boolean);
   };
 
-  const downloadAndOpenAttachment = async ({ fetchUrl, fallbackData, fileName, openOnly = false }) => {
+  const downloadAndOpenAttachment = async ({ fetchUrl, fallbackData, fileName, mimeType, openOnly = false }) => {
     try {
       let blobUrl = null;
       if (fetchUrl) {
@@ -129,12 +131,40 @@ export default function SchedulesModule({ userProfile }) {
         } catch {}
       }
       if (!blobUrl && fallbackData) {
-        if (String(fallbackData).startsWith('data:')) {
-          const res = await fetch(fallbackData);
+        const raw = String(fallbackData).trim();
+        const isPathOrUrl =
+          /^https?:\/\//i.test(raw) ||
+          /^\/(assets|uploads|api)\//i.test(raw);
+        if (raw.startsWith('data:')) {
+          const res = await fetch(raw);
+          const blob = await res.blob();
+          blobUrl = URL.createObjectURL(blob);
+        } else if (!isPathOrUrl && raw.length > 64 && /^[A-Za-z0-9+/=\r\n]+$/.test(raw)) {
+          const detectedMime =
+            mimeType ||
+            (raw.startsWith('/9j/')
+              ? 'image/jpeg'
+              : raw.startsWith('iVBOR')
+              ? 'image/png'
+              : raw.startsWith('JVBERi0')
+              ? 'application/pdf'
+              : raw.startsWith('R0lGOD')
+              ? 'image/gif'
+              : 'application/octet-stream');
+          const dataUri = `data:${detectedMime};base64,${raw.replace(/\s+/g, '')}`;
+          const res = await fetch(dataUri);
           const blob = await res.blob();
           blobUrl = URL.createObjectURL(blob);
         } else {
-          blobUrl = fallbackData;
+          const resolvedUrl = resolveMediaUrl(raw);
+          try {
+            const res = await authFetch(resolvedUrl);
+            if (res.ok) {
+              const blob = await res.blob();
+              blobUrl = URL.createObjectURL(blob);
+            }
+          } catch {}
+          if (!blobUrl) blobUrl = resolvedUrl;
         }
       }
       if (!blobUrl) throw new Error('Attachment data unavailable');
@@ -151,13 +181,7 @@ export default function SchedulesModule({ userProfile }) {
       a.click();
       a.remove();
 
-      toast.success(`Downloaded ${fileName || 'attachment'}`, {
-        duration: 12000,
-        action: {
-          label: 'Open',
-          onClick: () => window.open(blobUrl, '_blank', 'noopener,noreferrer'),
-        },
-      });
+      toast.success(`Downloaded ${fileName || 'attachment'}`);
     } catch (err) {
       toast.error(err?.message || `Failed to download ${fileName || 'attachment'}`);
     }
@@ -746,6 +770,163 @@ export default function SchedulesModule({ userProfile }) {
       toast.success(`Task "${task.title}" paused.`);
     } catch (err) {
       toast.error(err?.message || 'Failed to pause task');
+    }
+  };
+
+  const [dailyProgressTask, setDailyProgressTask] = useState(null);
+  const [dailyProgressPct, setDailyProgressPct] = useState(0);
+  const [dailyProgressNotes, setDailyProgressNotes] = useState('');
+
+  const [extensionTask, setExtensionTask] = useState(null);
+  const [extensionDate, setExtensionDate] = useState('');
+  const [extensionTime, setExtensionTime] = useState('17:00');
+  const [extensionReason, setExtensionReason] = useState('');
+
+  const toDateInputValue = (raw) => {
+    const s = String(raw || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+    return format(new Date(), 'yyyy-MM-dd');
+  };
+
+  const toTimeInputValue = (raw) => {
+    const s = String(raw || '').trim();
+    const ampm = s.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+    if (ampm) {
+      let h = parseInt(ampm[1], 10);
+      const m = ampm[2];
+      const period = ampm[3].toUpperCase();
+      if (period === 'PM' && h < 12) h += 12;
+      if (period === 'AM' && h === 12) h = 0;
+      return `${String(h).padStart(2, '0')}:${m}`;
+    }
+    if (/^\d{2}:\d{2}/.test(s)) return s.slice(0, 5);
+    return '17:00';
+  };
+
+  const openDailyProgressModal = (task) => {
+    const currentPct = Math.max(0, Math.min(100, Number(task?.progressPercentage) || 0));
+    setDailyProgressTask(task);
+    setDailyProgressPct(currentPct);
+    setDailyProgressNotes('');
+  };
+
+  const handleSubmitDailyProgress = async (e) => {
+    e.preventDefault();
+    if (!dailyProgressTask) return;
+    const task = dailyProgressTask;
+    const notes = dailyProgressNotes.trim();
+    const pct = Math.max(0, Math.min(100, Number(dailyProgressPct) || 0));
+    const newUpdate = {
+      date: new Date().toISOString(),
+      updateText: notes || `Updated progress to ${pct}%`,
+      percentage: pct,
+      employeeName: userProfile?.name || userProfile?.username || 'Employee',
+      employeeId: currentUserId || '',
+    };
+    const updatedList = [
+      ...(Array.isArray(task.progressUpdates) ? task.progressUpdates : []),
+      newUpdate,
+    ];
+    try {
+      await updateTask.mutateAsync({
+        ...task,
+        id: task.id,
+        progressPercentage: pct,
+        progressUpdates: updatedList,
+      });
+      setSelectedTask((prev) =>
+        prev && prev.id === task.id
+          ? { ...prev, progressPercentage: pct, progressUpdates: updatedList }
+          : prev
+      );
+      setDailyProgressTask(null);
+      setDailyProgressNotes('');
+      toast.success('Daily progress updated & manager notified!');
+    } catch (err) {
+      toast.error(err?.message || 'Failed to update daily progress');
+    }
+  };
+
+  const openExtensionModal = (task) => {
+    setExtensionTask(task);
+    setExtensionDate(toDateInputValue(task?.rawEndDate || task?.endDate));
+    setExtensionTime(toTimeInputValue(task?.dueTime || task?.endTime));
+    setExtensionReason('');
+  };
+
+  const handleSubmitExtensionRequest = async (e) => {
+    e.preventDefault();
+    if (!extensionTask) return;
+    const reason = extensionReason.trim();
+    if (!reason) {
+      toast.error('Please state the reason for extra time');
+      return;
+    }
+    const task = extensionTask;
+    const extReq = {
+      requestedDueDate: extensionDate || toDateInputValue(task?.rawEndDate || task?.endDate),
+      requestedDueTime: extensionTime || '17:00',
+      reason,
+      status: 'pending',
+      requestedAt: new Date().toISOString(),
+      employeeName: userProfile?.name || userProfile?.username || 'Employee',
+    };
+    try {
+      await updateTask.mutateAsync({
+        ...task,
+        id: task.id,
+        extensionRequest: extReq,
+      });
+      setSelectedTask((prev) =>
+        prev && prev.id === task.id ? { ...prev, extensionRequest: extReq } : prev
+      );
+      setExtensionTask(null);
+      setExtensionReason('');
+      toast.success('Deadline extension requested & manager notified!');
+    } catch (err) {
+      toast.error(err?.message || 'Failed to submit extension request');
+    }
+  };
+
+  const handleReviewExtension = async (task, accept) => {
+    const ext = task?.extensionRequest || {};
+    const effDueDate = ext.requestedDueDate || toDateInputValue(task?.rawEndDate || task?.endDate);
+    const effDueTime = ext.requestedDueTime || task?.dueTime || task?.endTime || '17:00';
+    const updatedReq = {
+      ...ext,
+      requestedDueDate: effDueDate,
+      requestedDueTime: effDueTime,
+      status: accept ? 'accepted' : 'rejected',
+      reviewedAt: new Date().toISOString(),
+      companyResponse: accept
+        ? 'Deadline extended by company manager'
+        : 'Extension rejected by company manager',
+    };
+    const nextStatus = accept && task.status === 'not_completed' ? 'in_progress' : task.status;
+    const payload = {
+      ...task,
+      id: task.id,
+      extensionRequest: updatedReq,
+      ...(accept && effDueDate
+        ? {
+            dueDate: effDueDate,
+            endDate: effDueDate,
+            rawEndDate: effDueDate,
+            ...(effDueTime ? { dueTime: effDueTime, endTime: effDueTime } : {}),
+            status: nextStatus,
+          }
+        : {}),
+    };
+    try {
+      await updateTask.mutateAsync(payload);
+      setSelectedTask((prev) => (prev && prev.id === task.id ? { ...prev, ...payload } : prev));
+      toast.success(
+        accept
+          ? 'Deadline extension approved and updated!'
+          : 'Deadline extension rejected.'
+      );
+    } catch (err) {
+      toast.error(err?.message || 'Failed to update extension');
     }
   };
 
@@ -2143,7 +2324,7 @@ export default function SchedulesModule({ userProfile }) {
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    downloadAndOpenAttachment({ fetchUrl, fallbackData, fileName });
+                                    downloadAndOpenAttachment({ fetchUrl, fallbackData, fileName, mimeType: att?.fileType || att?.type });
                                   }}
                                   className="inline-flex items-center gap-1 px-2 py-0.5 text-[#0D9488] hover:bg-[#0D9488]/10 truncate max-w-[140px]"
                                   title={`Download ${fileName}`}
@@ -2168,18 +2349,91 @@ export default function SchedulesModule({ userProfile }) {
                         </div>
                       </div>
                     )}
+
+                    {/* Progress Bar */}
+                    {(Number(task.progressPercentage) > 0 || isInProgress || (Array.isArray(task.progressUpdates) && task.progressUpdates.length > 0)) && (
+                      <div className="pt-1.5 border-t border-[#DFE8EC]/60 dark:border-[#2A3D48]/60 space-y-1">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-[#64748B] dark:text-[#A6B5C0] font-medium">Progress</span>
+                          <span className="font-semibold text-[#0D9488] dark:text-[#14B8A6]">
+                            {Math.max(0, Math.min(100, Number(task.progressPercentage) || (isCompleted ? 100 : 0)))}%
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-[#DFE8EC] dark:bg-[#2A3D48] overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-[#0D9488] transition-all duration-300"
+                            style={{ width: `${Math.max(0, Math.min(100, Number(task.progressPercentage) || (isCompleted ? 100 : 0)))}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Extension Request Status / Review */}
+                    {task.extensionRequest?.status === 'pending' && (
+                      <div className="pt-1.5 border-t border-[#DFE8EC]/60 dark:border-[#2A3D48]/60 space-y-1.5">
+                        <div className="p-2 rounded-md bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-800 dark:text-amber-300 space-y-1">
+                          <div className="font-semibold flex items-center gap-1">
+                            <Clock className="w-3 h-3 shrink-0" />
+                            <span>
+                              Extra time requested: {task.extensionRequest.requestedDueDate || ''}{' '}
+                              {task.extensionRequest.requestedDueTime ? `(${task.extensionRequest.requestedDueTime})` : ''}
+                            </span>
+                          </div>
+                          {task.extensionRequest.reason && (
+                            <p className="text-[10px] opacity-90 line-clamp-2">Reason: {task.extensionRequest.reason}</p>
+                          )}
+                          {canManage && (
+                            <div className="flex items-center gap-1.5 pt-1">
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => handleReviewExtension(task, true)}
+                                disabled={updateTask.isPending}
+                                className="h-6 px-2 text-[10px] bg-emerald-600 hover:bg-emerald-700 text-white"
+                              >
+                                Accept & Extend
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleReviewExtension(task, false)}
+                                disabled={updateTask.isPending}
+                                className="h-6 px-2 text-[10px] border-rose-500/40 text-rose-600 hover:bg-rose-500/10"
+                              >
+                                Decline
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Card Footer: Action Row */}
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#DFE8EC] dark:border-[#2A3D48]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#DFE8EC] dark:border-[#2A3D48]">
                     {isStaff && isAssignedToMe(task) && !isCompleted ? (
                       isExpired ? (
-                        <span className="text-[11px] text-rose-600 dark:text-rose-400 font-medium flex items-center gap-1">
-                          <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
-                          Time Expired
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] text-rose-600 dark:text-rose-400 font-medium flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                            Time Expired
+                          </span>
+                          {task.extensionRequest?.status !== 'pending' && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 dark:hover:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-xs h-7 px-2 rounded-md flex items-center gap-1"
+                              onClick={() => openExtensionModal(task)}
+                              disabled={updateTask.isPending}
+                            >
+                              <Clock className="w-3 h-3" />
+                              <span>Extra Time</span>
+                            </Button>
+                          )}
+                        </div>
                       ) : (
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           {isInProgress ? (
                             <Button
                               size="sm"
@@ -2203,6 +2457,34 @@ export default function SchedulesModule({ userProfile }) {
                               <Play className="w-3.5 h-3.5" />
                               <span>{uiStatus === 'paused' ? 'Resume' : 'Start'}</span>
                             </Button>
+                          )}
+                          {isInProgress && (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="text-[#0D9488] hover:bg-[#0D9488]/10 border-[#0D9488]/40 text-xs h-7 px-2 rounded-md flex items-center gap-1"
+                                onClick={() => openDailyProgressModal(task)}
+                                disabled={updateTask.isPending}
+                                title="Submit Daily Progress Update"
+                              >
+                                <TrendingUp className="w-3 h-3" />
+                                <span>Progress</span>
+                              </Button>
+                              {task.extensionRequest?.status !== 'pending' && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-xs h-7 px-2 rounded-md flex items-center gap-1"
+                                  onClick={() => openExtensionModal(task)}
+                                  disabled={updateTask.isPending}
+                                  title="Request Extra Time"
+                                >
+                                  <Clock className="w-3 h-3" />
+                                  <span>Extra Time</span>
+                                </Button>
+                              )}
+                            </>
                           )}
                           <Button
                             size="sm"
@@ -2859,7 +3141,7 @@ export default function SchedulesModule({ userProfile }) {
 
                                       {/* Quick status button if assigned to me */}
                                       {myTask && !isCompleted && (
-                                        <div className="flex items-center gap-1 pl-2 border-l border-border/60">
+                                        <div className="flex flex-wrap items-center gap-1 pl-2 border-l border-border/60">
                                           {isInProgress ? (
                                             <>
                                               <Button
@@ -2872,6 +3154,26 @@ export default function SchedulesModule({ userProfile }) {
                                               </Button>
                                               <Button
                                                 size="sm"
+                                                variant="outline"
+                                                onClick={() => openDailyProgressModal(task)}
+                                                className="h-7 px-2 text-[#0D9488] border-[#0D9488]/40 text-[11px] gap-1"
+                                              >
+                                                <TrendingUp className="w-3 h-3" />
+                                                <span>Progress</span>
+                                              </Button>
+                                              {task.extensionRequest?.status !== 'pending' && (
+                                                <Button
+                                                  size="sm"
+                                                  variant="outline"
+                                                  onClick={() => openExtensionModal(task)}
+                                                  className="h-7 px-2 text-amber-600 border-amber-300 text-[11px] gap-1"
+                                                >
+                                                  <Clock className="w-3 h-3" />
+                                                  <span>Extra Time</span>
+                                                </Button>
+                                              )}
+                                              <Button
+                                                size="sm"
                                                 onClick={() => handleMarkCompleted(task)}
                                                 className="h-7 px-2 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] gap-1"
                                               >
@@ -2880,14 +3182,27 @@ export default function SchedulesModule({ userProfile }) {
                                               </Button>
                                             </>
                                           ) : (
-                                            <Button
-                                              size="sm"
-                                              onClick={() => handleStartTask(task)}
-                                              className="h-7 px-2.5 bg-[#0D9488] hover:bg-[#0F766E] text-white text-[11px] gap-1"
-                                            >
-                                              <Play className="w-3 h-3" />
-                                              <span>Start</span>
-                                            </Button>
+                                            <>
+                                              <Button
+                                                size="sm"
+                                                onClick={() => handleStartTask(task)}
+                                                className="h-7 px-2.5 bg-[#0D9488] hover:bg-[#0F766E] text-white text-[11px] gap-1"
+                                              >
+                                                <Play className="w-3 h-3" />
+                                                <span>Start</span>
+                                              </Button>
+                                              {isExpired && task.extensionRequest?.status !== 'pending' && (
+                                                <Button
+                                                  size="sm"
+                                                  variant="outline"
+                                                  onClick={() => openExtensionModal(task)}
+                                                  className="h-7 px-2 text-amber-600 border-amber-300 text-[11px] gap-1"
+                                                >
+                                                  <Clock className="w-3 h-3" />
+                                                  <span>Extra Time</span>
+                                                </Button>
+                                              )}
+                                            </>
                                           )}
                                         </div>
                                       )}
@@ -3489,9 +3804,147 @@ export default function SchedulesModule({ userProfile }) {
                       <span className="font-medium text-[#172B3A] dark:text-[#E8F0F4]">{selectedTask.assignorName}</span>
                     </div>
                   )}
+                  {selectedTask && (
+                    <div className="pt-2 border-t border-[#DFE8EC]/60 dark:border-[#2A3D48]/60 space-y-1.5">
+                      <div className="flex justify-between text-xs">
+                        <span className="text-[#64748B] dark:text-[#A6B5C0]">Current Progress:</span>
+                        <span className="font-semibold text-[#0D9488] dark:text-[#14B8A6]">
+                          {Math.max(0, Math.min(100, Number(selectedTask.progressPercentage) || (toUiStatus(selectedTask.status, selectedTask) === 'completed' ? 100 : 0)))}%
+                        </span>
+                      </div>
+                      <div className="h-2 w-full rounded-full bg-[#DFE8EC] dark:bg-[#2A3D48] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[#0D9488] transition-all duration-300"
+                          style={{ width: `${Math.max(0, Math.min(100, Number(selectedTask.progressPercentage) || (toUiStatus(selectedTask.status, selectedTask) === 'completed' ? 100 : 0)))}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
+
+            {/* Extension Request Status & Owner Review */}
+            {selectedTask?.extensionRequest?.status && selectedTask.extensionRequest.status !== 'none' && (
+              <div className={`p-4 rounded-xl border space-y-2 ${
+                selectedTask.extensionRequest.status === 'pending'
+                  ? 'bg-amber-500/10 border-amber-500/30 text-amber-900 dark:text-amber-200'
+                  : selectedTask.extensionRequest.status === 'accepted'
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-900 dark:text-emerald-200'
+                  : 'bg-rose-500/10 border-rose-500/30 text-rose-900 dark:text-rose-200'
+              }`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider">
+                    <Clock className="w-4 h-4" />
+                    <span>
+                      Deadline Extension Request ({selectedTask.extensionRequest.status})
+                    </span>
+                  </div>
+                  <span className="text-xs font-medium">
+                    Requested: {selectedTask.extensionRequest.requestedDueDate || ''}{' '}
+                    {selectedTask.extensionRequest.requestedDueTime ? `(${selectedTask.extensionRequest.requestedDueTime})` : ''}
+                  </span>
+                </div>
+                {selectedTask.extensionRequest.reason && (
+                  <p className="text-xs opacity-90">Reason: {selectedTask.extensionRequest.reason}</p>
+                )}
+                {selectedTask.extensionRequest.companyResponse && selectedTask.extensionRequest.status !== 'pending' && (
+                  <p className="text-xs font-medium">Response: {selectedTask.extensionRequest.companyResponse}</p>
+                )}
+                {canManage && selectedTask.extensionRequest.status === 'pending' && (
+                  <div className="flex items-center gap-2 pt-1">
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => handleReviewExtension(selectedTask, true)}
+                      disabled={updateTask.isPending}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8 px-3"
+                    >
+                      <Check className="w-3.5 h-3.5 mr-1" />
+                      Accept & Extend
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleReviewExtension(selectedTask, false)}
+                      disabled={updateTask.isPending}
+                      className="border-rose-500/40 text-rose-600 hover:bg-rose-500/10 text-xs h-8 px-3"
+                    >
+                      <XCircle className="w-3.5 h-3.5 mr-1" />
+                      Decline
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Employee Action Buttons in Details Modal */}
+            {selectedTask && isStaff && isAssignedToMe(selectedTask) && toUiStatus(selectedTask.status, selectedTask) !== 'completed' && (
+              <div className="flex flex-wrap items-center gap-2">
+                {toUiStatus(selectedTask.status, selectedTask) === 'inProgress' && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => openDailyProgressModal(selectedTask)}
+                    className="border-[#0D9488] text-[#0D9488] hover:bg-[#0D9488]/10 text-xs h-9 px-3.5 gap-1.5"
+                  >
+                    <TrendingUp className="w-4 h-4" />
+                    Daily Progress
+                  </Button>
+                )}
+                {(toUiStatus(selectedTask.status, selectedTask) === 'inProgress' || isTaskExpired(selectedTask)) &&
+                  selectedTask.extensionRequest?.status !== 'pending' && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => openExtensionModal(selectedTask)}
+                      className="border-amber-500 text-amber-600 hover:bg-amber-500/10 text-xs h-9 px-3.5 gap-1.5"
+                    >
+                      <Clock className="w-4 h-4" />
+                      Extra Time
+                    </Button>
+                  )}
+              </div>
+            )}
+
+            {/* Daily Progress Updates Log */}
+            {Array.isArray(selectedTask?.progressUpdates) && selectedTask.progressUpdates.length > 0 && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="font-medium text-sm text-[#172B3A] dark:text-[#E8F0F4] flex items-center gap-2">
+                    <TrendingUp className="w-4 h-4 text-[#0D9488] dark:text-[#14B8A6]" />
+                    <span>Daily Progress Updates</span>
+                  </h4>
+                  <span className="text-xs text-[#64748B] dark:text-[#A6B5C0]">
+                    {selectedTask.progressUpdates.length} entry(s)
+                  </span>
+                </div>
+                <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
+                  {[...selectedTask.progressUpdates].reverse().map((prog, idx) => (
+                    <div
+                      key={`${prog.date || idx}-${idx}`}
+                      className="bg-[#F4F8FA] dark:bg-[#1D303B] border border-[#DFE8EC] dark:border-[#2A3D48] p-3 rounded-xl text-xs space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#172B3A] dark:text-[#E8F0F4]">
+                          {prog.employeeName || 'Employee'}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <Badge className="bg-[#0D9488]/15 text-[#0D9488] border-[#0D9488]/30 text-[10px]">
+                            {prog.percentage ?? 0}%
+                          </Badge>
+                          <span className="text-[11px] text-[#64748B] dark:text-[#A6B5C0]">
+                            {prog.date ? formatUpdateTime(prog.date) : ''}
+                          </span>
+                        </div>
+                      </div>
+                      <p className="text-[#172B3A] dark:text-[#E8F0F4] whitespace-pre-wrap">{prog.updateText}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Updates History */}
             <div className="space-y-3">
@@ -3540,6 +3993,134 @@ export default function SchedulesModule({ userProfile }) {
               </div>
             </div>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Daily Progress Update Modal */}
+      <Dialog open={!!dailyProgressTask} onOpenChange={(open) => !open && setDailyProgressTask(null)}>
+        <DialogContent className="w-[95vw] max-w-md bg-white dark:bg-[#15232D] border-[#DFE8EC] dark:border-[#2A3D48]">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-semibold text-[#172B3A] dark:text-[#E8F0F4]">
+              Daily Progress Update
+            </DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleSubmitDailyProgress} className="space-y-4 pt-1">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-semibold text-[#64748B] dark:text-[#A6B5C0]">
+                  Completion Percentage
+                </Label>
+                <Badge className="bg-[#0D9488]/15 text-[#0D9488] border-[#0D9488]/30 font-bold">
+                  {dailyProgressPct}%
+                </Badge>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={dailyProgressPct}
+                onChange={(e) => setDailyProgressPct(Number(e.target.value))}
+                className="w-full accent-[#0D9488] cursor-pointer"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="daily-progress-notes" className="text-xs font-semibold text-[#64748B] dark:text-[#A6B5C0]">
+                Daily Progress Notes / Summary
+              </Label>
+              <Textarea
+                id="daily-progress-notes"
+                value={dailyProgressNotes}
+                onChange={(e) => setDailyProgressNotes(e.target.value)}
+                placeholder="Describe today's work and milestones reached..."
+                rows={3}
+                className="bg-[#F4F8FA] dark:bg-[#1D303B] border-[#DFE8EC] dark:border-[#2A3D48]"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" onClick={() => setDailyProgressTask(null)}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={updateTask.isPending}
+                className="bg-[#0D9488] hover:bg-[#0F766E] text-white"
+              >
+                {updateTask.isPending ? 'Saving...' : 'Submit Progress'}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Request Extra Time (Deadline Extension) Modal */}
+      <Dialog open={!!extensionTask} onOpenChange={(open) => !open && setExtensionTask(null)}>
+        <DialogContent className="w-[95vw] max-w-md bg-white dark:bg-[#15232D] border-[#DFE8EC] dark:border-[#2A3D48]">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-semibold text-[#172B3A] dark:text-[#E8F0F4]">
+              Request Extra Time
+            </DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleSubmitExtensionRequest} className="space-y-4 pt-1">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="ext-due-date" className="text-xs font-semibold text-[#64748B] dark:text-[#A6B5C0]">
+                  Requested Date *
+                </Label>
+                <Input
+                  id="ext-due-date"
+                  type="date"
+                  value={extensionDate}
+                  onChange={(e) => setExtensionDate(e.target.value)}
+                  required
+                  className="bg-[#F4F8FA] dark:bg-[#1D303B] border-[#DFE8EC] dark:border-[#2A3D48]"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="ext-due-time" className="text-xs font-semibold text-[#64748B] dark:text-[#A6B5C0]">
+                  Requested Time *
+                </Label>
+                <Input
+                  id="ext-due-time"
+                  type="time"
+                  value={extensionTime}
+                  onChange={(e) => setExtensionTime(e.target.value)}
+                  required
+                  className="bg-[#F4F8FA] dark:bg-[#1D303B] border-[#DFE8EC] dark:border-[#2A3D48]"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="ext-reason" className="text-xs font-semibold text-[#64748B] dark:text-[#A6B5C0]">
+                Reason for Extra Time *
+              </Label>
+              <Textarea
+                id="ext-reason"
+                value={extensionReason}
+                onChange={(e) => setExtensionReason(e.target.value)}
+                placeholder="Explain why more time is needed to complete the task..."
+                rows={3}
+                required
+                className="bg-[#F4F8FA] dark:bg-[#1D303B] border-[#DFE8EC] dark:border-[#2A3D48]"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" onClick={() => setExtensionTask(null)}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={updateTask.isPending}
+                className="bg-[#0D9488] hover:bg-[#0F766E] text-white"
+              >
+                {updateTask.isPending ? 'Sending...' : 'Send Extension Request'}
+              </Button>
+            </div>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

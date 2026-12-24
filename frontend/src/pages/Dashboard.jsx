@@ -6,7 +6,7 @@ import {
   Users, Calendar, ClipboardList, MessageSquare, FileText, DollarSign, Building2, 
   LogOut, Home, Clock, Settings, Bell, Menu, ShieldCheck, User, Search,
   Phone, PhoneCall, PhoneOff, Video, Mic, Check, CheckCheck, FileBarChart,
-  PanelLeftClose, PanelLeftOpen, Trash2, TrendingUp, CreditCard, Palmtree
+  PanelLeftClose, PanelLeftOpen, Trash2, TrendingUp, CreditCard, Palmtree, CheckCircle2
 } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import DashboardHome from '../components/modules/DashboardHome';
@@ -33,6 +33,7 @@ import {
 } from '../hooks/useQueries';
 import { toast } from 'sonner';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import Footer from '../components/Footer';
 import PolicyGate from '../components/PolicyGate';
 import SubscriptionGate from '../components/modules/SubscriptionGate';
@@ -103,6 +104,15 @@ export default function Dashboard({ userProfile }) {
   }, [activeModule, userProfile?.userId, userProfile?.id]);
   const isMobile = useIsMobile();
   const [showNotif, setShowNotif] = useState(false);
+  const [taskNoteModal, setTaskNoteModal] = useState(null);
+
+  useEffect(() => {
+    const onOpenTaskNote = (e) => {
+      if (e?.detail) setTaskNoteModal(e.detail);
+    };
+    window.addEventListener('regen:open-task-note', onOpenTaskNote);
+    return () => window.removeEventListener('regen:open-task-note', onOpenTaskNote);
+  }, []);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [sidebarHovered, setSidebarHovered] = useState(false);
   const [sidebarPinned, setSidebarPinned] = useState(false);
@@ -361,9 +371,24 @@ export default function Dashboard({ userProfile }) {
 
     // 3. Redirect to the target page / module
     const type = (n.type || '').toLowerCase();
+    const metaType = String(n.metadata?.type || n.metadata?.noteType || '').toLowerCase();
     const title = (n.title || '').toLowerCase();
     const message = (n.message || '').toLowerCase();
     const targetModule = n.metadata?.module || n.metadata?.tab;
+
+    const isTaskNotePopup =
+      metaType === 'daily_progress' ||
+      metaType === 'completion_report' ||
+      type === 'daily_progress' ||
+      type === 'completion_report' ||
+      title.includes('daily progress') ||
+      title.includes('completion report') ||
+      title.includes('task completed');
+
+    if (isTaskNotePopup) {
+      setTaskNoteModal(n);
+      return;
+    }
 
     if (n.metadata?.tab === 'wfh' || n.metadata?.module === 'wfh' || type === 'wfh' || title.includes('work from home')) {
       if (typeof window !== 'undefined') {
@@ -1131,6 +1156,97 @@ export default function Dashboard({ userProfile }) {
         <Footer />
       </div>
       <PolicyGate userProfile={userProfile} />
+      <Dialog open={!!taskNoteModal} onOpenChange={(open) => !open && setTaskNoteModal(null)}>
+        <DialogContent className="w-[95vw] max-w-md bg-white dark:bg-[#15232D] border-[#DFE8EC] dark:border-[#2A3D48]">
+          {taskNoteModal && (() => {
+            const meta = taskNoteModal.metadata || {};
+            const metaType = String(meta.type || meta.noteType || taskNoteModal.type || '').toLowerCase();
+            const isDaily =
+              metaType === 'daily_progress' ||
+              String(taskNoteModal.title || '').toLowerCase().includes('daily progress');
+            const empName =
+              meta.employeeName ||
+              meta.latestProgress?.employeeName ||
+              meta.completionReport?.employeeName ||
+              taskNoteModal.senderName ||
+              'Employee';
+            const pct =
+              meta.progressPercentage ??
+              meta.latestProgress?.percentage;
+            const workTime =
+              meta.workingTime ||
+              meta.completionReport?.workingTime;
+            const noteText =
+              meta.updateText ||
+              meta.latestProgress?.updateText ||
+              meta.reportText ||
+              meta.completionReport?.reportText ||
+              taskNoteModal.message ||
+              '';
+            return (
+              <>
+                <DialogHeader className="pb-2 border-b border-[#DFE8EC] dark:border-[#2A3D48]">
+                  <DialogTitle className="flex items-center gap-2 text-base font-semibold text-[#172B3A] dark:text-[#E8F0F4]">
+                    {isDaily ? (
+                      <TrendingUp className="w-5 h-5 text-[#0D9488]" />
+                    ) : (
+                      <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                    )}
+                    <span>{taskNoteModal.title || (isDaily ? 'Daily Progress Update' : 'Task Submission Report')}</span>
+                  </DialogTitle>
+                </DialogHeader>
+                <div className="space-y-3 pt-2 text-sm">
+                  <div className="bg-[#F4F8FA] dark:bg-[#1D303B] border border-[#DFE8EC] dark:border-[#2A3D48] rounded-xl p-3 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#64748B] dark:text-[#A6B5C0]">Employee</span>
+                      <span className="font-semibold text-[#172B3A] dark:text-[#E8F0F4]">{empName}</span>
+                    </div>
+                    {isDaily && pct !== undefined && pct !== null && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#64748B] dark:text-[#A6B5C0]">Progress</span>
+                        <span className="font-semibold text-[#0D9488] dark:text-[#14B8A6]">{pct}%</span>
+                      </div>
+                    )}
+                    {!isDaily && workTime && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#64748B] dark:text-[#A6B5C0]">Working Time</span>
+                        <span className="font-semibold text-[#172B3A] dark:text-[#E8F0F4]">{workTime}</span>
+                      </div>
+                    )}
+                    {taskNoteModal.createdAt && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#64748B] dark:text-[#A6B5C0]">Submitted</span>
+                        <span className="font-medium text-[#172B3A] dark:text-[#E8F0F4]">
+                          {new Date(taskNoteModal.createdAt).toLocaleString()}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[#64748B] dark:text-[#A6B5C0]">
+                      {isDaily ? 'Daily Progress Note' : 'Submission Text'}
+                    </p>
+                    <div className="bg-[#F4F8FA] dark:bg-[#1D303B] border border-[#DFE8EC] dark:border-[#2A3D48] rounded-xl p-3.5 text-sm text-[#172B3A] dark:text-[#E8F0F4] whitespace-pre-wrap leading-relaxed max-h-60 overflow-y-auto">
+                      {noteText || 'No details provided.'}
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end pt-2">
+                    <Button
+                      type="button"
+                      onClick={() => setTaskNoteModal(null)}
+                      className="bg-[#0D9488] hover:bg-[#0F766E] text-white px-5"
+                    >
+                      Close
+                    </Button>
+                  </div>
+                </div>
+              </>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
       <Suspense fallback={null}>
         <CallManager userProfile={userProfile} />
       </Suspense>
